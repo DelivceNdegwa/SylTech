@@ -12,7 +12,7 @@ import { useSession } from "@/lib/session";
 import { fmtDate } from "@/lib/subscribers";
 
 type Batch = {
-  id: string; name: string; package: { id: string; name: string; kind: string; price: string }; count: number;
+  id: string; name: string; purpose: "sale" | "cash" | "mpesa_issue" | "goodwill"; unit_price: string | null; issued_to: string; note: string; package: { id: string; name: string; kind: string; price: string }; count: number;
   used: number; unused: number; void: number; valid_until: string | null; created_at: string; created_by: string;
 };
 type Codes = { items: { code: string; status: string; used_at: string | null; used_by: string }[]; total: number };
@@ -23,7 +23,9 @@ export default function VouchersPage() {
   const canMake = ["owner", "admin"].includes(isp?.role ?? "");
   const { data, error, refresh } = usePoll(() => api<Batch[]>("/vouchers/batches"), 30000, [], "voucher-batches");
   const [making, setMaking] = useState(false);
+  const [issuing, setIssuing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const canIssue = ["owner", "admin", "support"].includes(isp?.role ?? "");
 
   if (!enabled) {
     return (
@@ -38,7 +40,13 @@ export default function VouchersPage() {
   return (
     <>
       <PageHeader title="Vouchers" description="Prepaid codes for a package. Print them, sell them, and customers type the code on your hotspot page."
-        actions={canMake && !making ? <Button onClick={() => setMaking(true)}><Plus size={17} /> Make vouchers</Button> : undefined} />
+        actions={
+          <>
+            {canIssue && !issuing && <Button variant="secondary" onClick={() => { setIssuing(true); setMaking(false); }}><Ticket size={16} /> Issue one voucher</Button>}
+            {canMake && !making && <Button onClick={() => { setMaking(true); setIssuing(false); }}><Plus size={17} /> Make vouchers</Button>}
+          </>
+        } />
+      {issuing && <IssueOne onDone={refresh} onClose={() => setIssuing(false)} />}
       {making && <MakeBatch onDone={() => { setMaking(false); refresh(); }} onCancel={() => setMaking(false)} />}
       {error instanceof ApiError && <Alert>{error.message}</Alert>}
       {!data ? <Spinner label="Loading vouchers" /> : data.length === 0 && !making ? (
@@ -50,8 +58,14 @@ export default function VouchersPage() {
             <li key={b.id} className="panel">
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-white">{b.name}</p>
-                  <p className="text-sm text-muted">{b.package.name} · {money(b.package.price)} each · made {fmtDate(b.created_at)}{b.created_by ? ` by ${b.created_by}` : ""}{b.valid_until ? ` · valid until ${fmtDate(b.valid_until)}` : ""}</p>
+                  <p className="font-medium text-white">
+                    {b.name}
+                    {b.purpose !== "sale" && <span className="ml-2 rounded border border-line-strong px-1.5 py-0.5 align-middle text-[11px] font-normal text-ink-2">{PURPOSE[b.purpose]}</span>}
+                  </p>
+                  <p className="text-sm text-muted">
+                    {b.package.name} · {b.purpose === "sale" ? `${money(b.package.price)} each` : `${money(b.unit_price ?? 0)} taken`} · {fmtDate(b.created_at)}{b.created_by ? ` by ${b.created_by}` : ""}{b.valid_until ? ` · use by ${fmtDate(b.valid_until)}` : ""}
+                  </p>
+                  {b.note && <p className="text-xs text-ink-2">{b.note}</p>}
                 </div>
                 <div className="w-48">
                   <div className="flex justify-between text-xs text-muted"><span>{b.used} used</span><span>{b.unused} left</span></div>
@@ -75,6 +89,96 @@ export default function VouchersPage() {
   );
 }
 
+const PURPOSE = { sale: "Cards to sell", cash: "Paid in cash", mpesa_issue: "M-Pesa problem", goodwill: "Goodwill" } as const;
+
+/** One code for one customer: paid cash, M-Pesa didn't go through, or goodwill. Shown once, big, to pass on. */
+function IssueOne({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+  const { data: packages } = usePoll(() => api<PackageList>("/packages"), 120000, [], "packages");
+  const [pkg, setPkg] = useState("");
+  const [purpose, setPurpose] = useState<"cash" | "mpesa_issue" | "goodwill">("cash");
+  const [amount, setAmount] = useState("");
+  const [who, setWho] = useState("");
+  const [note, setNote] = useState("");
+  const [until, setUntil] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const options = (packages?.items ?? []).filter((p) => p.is_active);
+  const chosen = options.find((p) => p.id === pkg);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await api<{ code: string }>("/vouchers/issue", { method: "POST", body: {
+        package_id: pkg, purpose, amount_received: purpose === "cash" && amount ? amount : null, issued_to: who, note,
+        valid_until: until ? new Date(`${until}:00+03:00`).toISOString() : null } });
+      setCode(r.code);
+      onDone();
+    } catch (e2) {
+      setErr(e2 instanceof ApiError ? e2.message : "Couldn't reach Syltech.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (code) {
+    const pretty = `${code.slice(0, 4)}-${code.slice(4)}`;
+    const message = `Your ${chosen?.name ?? "internet"} voucher: ${pretty}. Connect to the Wi-Fi and enter it on the sign-in page.`;
+    return (
+      <section className="panel mb-4 flex flex-col items-center gap-3 px-6 py-6 text-center" aria-live="polite">
+        <p className="label-mono">Voucher for {who || chosen?.name}</p>
+        <p className="readout select-all text-4xl tracking-[0.15em] text-white sm:text-5xl">{pretty}</p>
+        <p className="max-w-md text-sm text-ink-2">Give this to the customer (SMS or WhatsApp). They type it on the hotspot sign-in page, or you can use it on their account under Subscribers. It works once.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(message); setCopied(true); } catch { /* blocked */ } }}>{copied ? "Copied" : "Copy message"}</Button>
+          <Button onClick={() => { setCode(null); setCopied(false); setWho(""); setNote(""); setAmount(""); }}>Issue another</Button>
+          <Button variant="ghost" onClick={onClose}>Done</Button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="panel mb-4 flex flex-col gap-4 px-6 py-5" noValidate>
+      <div>
+        <h2 className="font-medium text-white">Issue one voucher</h2>
+        <p className="text-sm text-muted">For a customer who paid in cash, whose M-Pesa payment didn&rsquo;t switch on, or as goodwill. They can use it even if they&rsquo;ve never connected before.</p>
+      </div>
+      {err && <Alert>{err}</Alert>}
+      <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Why">
+        {(["cash", "mpesa_issue", "goodwill"] as const).map((p) => (
+          <button key={p} type="button" role="radio" aria-checked={purpose === p} onClick={() => setPurpose(p)}
+            className={"h-9 rounded-full border px-3.5 text-sm " + (purpose === p ? "border-white bg-white text-black" : "border-line-strong text-ink-2 hover:text-white")}>{PURPOSE[p]}</button>
+        ))}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <SelectField label="Package" className="sm:col-span-2" value={pkg} onChange={(e) => setPkg(e.target.value)}>
+          <option value="" disabled>Choose a package</option>
+          {options.map((p) => <option key={p.id} value={p.id}>{p.kind === "hotspot" ? "Hotspot" : "PPPoE"} · {p.name} · {money(p.price)} · {validity(p)}</option>)}
+        </SelectField>
+        {purpose === "cash" ? (
+          <TextField label="Cash received (KES)" inputMode="decimal" value={amount} placeholder={chosen ? String(Number(chosen.price)) : ""} onChange={(e) => setAmount(e.target.value)} />
+        ) : (
+          <div className="flex flex-col justify-end pb-3 text-sm text-muted">Recorded as KES 0{purpose === "mpesa_issue" ? " (the M-Pesa money is already counted)" : ""}.</div>
+        )}
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <TextField label="For" placeholder="Name or phone" value={who} onChange={(e) => setWho(e.target.value)} />
+        <TextField label={purpose === "cash" ? "Note (optional)" : "What happened"} placeholder={purpose === "mpesa_issue" ? "e.g. Paid QKX12AB, not activated" : ""}
+          value={note} onChange={(e) => setNote(e.target.value)} />
+        <TextField label="Use by (optional)" type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />
+      </div>
+      <div className="flex gap-2">
+        <Button type="submit" loading={busy} disabled={!pkg || (purpose !== "cash" && !note.trim())}>Create code</Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
 function MakeBatch({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const { data: packages } = usePoll(() => api<PackageList>("/packages"), 120000, [], "packages");
   const [pkg, setPkg] = useState("");
@@ -89,7 +193,7 @@ function MakeBatch({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
     setBusy(true);
     setErr("");
     try {
-      await api("/vouchers/batches", { method: "POST", body: { package_id: pkg, count: Number(count), name, valid_until: until ? new Date(`${until}T23:59:59+03:00`).toISOString() : null } });
+      await api("/vouchers/batches", { method: "POST", body: { package_id: pkg, count: Number(count), name, valid_until: until ? new Date(`${until}:00+03:00`).toISOString() : null } });
       onDone();
     } catch (e2) {
       setErr(e2 instanceof ApiError ? e2.message : "Couldn't reach Syltech.");
@@ -105,8 +209,10 @@ function MakeBatch({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
           <option value="" disabled>Choose a package</option>
           {options.map((p) => <option key={p.id} value={p.id}>{p.kind === "hotspot" ? "Hotspot" : "PPPoE"} · {p.name} · {money(p.price)} · {validity(p)}</option>)}
         </SelectField>
-        <TextField label="How many" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ""))} hint="Up to 1,000" />
-        <TextField label="Valid until" type="date" value={until} onChange={(e) => setUntil(e.target.value)} hint="Optional" />
+        <TextField label="Number of codes" inputMode="numeric" value={count} onChange={(e) => setCount(e.target.value.replace(/\D/g, ""))}
+          hint="Each code gives one customer the package, once. Up to 1,000." />
+        <TextField label="Use by (optional)" type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)}
+          hint="Unused codes stop working after this. The package time starts when a code is used." />
       </div>
       <TextField label="Name" placeholder="e.g. Mama Njeri's shop, November" value={name} onChange={(e) => setName(e.target.value)} hint="Optional; helps you track who sells which cards." />
       <div className="flex gap-2">

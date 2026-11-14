@@ -1,6 +1,7 @@
 import csv
 import io
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from django.db.models import Count, Q
@@ -29,9 +30,23 @@ class BatchIn(Schema):
     valid_until: datetime | None = None
 
 
+class IssueIn(Schema):
+    """One code for one customer: paid cash, M-Pesa didn't go through, or goodwill."""
+    package_id: UUID
+    purpose: VoucherBatch.Purpose = VoucherBatch.Purpose.CASH
+    amount_received: Decimal | None = Field(default=None, ge=0, le=1_000_000)
+    issued_to: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=255)
+    valid_until: datetime | None = None
+
+
 class BatchOut(Schema):
     id: UUID
     name: str
+    purpose: str
+    unit_price: Decimal | None
+    issued_to: str
+    note: str
     package: dict
     count: int
     used: int
@@ -65,7 +80,8 @@ def _batches(isp):
 
 def _out(b) -> dict:
     u = b.created_by
-    return {"id": b.id, "name": b.name, "count": b.count, "used": b.used, "unused": b.unused, "void": b.void,
+    return {"id": b.id, "name": b.name, "purpose": b.purpose, "unit_price": b.unit_price, "issued_to": b.issued_to,
+            "note": b.note, "count": b.count, "used": b.used, "unused": b.unused, "void": b.void,
             "valid_until": b.valid_until, "created_at": b.created_at,
             "created_by": (u.full_name or u.email) if u else "",
             "package": {"id": str(b.package_id), "name": b.package.name, "kind": b.package.kind,
@@ -95,6 +111,35 @@ def create_batch(request, data: BatchIn):
     b = services.create_batch(isp=ctx.isp, package=package, count=data.count, name=name,
                               valid_until=data.valid_until, user=request.auth, request=request)
     return 201, _out(_batch(ctx, b.pk))
+
+
+class IssuedOut(Schema):
+    code: str
+    batch: BatchOut
+
+
+@router.post("/issue", response={201: IssuedOut})
+def issue_one(request, data: IssueIn):
+    """Issue a single code to give a customer (by SMS/WhatsApp). They type it on the hotspot page,
+    or staff use it on their account. Who issued it, why and any money taken are recorded."""
+    ctx = get_tenant(request, roles=USE_ROLES)
+    package = Package.objects.filter(isp=ctx.isp, pk=data.package_id).first()
+    if package is None:
+        raise ApiError("Choose one of your packages.", code="validation_error", details={"field": "package_id"})
+    if data.purpose == VoucherBatch.Purpose.SALE:
+        raise ApiError("Use 'Make vouchers' for cards to sell.", code="validation_error", details={"field": "purpose"})
+    if data.purpose in (VoucherBatch.Purpose.MPESA_ISSUE, VoucherBatch.Purpose.GOODWILL) and not data.note.strip():
+        raise ApiError("Add a short note (e.g. the M-Pesa receipt or what went wrong).", code="validation_error",
+                       details={"field": "note"})
+    price = data.amount_received if data.purpose == VoucherBatch.Purpose.CASH else Decimal(0)
+    if price is None:
+        price = package.price
+    label = VoucherBatch.Purpose(data.purpose).label
+    b = services.create_batch(isp=ctx.isp, package=package, count=1, purpose=data.purpose, unit_price=price,
+                              name=f"{label}: {data.issued_to.strip() or package.name}"[:80], issued_to=data.issued_to,
+                              note=data.note, valid_until=data.valid_until, user=request.auth, request=request)
+    code = Voucher.objects.get(batch=b).code
+    return 201, {"code": code, "batch": _out(_batch(ctx, b.pk))}
 
 
 @router.get("/batches/{batch_id}/codes", response=CodePage)

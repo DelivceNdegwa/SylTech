@@ -352,3 +352,29 @@ def test_isp_payments_list(client, paying):
     assert call(client, "get", "/isp/payments/transactions?status=failed", user).json()["total"] == 0
     rival, _ = make_isp(isp.tier, email="z@z.co.ke", name="Zed Net")
     assert call(client, "get", "/isp/payments/transactions", rival).json()["total"] == 0
+
+
+@pytest.mark.django_db
+def test_issue_single_voucher_for_cash_or_mpesa_problem(client, setup):
+    from apps.subscribers.models import Subscription
+
+    user, isp, r, home, hour = setup
+    isp.addons = {"vouchers": True}
+    isp.save()
+    res = call(client, "post", "/vouchers/issue", user, {"package_id": str(hour.pk), "purpose": "cash",
+                                                        "amount_received": "20", "issued_to": "0712 000 111"})
+    assert res.status_code == 201, res.content
+    body = res.json()
+    assert len(body["code"]) == 8 and body["batch"]["count"] == 1 and body["batch"]["purpose"] == "cash"
+    assert body["batch"]["unit_price"] == "20.00" and body["batch"]["issued_to"] == "0712 000 111"
+    # an M-Pesa problem needs a note, and is recorded at KES 0 (the money was already sent once)
+    assert call(client, "post", "/vouchers/issue", user, {"package_id": str(hour.pk), "purpose": "mpesa_issue"}).status_code == 400
+    fix = call(client, "post", "/vouchers/issue", user, {"package_id": str(hour.pk), "purpose": "mpesa_issue",
+                                                        "note": "Paid QKX12AB but not activated"}).json()
+    dev = Subscriber.objects.create(isp=isp, kind="hotspot", mac_address="AA:00:00:00:00:07")
+    call(client, "post", "/vouchers/redeem", user, {"code": fix["code"], "subscriber_id": str(dev.pk)})
+    assert Subscription.objects.get(subscriber=dev).price == 0
+    # use-by must be in the future
+    past = (timezone.now() - timedelta(hours=1)).isoformat()
+    assert call(client, "post", "/vouchers/issue", user, {"package_id": str(hour.pk), "purpose": "cash",
+                                                         "valid_until": past}).status_code == 400

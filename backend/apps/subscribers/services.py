@@ -135,16 +135,21 @@ def vouchers_enabled(isp) -> None:
                        code="vouchers_disabled")
 
 
-def create_batch(*, isp, package: Package, count: int, name: str, valid_until=None, user=None, request=None):
+def create_batch(*, isp, package: Package, count: int, name: str, valid_until=None, user=None, request=None,
+                 purpose: str = "sale", unit_price=None, issued_to: str = "", note: str = ""):
     from .models import VOUCHER_ALPHABET, Voucher, VoucherBatch
 
     vouchers_enabled(isp)
+    if valid_until is not None and valid_until <= timezone.now():
+        raise ApiError("The use-by time must be in the future.", code="validation_error",
+                       details={"field": "valid_until"})
     if not 1 <= count <= MAX_BATCH:
         raise ApiError(f"Make between 1 and {MAX_BATCH} codes at a time.", code="validation_error",
                        details={"field": "count"})
     with transaction.atomic():
         batch = VoucherBatch.objects.create(isp=isp, name=name, package=package, count=count,
-                                            valid_until=valid_until, created_by=user)
+                                            valid_until=valid_until, created_by=user, purpose=purpose,
+                                            unit_price=unit_price, issued_to=issued_to[:120], note=note[:255])
         existing = set()
         made: list[str] = []
         while len(made) < count:  # 31^8 ≈ 850 billion codes: collisions are rare; re-draw any that happen
@@ -155,7 +160,9 @@ def create_batch(*, isp, package: Package, count: int, name: str, valid_until=No
         Voucher.objects.bulk_create([Voucher(isp=isp, batch=batch, code=c, package=package) for c in made],
                                     batch_size=500)
         audit.record("vouchers.batch_created", request=request, actor=user, isp=isp, target=batch,
-                     payload={"package": package.name, "count": count})
+                     payload={"package": package.name, "count": count, "purpose": purpose,
+                              "unit_price": str(unit_price) if unit_price is not None else None,
+                              "issued_to": issued_to, "note": note})
     return batch
 
 
@@ -181,7 +188,8 @@ def redeem(*, isp, code: str, subscriber: Subscriber, user=None, request=None):
         if v.package.kind != subscriber.kind:
             raise ApiError(f"That code is for {v.package.get_kind_display()} customers.", code="voucher_wrong_kind",
                            details={"field": "code"})
-        period = assign_package(subscriber, v.package, source=Subscription.Source.VOUCHER, price=v.package.price,
+        price = v.batch.unit_price if v.batch.unit_price is not None else v.package.price
+        period = assign_package(subscriber, v.package, source=Subscription.Source.VOUCHER, price=price,
                                 user=user, request=request)
         v.status, v.used_by, v.used_at = Voucher.Status.USED, subscriber, timezone.now()
         v.save(update_fields=["status", "used_by", "used_at", "updated_at"])

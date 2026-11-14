@@ -142,10 +142,22 @@ VOUCHER_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to r
 
 
 class VoucherBatch(TenantModel):
-    """A set of prepaid codes for one package, e.g. 100 x "1 Hour" cards to sell in a shop."""
+    """Prepaid codes for one package: a printed batch to sell (e.g. 100 x "1 Hour" cards), or a single
+    code issued to one customer (paid cash, M-Pesa didn't go through, goodwill)."""
+
+    class Purpose(models.TextChoices):
+        SALE = "sale", "Cards to sell"
+        CASH = "cash", "Paid in cash"
+        MPESA_ISSUE = "mpesa_issue", "M-Pesa problem"
+        GOODWILL = "goodwill", "Goodwill / compensation"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80)
+    purpose = models.CharField(max_length=12, choices=Purpose.choices, default=Purpose.SALE)
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
+                                     help_text="Money taken per code (recorded on redemption). Empty = package price.")
+    issued_to = models.CharField(max_length=120, blank=True, help_text="Single codes: who it was for (name/phone).")
+    note = models.CharField(max_length=255, blank=True)
     package = models.ForeignKey(Package, on_delete=models.PROTECT, related_name="+")
     count = models.PositiveIntegerField()
     valid_until = models.DateTimeField(null=True, blank=True, help_text="Unused codes stop working after this.")
