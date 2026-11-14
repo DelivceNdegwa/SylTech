@@ -6,6 +6,7 @@ export default function IspSettingsLayout({ children }: { children: React.ReactN
       <SettingsTabs title="Settings" tabs={[
         { href: "/settings", label: "General" },
         { href: "/settings/payments", label: "Payments" },
+        { href: "/settings/billing", label: "Billing" },
       ]} />
       {children}
     </div>

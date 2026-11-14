@@ -1,0 +1,55 @@
+# Hotspot portal: connecting a MikroTik hotspot to Syltech
+
+When a customer joins the ISP's Wi-Fi, the MikroTik hotspot shows its sign-in page. These steps make
+that page send the customer to Syltech's portal (`https://<syltech-domain>/portal/<isp-slug>`), where
+they pick a package and pay by M-Pesa (or type a voucher). Once paid, Syltech creates a hotspot user
+named after the device's MAC address on the router, and the router lets the device online.
+
+> Status: the portal, payments and router provisioning are built and tested. These router-side steps
+> are written from RouterOS documentation but **not yet tried on a live hotspot** (the lab routers have
+> no hotspot server). Test on one router before rolling out.
+
+Replace `app.syltech.co.ke` with the real domain and `wema-net` with the ISP's workspace ID
+(Settings → General, "Workspace ID").
+
+## 1. Let unpaid devices reach the portal (walled garden)
+
+In WinBox: IP → Hotspot → Walled Garden → +, Dst. Host `app.syltech.co.ke`. Or in a terminal:
+
+```
+/ip hotspot walled-garden add dst-host=app.syltech.co.ke comment="Syltech portal"
+```
+
+## 2. Let paid devices in by their MAC address
+
+```
+/ip hotspot profile set [find] login-by=mac,http-chap,cookie mac-auth-mode=mac-as-username
+```
+
+Syltech creates each paying device as a hotspot user whose name is its MAC address, with no password.
+
+## 3. Send the sign-in page to the portal
+
+Replace the hotspot's `login.html` (WinBox → Files → `hotspot/login.html`, drag in the new file) with:
+
+```html
+<html><head><meta http-equiv="refresh"
+  content="0; url=https://app.syltech.co.ke/portal/wema-net?mac=$(mac)&ip=$(ip)&login=$(link-login-only)&dst=$(link-orig-esc)">
+</head><body></body></html>
+```
+
+The router fills in `$(mac)`, `$(ip)`, `$(link-login-only)` and `$(link-orig-esc)`. After payment the
+portal sends the device back to `link-login-only` with its MAC as the username, which signs it in, and
+then on to the page it originally asked for.
+
+## 4. Check
+
+1. Join the Wi-Fi with a phone: the Syltech portal should open with the ISP's hotspot packages.
+2. Pay with a test number (or use a voucher). The router gets the user within seconds
+   (Syltech → Routers shows "Up to date"), and the phone goes online.
+3. When the package expires, Syltech disables the user and cuts the session automatically.
+
+## Next
+
+Generate these steps per ISP (with their slug and the domain filled in) on the router page, and add
+them to the setup script once tested on a live hotspot.

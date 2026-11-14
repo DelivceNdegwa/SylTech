@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Package,
+  Receipt,
   Router as RouterIcon,
   Settings,
   Ticket,
@@ -37,6 +38,7 @@ const ISP_BOTTOM = [{ href: "/settings", label: "Settings", icon: Settings }];
 const PLATFORM_NAV = [
   { href: "/platform/overview", label: "Platform overview", icon: Activity },
   { href: "/platform/isps", label: "ISPs", icon: Building2 },
+  { href: "/platform/billing", label: "Billing", icon: Receipt },
   { href: "/platform/tariff", label: "Tariff", icon: Banknote },
   { href: "/platform/tiers", label: "Plans", icon: Layers },
 ];
