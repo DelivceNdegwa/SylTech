@@ -6,7 +6,6 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
-from apps.core import crypto
 from apps.core.models import TimeStampedModel
 
 SECRET_FIELDS = ("consumer_key", "consumer_secret", "passkey")
@@ -71,8 +70,11 @@ class MpesaConfig(TimeStampedModel):
             self.kind == self.Kind.PAYBILL or bool(self.till_number))
 
     def set_secret(self, name: str, value: str) -> None:
+        """Encrypt with this owner's own data key (see apps.security.keyring)."""
+        from apps.security import keyring
+
         assert name in SECRET_FIELDS
-        setattr(self, f"{name}_enc", crypto.encrypt(value))
+        setattr(self, f"{name}_enc", keyring.encrypt(self.isp_id, value))
 
     @property
     def party_b(self) -> str:

@@ -7,10 +7,10 @@ from unittest import mock
 import httpx
 import pytest
 
-from apps.core import crypto
 from apps.payments import daraja, services, tasks, vault
 from apps.payments.models import MpesaConfig, MpesaTransaction, normalize_phone
 from apps.routers.tests import call, make_isp
+from apps.security import keyring
 
 KEY, SECRET, PASSKEY = "ck_live_AbCdEf123456", "cs_live_ZyXwVu987654", "pk_bfb279f9aa9bdbcf158e97dd71a467cd"
 FULL = {"environment": "sandbox", "kind": "paybill", "shortcode": "174379",
@@ -50,7 +50,7 @@ def test_secrets_are_write_only_and_encrypted(client, owner):
     assert body["secrets"] == {"consumer_key": True, "consumer_secret": True, "passkey": True}
     assert body["ready"] and body["secrets_set_by"] == "Owner"
     cfg = MpesaConfig.objects.get(isp=isp)
-    assert KEY not in cfg.consumer_key_enc and crypto.decrypt(cfg.consumer_key_enc) == KEY
+    assert KEY not in cfg.consumer_key_enc and keyring.decrypt(cfg.consumer_key_enc) == KEY
     assert not leaks(call(client, "get", "/isp/payments/mpesa", user).json())
     # audit trail never contains secret values
     from apps.audit.models import AuditLog
@@ -62,13 +62,13 @@ def test_secrets_are_write_only_and_encrypted(client, owner):
                {**FULL, "consumer_key": "", "consumer_secret": None, "passkey": "  ", "account_label": "KahawaNet"})
     assert res.status_code == 200 and res.json()["ready"]
     cfg.refresh_from_db()
-    assert cfg.secrets_version == v and crypto.decrypt(cfg.passkey_enc) == PASSKEY
+    assert cfg.secrets_version == v and keyring.decrypt(cfg.passkey_enc) == PASSKEY
 
     # replacing one secret bumps the version (every process drops its decrypted copy)
     call(client, "put", "/isp/payments/mpesa", user, {**FULL, "consumer_key": None, "consumer_secret": None,
                                                      "passkey": "new-passkey-123"})
     cfg.refresh_from_db()
-    assert cfg.secrets_version == v + 1 and crypto.decrypt(cfg.passkey_enc) == "new-passkey-123"
+    assert cfg.secrets_version == v + 1 and keyring.decrypt(cfg.passkey_enc) == "new-passkey-123"
 
 
 @pytest.mark.django_db
@@ -116,8 +116,8 @@ def test_vault_decrypts_once_and_forgets(monkeypatch, owner):
     cfg = services.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
                                secrets={"consumer_key": KEY, "consumer_secret": SECRET, "passkey": PASSKEY})
     calls = []
-    real = crypto.decrypt
-    monkeypatch.setattr(crypto, "decrypt", lambda t: calls.append(1) or real(t))
+    real = keyring.decrypt
+    monkeypatch.setattr(keyring, "decrypt", lambda t: calls.append(1) or real(t))
     for _ in range(5):
         creds = vault.credentials(cfg)
     assert len(calls) == 3  # three secrets, decrypted once for five payments

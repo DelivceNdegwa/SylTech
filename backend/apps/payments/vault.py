@@ -12,7 +12,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from apps.core import crypto
+from apps.security import keyring
 
 SESSION_IDLE = 15 * 60  # seconds without a payment before decrypted secrets are forgotten
 
@@ -51,9 +51,9 @@ def _entry(config) -> _Entry:
         e = _entries.get(key)
         if e is None or e.version != config.secrets_version:
             e = _Entry(version=config.secrets_version, last_used=now, creds=Credentials(
-                consumer_key=crypto.decrypt(config.consumer_key_enc),
-                consumer_secret=crypto.decrypt(config.consumer_secret_enc),
-                passkey=crypto.decrypt(config.passkey_enc)))
+                consumer_key=keyring.decrypt(config.consumer_key_enc),
+                consumer_secret=keyring.decrypt(config.consumer_secret_enc),
+                passkey=keyring.decrypt(config.passkey_enc)))
             _entries[key] = e
         e.last_used = now
         return e
