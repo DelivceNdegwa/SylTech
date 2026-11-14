@@ -36,3 +36,9 @@ lab-down:
 
 dev-admin:     ## create/update the local platform admin from DEV_PLATFORM_ADMIN_* in .env
 	$(DC) exec -T api python manage.py shell -c "import os; from apps.accounts.models import User; e=os.environ['DEV_PLATFORM_ADMIN_EMAIL']; u,_=User.objects.get_or_create(email=e, defaults={'full_name':'Syltech Admin'}); u.is_staff=u.is_superuser=u.is_platform_admin=True; u.set_password(os.environ['DEV_PLATFORM_ADMIN_PASSWORD']); u.save(); print('platform admin ready:', e)"
+
+# Change backend dependencies (the runtime image has no uv): make deps ARGS='add "httpx>=0.28"'
+deps:
+	docker build -q --target build -t syltech-backend-build ./backend >/dev/null
+	docker run --rm -u $(UID):$(GID) -e UV_CACHE_DIR=/tmp/uvc -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
+		-v "$(CURDIR)/backend:/app" -w /app syltech-backend-build uv $(ARGS)

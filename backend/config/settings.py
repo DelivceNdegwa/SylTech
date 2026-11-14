@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "apps.tenancy",
     "apps.routers",
     "apps.packages",
+    "apps.payments",
     "apps.audit",
 ]
 
@@ -147,6 +148,7 @@ CELERY_TASK_ROUTES = {
     # Anything that talks to routers runs only in the router-gateway container (inside the tunnel).
     "apps.routers.*": {"queue": "router"},
     "apps.packages.sync_router": {"queue": "router"},
+    "apps.payments.*": {"queue": "payments"},
     "apps.billing.*": {"queue": "payments"},
     "apps.notifications.*": {"queue": "notify"},
 }
@@ -156,6 +158,10 @@ CELERY_TIMEZONE = "Africa/Nairobi"
 # Direct (LAN) router connections are a development convenience only.
 ROUTER_ALLOW_DIRECT_CONNECTIONS = env_bool("ROUTER_ALLOW_DIRECT_CONNECTIONS", DEBUG)
 ROUTER_CONNECT_TIMEOUT = float(env("ROUTER_CONNECT_TIMEOUT", "5"))
+
+# --- Payments ----------------------------------------------------------------
+# Public HTTPS address Safaricom calls back (M-Pesa results). Must be reachable from the internet.
+PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", "https://example.invalid")
 
 # --- WireGuard hub ----------------------------------------------------------
 # Routers dial WG_PUBLIC_ENDPOINT (host:port). In production this is the VPS's public DNS name.
@@ -173,6 +179,8 @@ CELERY_BEAT_SCHEDULE = {
     "routers-sync-peers": {"task": "apps.routers.sync_peers", "schedule": crontab(minute="*/5")},
     "packages-pending-syncs": {"task": "apps.packages.pending_syncs", "schedule": 30.0,
                                "options": {"expires": 25}},
+    "payments-reconcile-prompts": {"task": "apps.payments.reconcile_prompts", "schedule": 30.0,
+                                   "options": {"expires": 25}},
     "routers-prune-samples": {"task": "apps.routers.prune_samples", "schedule": crontab(minute=17)},
 }
 

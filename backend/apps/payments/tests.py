@@ -1,0 +1,266 @@
+import base64
+import json
+import time
+from decimal import Decimal
+from unittest import mock
+
+import httpx
+import pytest
+
+from apps.core import crypto
+from apps.payments import daraja, services, tasks, vault
+from apps.payments.models import MpesaConfig, MpesaTransaction, normalize_phone
+from apps.routers.tests import call, make_isp
+
+KEY, SECRET, PASSKEY = "ck_live_AbCdEf123456", "cs_live_ZyXwVu987654", "pk_bfb279f9aa9bdbcf158e97dd71a467cd"
+FULL = {"environment": "sandbox", "kind": "paybill", "shortcode": "174379",
+        "consumer_key": KEY, "consumer_secret": SECRET, "passkey": PASSKEY}
+
+
+@pytest.fixture(autouse=True)
+def _isolate(monkeypatch, settings):
+    settings.PUBLIC_BASE_URL = "https://staging.syltech.test"
+    monkeypatch.setattr(tasks.send_prompt, "delay", mock.Mock())
+    vault.forget()
+    yield
+    vault.forget()
+
+
+@pytest.fixture
+def owner(free_tier):
+    return make_isp(free_tier)
+
+
+def leaks(payload) -> bool:
+    text = json.dumps(payload)
+    return any(s in text for s in (KEY, SECRET, PASSKEY))
+
+
+# ---- write-only secrets ---------------------------------------------------------------------------
+
+@pytest.mark.django_db
+def test_secrets_are_write_only_and_encrypted(client, owner):
+    user, isp = owner
+    res = call(client, "get", "/isp/payments/mpesa", user)
+    assert res.json()["configured"] is False
+    res = call(client, "put", "/isp/payments/mpesa", user, FULL)
+    assert res.status_code == 200, res.content
+    body = res.json()
+    assert not leaks(body)
+    assert body["secrets"] == {"consumer_key": True, "consumer_secret": True, "passkey": True}
+    assert body["ready"] and body["secrets_set_by"] == "Owner"
+    cfg = MpesaConfig.objects.get(isp=isp)
+    assert KEY not in cfg.consumer_key_enc and crypto.decrypt(cfg.consumer_key_enc) == KEY
+    assert not leaks(call(client, "get", "/isp/payments/mpesa", user).json())
+    # audit trail never contains secret values
+    from apps.audit.models import AuditLog
+    assert not leaks(list(AuditLog.objects.values_list("payload", flat=True)))
+
+    # editing other fields keeps the stored secrets (blank = keep)
+    v = cfg.secrets_version
+    res = call(client, "put", "/isp/payments/mpesa", user,
+               {**FULL, "consumer_key": "", "consumer_secret": None, "passkey": "  ", "account_label": "KahawaNet"})
+    assert res.status_code == 200 and res.json()["ready"]
+    cfg.refresh_from_db()
+    assert cfg.secrets_version == v and crypto.decrypt(cfg.passkey_enc) == PASSKEY
+
+    # replacing one secret bumps the version (every process drops its decrypted copy)
+    call(client, "put", "/isp/payments/mpesa", user, {**FULL, "consumer_key": None, "consumer_secret": None,
+                                                     "passkey": "new-passkey-123"})
+    cfg.refresh_from_db()
+    assert cfg.secrets_version == v + 1 and crypto.decrypt(cfg.passkey_enc) == "new-passkey-123"
+
+
+@pytest.mark.django_db
+def test_first_save_needs_all_secrets_and_env_switch_needs_new_ones(client, owner):
+    user, _ = owner
+    res = call(client, "put", "/isp/payments/mpesa", user, {**FULL, "passkey": None})
+    assert res.status_code == 400 and "passkey" in res.json()["error"]["details"]["fields"]
+    call(client, "put", "/isp/payments/mpesa", user, FULL)
+    res = call(client, "put", "/isp/payments/mpesa", user,
+               {**FULL, "environment": "production", "consumer_key": None, "consumer_secret": None, "passkey": None})
+    assert res.status_code == 400 and "sandbox and live" in res.json()["error"]["message"]
+    res = call(client, "put", "/isp/payments/mpesa", user, {**FULL, "kind": "till"})
+    assert res.status_code == 422  # till needs a till number
+
+
+@pytest.mark.django_db
+def test_roles_and_scopes(client, owner, platform_admin):
+    user, isp = owner
+    from apps.accounts.models import User
+    from apps.tenancy.models import Membership
+
+    support = User.objects.create_user(email="s@k.co.ke", password="x" * 12, full_name="S")
+    Membership.objects.create(user=support, isp=isp, role="support")
+    assert call(client, "put", "/isp/payments/mpesa", support, FULL).status_code == 403
+    assert call(client, "get", "/platform/payments/mpesa", user).status_code == 401  # ISP session
+    res = call(client, "put", "/platform/payments/mpesa", platform_admin, FULL)
+    assert res.status_code == 200 and not leaks(res.json())
+    assert MpesaConfig.objects.filter(isp__isnull=True).count() == 1
+    call(client, "put", "/platform/payments/mpesa", platform_admin, {**FULL, "shortcode": "600000"})
+    assert MpesaConfig.objects.filter(isp__isnull=True).count() == 1  # still one Syltech config
+
+
+def test_phone_numbers():
+    assert normalize_phone("0712 345 678") == "254712345678"
+    assert normalize_phone("+254112345678") == "254112345678"
+    assert normalize_phone("254712345678") == "254712345678"
+    assert normalize_phone("0812345678") is None and normalize_phone("abc") is None
+
+
+# ---- the vault: decrypt once per payment session -----------------------------------------------
+
+@pytest.mark.django_db
+def test_vault_decrypts_once_and_forgets(monkeypatch, owner):
+    _, isp = owner
+    cfg = services.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
+                               secrets={"consumer_key": KEY, "consumer_secret": SECRET, "passkey": PASSKEY})
+    calls = []
+    real = crypto.decrypt
+    monkeypatch.setattr(crypto, "decrypt", lambda t: calls.append(1) or real(t))
+    for _ in range(5):
+        creds = vault.credentials(cfg)
+    assert len(calls) == 3  # three secrets, decrypted once for five payments
+    assert creds.passkey == PASSKEY and repr(creds) == "Credentials(<sealed>)" and PASSKEY not in str(creds)
+    cfg.secrets_version += 1  # someone replaced a key
+    vault.credentials(cfg)
+    assert len(calls) == 6
+    monkeypatch.setattr(vault, "SESSION_IDLE", -1)  # idle session: forgotten on next sweep
+    vault._sweep(time.monotonic())
+    assert vault.held() == 0
+
+
+# ---- Daraja requests ----------------------------------------------------------------------------
+
+def mock_safaricom(monkeypatch, handler):
+    monkeypatch.setattr(daraja, "_client", httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+@pytest.mark.django_db
+def test_stk_push_payload_and_token_reuse(monkeypatch, owner):
+    _, isp = owner
+    cfg = services.save_config(isp=isp, data={"environment": "sandbox", "kind": "till", "shortcode": "174379",
+                                              "till_number": "5432100"},
+                               secrets={"consumer_key": KEY, "consumer_secret": SECRET, "passkey": PASSKEY})
+    seen = {"oauth": 0, "stk": []}
+
+    def handler(req: httpx.Request):
+        if req.url.path == "/oauth/v1/generate":
+            seen["oauth"] += 1
+            assert req.headers["authorization"] == "Basic " + base64.b64encode(f"{KEY}:{SECRET}".encode()).decode()
+            return httpx.Response(200, json={"access_token": "tok", "expires_in": "3599"})
+        body = json.loads(req.content)
+        seen["stk"].append(body)
+        assert req.headers["authorization"] == "Bearer tok"
+        return httpx.Response(200, json={"ResponseCode": "0", "MerchantRequestID": "m1",
+                                         "CheckoutRequestID": f"ws_CO_{len(seen['stk'])}", "CustomerMessage": "ok"})
+
+    mock_safaricom(monkeypatch, handler)
+    for _ in range(3):
+        daraja.stk_push(cfg, phone="254712345678", amount=Decimal("50.00"), reference="INV-1",
+                        description="Invoice", callback_url="https://x.test/cb/abc")
+    assert seen["oauth"] == 1  # one login for many payments
+    b = seen["stk"][0]
+    assert b["TransactionType"] == "CustomerBuyGoodsOnline" and b["PartyB"] == "5432100"
+    assert b["Amount"] == 50 and b["BusinessShortCode"] == "174379"
+    assert base64.b64decode(b["Password"]).decode() == f"174379{PASSKEY}{b['Timestamp']}"
+
+
+@pytest.mark.django_db
+def test_test_connection_reports_bad_keys(monkeypatch, client, owner):
+    user, isp = owner
+    call(client, "put", "/isp/payments/mpesa", user, FULL)
+    mock_safaricom(monkeypatch, lambda req: httpx.Response(400, json={"errorMessage": "Invalid credentials"}))
+    body = call(client, "post", "/isp/payments/mpesa/test-connection", user).json()
+    assert body["last_test_ok"] is False and "rejected" in body["last_test_message"]
+    mock_safaricom(monkeypatch, lambda req: httpx.Response(200, json={"access_token": "t", "expires_in": "3599"}))
+    body = call(client, "post", "/isp/payments/mpesa/test-connection", user).json()
+    assert body["last_test_ok"] is True
+
+
+# ---- payment lifecycle --------------------------------------------------------------------------
+
+def success_callback(checkout_id, amount=1, receipt="TKA1B2C3D4"):
+    return {"Body": {"stkCallback": {
+        "MerchantRequestID": "m1", "CheckoutRequestID": checkout_id, "ResultCode": 0,
+        "ResultDesc": "The service request is processed successfully.",
+        "CallbackMetadata": {"Item": [{"Name": "Amount", "Value": amount},
+                                      {"Name": "MpesaReceiptNumber", "Value": receipt},
+                                      {"Name": "TransactionDate", "Value": 20261114120000},
+                                      {"Name": "PhoneNumber", "Value": 254712345678}]}}}}
+
+
+def post_callback(client, token, body):
+    return client.post(f"/api/v1/payments/mpesa/callback/{token}", data=json.dumps(body),
+                       content_type="application/json")
+
+
+@pytest.mark.django_db
+def test_test_payment_flow_and_idempotent_callback(monkeypatch, client, owner):
+    user, isp = owner
+    call(client, "put", "/isp/payments/mpesa", user, FULL)
+    res = call(client, "post", "/isp/payments/mpesa/test-payment", user, {"phone": "0712345678"})
+    assert res.status_code == 202, res.content
+    tx = MpesaTransaction.objects.get(pk=res.json()["id"])
+    assert tx.status == "queued" and tx.phone == "254712345678" and tx.amount == 1
+
+    mock_safaricom(monkeypatch, lambda req: httpx.Response(200, json={"access_token": "t", "expires_in": "3599"})
+                   if "oauth" in req.url.path else httpx.Response(200, json={
+                       "ResponseCode": "0", "MerchantRequestID": "m1", "CheckoutRequestID": "ws_CO_1"}))
+    assert tasks.send_prompt.run(str(tx.pk)) == "prompted"
+    tx.refresh_from_db()
+    assert tx.status == "prompted" and tx.checkout_request_id == "ws_CO_1"
+    assert services.callback_url(tx).startswith("https://staging.syltech.test/api/v1/payments/mpesa/callback/")
+
+    # wrong token or wrong checkout id: ignored
+    assert post_callback(client, "nope", success_callback("ws_CO_1")).json()["ResultCode"] == 0
+    post_callback(client, tx.callback_token, success_callback("ws_CO_OTHER"))
+    tx.refresh_from_db()
+    assert tx.status == "prompted"
+
+    for _ in range(2):  # Safaricom may deliver twice
+        assert post_callback(client, tx.callback_token, success_callback("ws_CO_1")).status_code == 200
+    tx.refresh_from_db()
+    assert tx.status == "paid" and tx.receipt == "TKA1B2C3D4" and tx.paid_at
+    assert call(client, "get", f"/isp/payments/mpesa/payments/{tx.pk}", user).json()["status"] == "paid"
+    other, _ = make_isp(isp.tier, email="o@b.co.ke", name="Other Net")
+    assert call(client, "get", f"/isp/payments/mpesa/payments/{tx.pk}", other).status_code == 404
+
+
+@pytest.mark.django_db
+def test_failures_are_explained_and_lost_callbacks_reconciled(monkeypatch, client, owner):
+    user, isp = owner
+    call(client, "put", "/isp/payments/mpesa", user, FULL)
+    cfg = MpesaConfig.objects.get(isp=isp)
+    cancelled = MpesaTransaction.objects.create(config=cfg, isp=isp, purpose="test", phone="254712345678",
+                                                amount=1, status="prompted", checkout_request_id="ws_A")
+    post_callback(client, cancelled.callback_token, {"Body": {"stkCallback": {
+        "CheckoutRequestID": "ws_A", "ResultCode": 1032, "ResultDesc": "Request cancelled by user"}}})
+    cancelled.refresh_from_db()
+    assert cancelled.status == "failed" and cancelled.failure_reason == "The customer cancelled the prompt."
+
+    lost = MpesaTransaction.objects.create(config=cfg, isp=isp, purpose="test", phone="254712345678",
+                                           amount=1, status="prompted", checkout_request_id="ws_B")
+    MpesaTransaction.objects.filter(pk=lost.pk).update(created_at=lost.created_at - tasks.QUERY_AFTER * 2)
+    mock_safaricom(monkeypatch, lambda req: httpx.Response(200, json={"access_token": "t", "expires_in": "3599"})
+                   if "oauth" in req.url.path else httpx.Response(200, json={
+                       "ResultCode": "1037", "ResultDesc": "DS timeout user cannot be reached"}))
+    assert tasks.reconcile_prompts.run() == 1
+    lost.refresh_from_db()
+    assert lost.status == "failed" and "couldn't be reached" in lost.failure_reason
+
+
+@pytest.mark.django_db
+def test_duplicate_receipt_counts_once(owner):
+    _, isp = owner
+    cfg = services.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
+                               secrets={"consumer_key": KEY, "consumer_secret": SECRET, "passkey": PASSKEY})
+    a = MpesaTransaction.objects.create(config=cfg, isp=isp, purpose="test", phone="254712345678", amount=5,
+                                        status="prompted", checkout_request_id="ws_1")
+    b = MpesaTransaction.objects.create(config=cfg, isp=isp, purpose="test", phone="254712345678", amount=5,
+                                        status="prompted", checkout_request_id="ws_2")
+    meta = {"MpesaReceiptNumber": "TKSAME", "Amount": 3}
+    assert services.apply_result(a.pk, code="0", desc="", meta=meta).status == "paid"
+    a.refresh_from_db()
+    assert a.amount == Decimal("3") and "expected KES 5" in a.failure_reason  # partial payment recorded
+    assert services.apply_result(b.pk, code="0", desc="", meta=meta).status == "failed"
