@@ -1,0 +1,206 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useState } from "react";
+import {
+  Activity,
+  Banknote,
+  Building2,
+  CreditCard,
+  Gauge,
+  Layers,
+  LogOut,
+  Menu,
+  Router as RouterIcon,
+  Settings,
+  Users,
+  X,
+} from "lucide-react";
+
+import { Alert, Button, cx, Led, Logo, Spinner } from "@/components/ui";
+import { api } from "@/lib/api";
+import { SessionProvider, useSession } from "@/lib/session";
+
+const ISP_NAV = [
+  { href: "/overview", label: "Overview", icon: Gauge },
+  { href: "/routers", label: "Routers", icon: RouterIcon },
+  { href: "/subscribers", label: "Subscribers", icon: Users },
+  { href: "/payments", label: "Payments", icon: CreditCard },
+  { href: "/settings", label: "Settings", icon: Settings },
+];
+const PLATFORM_NAV = [
+  { href: "/platform/overview", label: "Platform overview", icon: Activity },
+  { href: "/platform/isps", label: "ISPs", icon: Building2 },
+  { href: "/platform/tariff", label: "Tariff", icon: Banknote },
+  { href: "/platform/tiers", label: "Plans", icon: Layers },
+];
+
+export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  // Platform console and ISP dashboard are separate sessions with separate sign-in pages.
+  const scope = usePathname().startsWith("/platform") ? "platform" : "isp";
+  const onSignedOut = useCallback(
+    () => router.replace(scope === "platform" ? "/platform/login" : "/login"),
+    [router, scope],
+  );
+  return (
+    <SessionProvider
+      key={scope}
+      scope={scope}
+      onSignedOut={onSignedOut}
+      fallback={(s) =>
+        s.status === "loading" ? (
+          <div className="grid min-h-dvh place-items-center">
+            <Spinner label="Opening your workspace" />
+          </div>
+        ) : (
+          <div className="mx-auto max-w-md px-5 py-24">
+            <Alert>{s.message}</Alert>
+          </div>
+        )
+      }
+    >
+      <Shell scope={scope}>{children}</Shell>
+    </SessionProvider>
+  );
+}
+
+function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | "platform" }) {
+  const { user, isp } = useSession();
+  const pathname = usePathname();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+
+  async function signOut() {
+    await api(scope === "platform" ? "/platform-auth/logout" : "/auth/logout", { method: "POST" }).catch(() => {});
+    router.replace(scope === "platform" ? "/platform/login" : "/login");
+  }
+
+  const nav = (
+    <nav className="flex flex-1 flex-col gap-6 px-3" aria-label="Main">
+      {scope === "isp" && isp && <NavGroup items={ISP_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />}
+      {scope === "platform" && user.is_platform_admin && (
+        <div>
+          <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60">Syltech platform</p>
+          <NavGroup items={PLATFORM_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
+        </div>
+      )}
+    </nav>
+  );
+
+  const footer = (
+    <div className="border-t border-line px-5 py-4">
+      <p className="truncate text-sm font-medium text-white">{user.full_name}</p>
+      <p className="truncate text-xs text-sidebar-ink/70">{user.email}</p>
+      <button
+        onClick={signOut}
+        className="mt-3 inline-flex items-center gap-2 rounded-md text-sm text-sidebar-ink hover:text-white"
+      >
+        <LogOut size={15} aria-hidden /> Sign out
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
+      {/* Desktop sidebar */}
+      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-sidebar text-sidebar-ink backdrop-blur-xl lg:flex">
+        <div className="px-6 pb-6 pt-6">
+          <Logo tone="light" />
+        </div>
+        {isp && <WorkspaceBadge />}
+        {nav}
+        {footer}
+      </aside>
+
+      {/* Mobile top bar + drawer */}
+      <div className="flex items-center justify-between border-b border-line bg-sidebar px-4 py-3 backdrop-blur-xl lg:hidden">
+        <Logo />
+        <Button variant="ghost" className="h-9 px-2.5" onClick={() => setOpen(true)} aria-label="Open menu">
+          <Menu size={20} />
+        </Button>
+      </div>
+      {open && (
+        <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setOpen(false)} />
+          <aside className="absolute inset-y-0 left-0 flex w-72 flex-col border-r border-line bg-[#06131a] text-sidebar-ink">
+            <div className="flex items-center justify-between px-5 py-5">
+              <Logo tone="light" />
+              <button onClick={() => setOpen(false)} aria-label="Close menu" className="text-sidebar-ink hover:text-white">
+                <X size={20} />
+              </button>
+            </div>
+            {isp && <WorkspaceBadge />}
+            {nav}
+            {footer}
+          </aside>
+        </div>
+      )}
+
+      <main className="min-w-0 px-3 py-5 sm:px-5 lg:px-6 lg:py-6">
+        {isp && isp.status !== "active" && (
+          <div className="mb-6">
+            <Alert tone="amber">
+              {isp.status === "expired"
+                ? "Your plan has expired. Your network keeps running, but changes are paused until you renew."
+                : "This workspace is suspended. Contact Syltech support to restore access."}
+            </Alert>
+          </div>
+        )}
+        <div className="mx-auto max-w-[1520px]">{children}</div>
+      </main>
+    </div>
+  );
+}
+
+function WorkspaceBadge() {
+  const { isp } = useSession();
+  if (!isp) return null;
+  const led = isp.status === "active" ? "green" : isp.status === "expired" ? "amber" : "red";
+  return (
+    <div className="mx-3 mb-6 rounded-xl border border-line bg-surface px-3.5 py-3">
+      <p className="truncate font-medium text-white">{isp.name}</p>
+      <div className="mt-1 flex items-center justify-between text-sm">
+        <span className="[&_span]:text-sidebar-ink">
+          <Led color={led}>{isp.status === "active" ? "Active" : isp.status === "expired" ? "Renewal needed" : "Suspended"}</Led>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function NavGroup({
+  items,
+  pathname,
+  onNavigate,
+}: {
+  items: { href: string; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[];
+  pathname: string;
+  onNavigate: () => void;
+}) {
+  return (
+    <ul className="flex flex-col gap-0.5">
+      {items.map(({ href, label, icon: Icon }) => {
+        const active = pathname === href || pathname.startsWith(href + "/");
+        return (
+          <li key={href}>
+            <Link
+              href={href}
+              onClick={onNavigate}
+              aria-current={active ? "page" : undefined}
+              className={cx(
+                "relative flex items-center gap-3 rounded-[5px] px-3 py-2 text-[0.92rem] transition-colors",
+                active ? "bg-sidebar-active font-medium text-black" : "text-sidebar-ink hover:bg-white/[0.04] hover:text-white",
+              )}
+            >
+              
+              <Icon size={17} className={active ? "text-black" : undefined} />
+              {label}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

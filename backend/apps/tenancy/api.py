@@ -1,0 +1,422 @@
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID
+
+from django.db import transaction
+from django.db.models import Count, Q
+from django.db.models.functions import TruncDate
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from ninja import Field, Query, Router, Schema
+from pydantic import EmailStr, field_validator
+
+from apps.accounts.api import KE_PHONE_HELP, normalize_phone
+from apps.accounts.auth import get_tenant, jwt_auth, platform_auth, require_platform_admin
+from apps.audit import services as audit
+from apps.core.errors import PermissionDenied
+
+from . import limits, services, tariff
+from .models import ADDONS, ISP, Tier
+
+public_router = Router(tags=["tiers"])
+isp_router = Router(tags=["isp"], auth=jwt_auth)
+platform_router = Router(tags=["platform"], auth=platform_auth)
+
+MAX_PAGE_SIZE = 100
+
+
+# ---- schemas ---------------------------------------------------------------------------------
+
+class TierOut(Schema):
+    id: int
+    code: str
+    name: str
+    description: str
+    price_monthly: Decimal
+    currency: str
+    trial_days: int | None
+    max_routers: int | None
+    max_subscribers: int | None
+    max_staff: int | None
+    features: dict
+    is_default_signup: bool
+    is_public: bool
+    is_active: bool
+    sort_order: int
+
+
+class TierIn(Schema):
+    code: str = Field(min_length=2, max_length=40, pattern=r"^[a-z0-9-]+$")
+    name: str = Field(min_length=2, max_length=80)
+    description: str = ""
+    price_monthly: Decimal = Field(default=Decimal("0"), ge=0, max_digits=10, decimal_places=2)
+    trial_days: int | None = Field(default=None, ge=1)
+    max_routers: int | None = Field(default=None, ge=0)
+    max_subscribers: int | None = Field(default=None, ge=0)
+    max_staff: int | None = Field(default=None, ge=1)
+    features: dict = {}
+    is_public: bool = True
+    is_active: bool = True
+    sort_order: int = 0
+
+
+class TierPatch(Schema):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    description: str | None = None
+    price_monthly: Decimal | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+    trial_days: int | None = Field(default=None, ge=1)
+    max_routers: int | None = Field(default=None, ge=0)
+    max_subscribers: int | None = Field(default=None, ge=0)
+    max_staff: int | None = Field(default=None, ge=1)
+    features: dict | None = None
+    is_default_signup: bool | None = None
+    is_public: bool | None = None
+    is_active: bool | None = None
+    sort_order: int | None = None
+
+
+class UsageItem(Schema):
+    used: int
+    limit: int | None
+
+
+class BandOut(Schema):
+    start: int
+    up_to: int | None
+    monthly_fee: Decimal
+    per_subscriber: Decimal
+    currency: str
+
+
+class BandIn(Schema):
+    up_to: int | None = Field(default=None, ge=1, le=10_000_000)
+    monthly_fee: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    per_subscriber: Decimal = Field(default=Decimal(0), ge=0, max_digits=10, decimal_places=2)
+
+
+class TariffIn(Schema):
+    bands: list[BandIn] = Field(min_length=1, max_length=50)
+
+
+class BillingOut(Schema):
+    subscribers: int
+    band: BandOut | None
+    monthly_fee: Decimal | None
+    currency: str
+
+
+class CurrentISPOut(Schema):
+    id: UUID
+    name: str
+    slug: str
+    email: str
+    phone: str
+    status: str
+    role: str
+    tier: TierOut
+    tier_started_at: datetime
+    tier_expires_at: datetime | None
+    addons: dict[str, bool]
+    usage: dict[str, UsageItem]
+    billing: BillingOut
+    created_at: datetime
+
+
+class ISPProfileIn(Schema):
+    """What an ISP may change about itself. The slug stays fixed: it's a stable identifier."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    email: EmailStr | None = None
+    phone: str | None = Field(default=None, description=KE_PHONE_HELP)
+    addons: dict[Literal["sms", "vouchers", "reports"], bool] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("Enter at least 2 characters.")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_phone(v)
+
+
+class ISPRowOut(Schema):
+    id: UUID
+    name: str
+    slug: str
+    email: str
+    phone: str
+    status: str
+    tier_code: str
+    tier_name: str
+    owner_email: str
+    tier_expires_at: datetime | None
+    created_at: datetime
+
+
+class ISPPageOut(Schema):
+    items: list[ISPRowOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class ISPListQuery(Schema):
+    q: str | None = None
+    status: ISP.Status | None = None
+    tier: str | None = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=25, ge=1, le=MAX_PAGE_SIZE)
+
+
+class ISPPatch(Schema):
+    tier_id: int | None = None
+    tier_expires_at: datetime | None = None
+    status: ISP.Status | None = None
+
+
+class PlatformStatsOut(Schema):
+    isps_total: int
+    isps_active: int
+    isps_suspended: int
+    isps_expired: int
+    by_tier: list[dict]
+    routers_total: int
+    routers_online: int
+    routers_down: int
+    routers_waiting: int
+    subscribers_total: int
+    monthly_revenue: Decimal
+    currency: str
+    by_band: list[dict]
+    signups_30d: list[int]
+    top_isps: list[dict]
+
+
+# ---- public ----------------------------------------------------------------------------------
+
+@public_router.get("/tiers", response=list[TierOut], auth=None)
+def public_tiers(request):
+    """Plans shown on the sign-up page."""
+    return Tier.objects.filter(is_active=True, is_public=True)
+
+
+@public_router.get("/tariff", response=list[BandOut], auth=None)
+def public_tariff(request):
+    """Monthly price by number of subscribers (shown on sign-up)."""
+    return tariff.bands()
+
+
+# ---- current ISP -----------------------------------------------------------------------------
+
+def _current_out(ctx) -> dict:
+    isp = ctx.isp
+    used = limits.current_usage(isp.pk)
+    band = tariff.band_for(used["subscribers"])
+    return {
+        "billing": {"subscribers": used["subscribers"], "band": band,
+                    "monthly_fee": band.fee_for(used["subscribers"]) if band else None,
+                    "currency": band.currency if band else "KES"},
+        "id": isp.pk, "name": isp.name, "slug": isp.slug, "email": isp.email, "phone": isp.phone,
+        "status": isp.status, "role": ctx.role, "tier": isp.tier,
+        "tier_started_at": isp.tier_started_at, "tier_expires_at": isp.tier_expires_at,
+        "created_at": isp.created_at,
+        "addons": {a: bool((isp.addons or {}).get(a)) for a in ADDONS},
+        "usage": {r: {"used": used[r], "limit": isp.tier.limit_for(r)}
+                  for r in limits.LIMITED_RESOURCES},
+    }
+
+
+@isp_router.get("/current", response=CurrentISPOut)
+def current_isp(request):
+    return _current_out(get_tenant(request))
+
+
+PROFILE_EDITORS = ("owner", "admin")
+
+
+@isp_router.patch("/current", response=CurrentISPOut)
+def update_current_isp(request, data: ISPProfileIn):
+    ctx = get_tenant(request)
+    if ctx.role not in PROFILE_EDITORS:
+        raise PermissionDenied("Only the owner or an admin can change the business profile.")
+    changes = data.dict(exclude_unset=True, exclude_none=True)
+    isp = ctx.isp
+    if "addons" in changes:  # partial update: only the extras sent are switched
+        changes["addons"] = {**{a: bool((isp.addons or {}).get(a)) for a in ADDONS}, **changes["addons"]}
+    before = {k: getattr(isp, k) for k in changes}
+    changed = {k: v for k, v in changes.items() if before[k] != v}
+    if changed:
+        for k, v in changed.items():
+            setattr(isp, k, v)
+        isp.save(update_fields=[*changed, "updated_at"])
+        audit.record("isp.profile_updated", request=request, isp=isp, target=isp,
+                     payload={k: {"from": before[k], "to": v} for k, v in changed.items()})
+    return _current_out(ctx)
+
+
+# ---- platform admin --------------------------------------------------------------------------
+
+@platform_router.get("/stats", response=PlatformStatsOut)
+def platform_stats(request):
+    """Everything on the platform overview, in a fixed number of queries (not one per ISP)."""
+    require_platform_admin(request)
+    from apps.routers.models import Router
+
+    agg = ISP.objects.aggregate(
+        total=Count("id"),
+        active=Count("id", filter=Q(status=ISP.Status.ACTIVE)),
+        suspended=Count("id", filter=Q(status=ISP.Status.SUSPENDED)),
+        expired=Count("id", filter=Q(status=ISP.Status.EXPIRED)),
+    )
+    by_tier = [{"code": c, "name": n, "isps": k} for c, n, k in
+               Tier.objects.annotate(isp_count=Count("isps")).order_by("sort_order")
+               .values_list("code", "name", "isp_count")]
+    r = Router.objects.aggregate(
+        total=Count("id"),
+        online=Count("id", filter=Q(status=Router.Status.ONLINE)),
+        down=Count("id", filter=Q(status__in=[Router.Status.OFFLINE, Router.Status.ERROR])),
+        waiting=Count("id", filter=Q(status__in=[Router.Status.PENDING, Router.Status.CONNECTING])),
+    )
+
+    # Revenue: active ISPs only, priced by their subscriber band.
+    active = list(ISP.objects.filter(status=ISP.Status.ACTIVE).values_list("id", "name"))
+    ids = [i for i, _ in active]
+    subs = limits.usage_for_many("subscribers", ids)
+    routers = limits.usage_for_many("routers", ids)
+    table = tariff.bands()
+    revenue = Decimal(0)
+    band_counts: dict[int, int] = {}
+    rows = []
+    for isp_id, name in active:
+        band = tariff.band_for(subs[isp_id], table)
+        fee = band.fee_for(subs[isp_id]) if band else Decimal(0)
+        revenue += fee
+        if band:
+            band_counts[band.start] = band_counts.get(band.start, 0) + 1
+        rows.append({"id": str(isp_id), "name": name, "subscribers": subs[isp_id],
+                     "routers": routers[isp_id], "monthly_fee": fee})
+    rows.sort(key=lambda x: (x["monthly_fee"], x["subscribers"], x["routers"]), reverse=True)
+
+    today = timezone.localdate()
+    since = today - timedelta(days=29)
+    per_day = dict(ISP.objects.filter(created_at__date__gte=since)
+                   .annotate(day=TruncDate("created_at")).values("day").annotate(n=Count("id"))
+                   .values_list("day", "n"))
+    return {"isps_total": agg["total"], "isps_active": agg["active"],
+            "isps_suspended": agg["suspended"], "isps_expired": agg["expired"],
+            "by_tier": by_tier,
+            "routers_total": r["total"], "routers_online": r["online"], "routers_down": r["down"],
+            "routers_waiting": r["waiting"],
+            "subscribers_total": sum(subs.values()),
+            "monthly_revenue": revenue, "currency": table[0].currency if table else "KES",
+            "by_band": [{"start": b.start, "up_to": b.up_to, "monthly_fee": b.monthly_fee,
+                         "per_subscriber": b.per_subscriber, "isps": band_counts.get(b.start, 0)}
+                        for b in table],
+            "signups_30d": [per_day.get(since + timedelta(days=d), 0) for d in range(30)],
+            "top_isps": rows[:8]}
+
+
+@platform_router.get("/tariff", response=list[BandOut])
+def get_tariff(request):
+    require_platform_admin(request)
+    return tariff.bands()
+
+
+@platform_router.put("/tariff", response=list[BandOut])
+def put_tariff(request, data: TariffIn):
+    require_platform_admin(request)
+    before = [{"up_to": b.up_to, "monthly_fee": str(b.monthly_fee), "per_subscriber": str(b.per_subscriber)}
+              for b in tariff.bands()]
+    rows = [b.dict() for b in data.bands]
+    result = tariff.replace(rows)
+    audit.record("tariff.updated", request=request,
+                 payload={"from": before, "to": [{"up_to": r["up_to"], "monthly_fee": str(r["monthly_fee"]),
+                                                  "per_subscriber": str(r["per_subscriber"])} for r in rows]})
+    return result
+
+
+@platform_router.get("/tiers", response=list[TierOut])
+def list_tiers(request):
+    require_platform_admin(request)
+    return Tier.objects.all()
+
+
+@platform_router.post("/tiers", response={201: TierOut})
+def create_tier(request, data: TierIn):
+    require_platform_admin(request)
+    tier = Tier.objects.create(**data.dict())
+    audit.record("tier.created", request=request, target=tier, payload=data.dict(mode="json"))
+    return 201, tier
+
+
+@platform_router.patch("/tiers/{tier_id}", response=TierOut)
+def update_tier(request, tier_id: int, data: TierPatch):
+    require_platform_admin(request)
+    tier = get_object_or_404(Tier, pk=tier_id)
+    changes = data.dict(exclude_unset=True)
+    with transaction.atomic():
+        if changes.get("is_default_signup"):
+            Tier.objects.filter(is_default_signup=True).exclude(pk=tier.pk).update(
+                is_default_signup=False)
+        for field, value in changes.items():
+            setattr(tier, field, value)
+        tier.save()
+    audit.record("tier.updated", request=request, target=tier,
+                 payload=data.dict(exclude_unset=True, mode="json"))
+    return tier
+
+
+@platform_router.get("/isps", response=ISPPageOut)
+def list_isps(request, filters: Query[ISPListQuery]):
+    require_platform_admin(request)
+    qs = ISP.objects.select_related("tier", "owner").order_by("-created_at")
+    if filters.q:
+        qs = qs.filter(Q(name__icontains=filters.q) | Q(email__icontains=filters.q)
+                       | Q(phone__icontains=filters.q) | Q(slug__icontains=filters.q))
+    if filters.status:
+        qs = qs.filter(status=filters.status)
+    if filters.tier:
+        qs = qs.filter(tier__code=filters.tier)
+    total = qs.count()
+    start = (filters.page - 1) * filters.page_size
+    rows = qs[start:start + filters.page_size]
+    return {
+        "items": [{"id": i.pk, "name": i.name, "slug": i.slug, "email": i.email,
+                   "phone": i.phone, "status": i.status, "tier_code": i.tier.code,
+                   "tier_name": i.tier.name, "owner_email": i.owner.email,
+                   "tier_expires_at": i.tier_expires_at, "created_at": i.created_at}
+                  for i in rows],
+        "total": total, "page": filters.page, "page_size": filters.page_size,
+    }
+
+
+@platform_router.patch("/isps/{isp_id}", response=ISPRowOut)
+def update_isp(request, isp_id: UUID, data: ISPPatch):
+    require_platform_admin(request)
+    isp = get_object_or_404(ISP.objects.select_related("tier", "owner"), pk=isp_id)
+    changes = data.dict(exclude_unset=True)
+    if "tier_id" in changes:
+        tier = get_object_or_404(Tier, pk=changes["tier_id"])
+        isp = services.change_tier(isp=isp, tier=tier, expires_at=changes.get("tier_expires_at"),
+                                   request=request)
+    elif "tier_expires_at" in changes:
+        isp.tier_expires_at = changes["tier_expires_at"]
+        isp.save(update_fields=["tier_expires_at", "updated_at"])
+    if "status" in changes and changes["status"] != isp.status:
+        isp.status = changes["status"]
+        isp.save(update_fields=["status", "updated_at"])
+        audit.record("isp.status_changed", request=request, isp=isp, target=isp,
+                     payload={"status": isp.status})
+    isp = ISP.objects.select_related("tier", "owner").get(pk=isp.pk)
+    return {"id": isp.pk, "name": isp.name, "slug": isp.slug, "email": isp.email,
+            "phone": isp.phone, "status": isp.status, "tier_code": isp.tier.code,
+            "tier_name": isp.tier.name, "owner_email": isp.owner.email,
+            "tier_expires_at": isp.tier_expires_at, "created_at": isp.created_at}

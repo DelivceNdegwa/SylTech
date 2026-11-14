@@ -1,0 +1,113 @@
+from django.conf import settings
+from django.db import connection, transaction
+from django.utils import timezone
+from django.utils.crypto import get_random_string
+
+from apps.audit import services as audit
+from apps.core.errors import ApiError, Conflict
+from apps.tenancy import limits
+
+from . import wireguard
+from .models import Router, RouterEvent
+
+PASSWORD_CHARS = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def new_api_password() -> str:
+    # Letters and digits only: nothing that needs escaping inside a RouterOS quoted string.
+    return get_random_string(28, PASSWORD_CHARS)
+
+
+def _next_vpn_ip() -> str:
+    with connection.cursor() as cur:
+        cur.execute("SELECT nextval('routers_vpn_host_seq')")
+        return wireguard.address_for_host_number(cur.fetchone()[0])
+
+
+def event(router: Router, kind: str, message: str) -> None:
+    RouterEvent.objects.create(router=router, kind=kind, message=message)
+
+
+def create_router(*, isp, name: str, site: str, mode: str, connection_type: str = "vpn",
+                  host: str = "", api_port: int = 8728, api_username: str = "",
+                  api_password: str = "", request=None) -> Router:
+    if connection_type == Router.Connection.DIRECT and not settings.ROUTER_ALLOW_DIRECT_CONNECTIONS:
+        raise ApiError("Direct connections are disabled on this server.", code="direct_disabled")
+    if Router.objects.filter(isp=isp, name__iexact=name.strip()).exists():
+        raise Conflict("You already have a router with this name.", code="router_name_taken",
+                       details={"field": "name"})
+
+    with transaction.atomic():
+        limits.ensure_within_limit(isp.pk, "routers")
+        router = Router(isp=isp, name=name.strip(), site=site.strip(), mode=mode,
+                        connection=connection_type)
+        if connection_type == Router.Connection.VPN:
+            keys = wireguard.generate_keypair()
+            router.vpn_ip = _next_vpn_ip()
+            router.wg_public_key = keys.public
+            router.wg_private_key = keys.private
+            router.api_password = new_api_password()
+        else:
+            router.host = host
+            router.api_port = api_port
+            router.api_username = api_username or "admin"
+            router.api_password = api_password
+            router.status = Router.Status.CONNECTING
+        router.save()
+        event(router, "created", "Router added to Syltech.")
+        audit.record("router.created", request=request, isp=isp, target=router,
+                     payload={"name": router.name, "connection": router.connection})
+
+    from . import tasks
+
+    if router.connection == Router.Connection.VPN:
+        transaction.on_commit(lambda: tasks.add_peer.delay(str(router.pk)))
+    else:
+        transaction.on_commit(lambda: tasks.verify_router.delay(str(router.pk)))
+    return router
+
+
+def rotate_credentials(router: Router, request=None) -> Router:
+    """New WG keys + API password. The ISP must paste the new script."""
+    from . import tasks
+
+    old_key = router.wg_public_key
+    with transaction.atomic():
+        router = Router.objects.select_for_update().get(pk=router.pk)
+        keys = wireguard.generate_keypair()
+        router.wg_public_key = keys.public
+        router.wg_private_key = keys.private
+        router.api_password = new_api_password()
+        router.status = Router.Status.PENDING
+        router.last_handshake_at = None
+        router.save()
+        event(router, "rotated", "Credentials replaced. Paste the new setup script.")
+        audit.record("router.credentials_rotated", request=request, isp=router.isp, target=router)
+    transaction.on_commit(lambda: tasks.replace_peer.delay(str(router.pk), old_key))
+    return router
+
+
+def delete_router(router: Router, request=None) -> None:
+    from . import tasks
+
+    key = router.wg_public_key
+    audit.record("router.deleted", request=request, isp=router.isp, target=router,
+                 payload={"name": router.name})
+    router.delete()
+    if key:
+        transaction.on_commit(lambda: tasks.remove_peer.delay(key))
+
+
+def set_status(router: Router, status: str, message: str = "", **fields) -> None:
+    """Update status (+ fields) and log an event only when the status actually changes."""
+    changed = router.status != status
+    router.status = status
+    for k, v in fields.items():
+        setattr(router, k, v)
+    if status == Router.Status.ONLINE:
+        router.last_error = ""
+        router.last_seen_at = timezone.now()
+        router.first_online_at = router.first_online_at or router.last_seen_at
+    router.save()
+    if changed and message:
+        event(router, status, message)

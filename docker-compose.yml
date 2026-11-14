@@ -1,0 +1,207 @@
+# Syltech Telecom — local development stack.
+# Everything is reached through Caddy on http://localhost:8088
+#   /            -> Next.js dashboard
+#   /api/v1/     -> Django API   (docs at /api/v1/docs)
+#   /django-admin/ -> Django admin (platform back office)
+# Postgres and Redis are NOT published to the host (ports 5432/6379 are used by other projects).
+
+name: syltech
+
+x-backend: &backend
+  build:
+    context: ./backend
+    args:
+      UV_GROUPS: ""            # include dev deps (pytest, ruff) locally
+  env_file: .env
+  user: "${UID:-1000}:${GID:-1000}"   # so makemigrations can write to the bind mount
+  volumes:
+    - ./backend:/app
+  depends_on:
+    pgbouncer:
+      condition: service_started
+    redis:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    command: >
+      postgres -c max_connections=200 -c shared_buffers=256MB
+               -c log_min_duration_statement=250
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5442:5432"   # optional: for a local SQL client
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.25.2-p0
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      LISTEN_PORT: "6432"
+      MAX_CLIENT_CONN: "2000"
+      DEFAULT_POOL_SIZE: "40"
+      MAX_PREPARED_STATEMENTS: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes --maxmemory-policy noeviction
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # One-shot: applies migrations straight to Postgres (not through PgBouncer), then exits.
+  migrate:
+    build:
+      context: ./backend
+      args:
+        UV_GROUPS: ""
+    env_file: .env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./backend:/app
+    command: python manage.py migrate --noinput
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    # Dev: auto-reload. The image's default CMD is the production Gunicorn command.
+    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --reload --reload-dir /app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  worker:
+    <<: *backend
+    command: celery -A config worker -l info -Q default,payments,notify --concurrency 4
+
+  # WireGuard hub + the only worker for the `router` queue. Lives inside the tunnel network so it
+  # can reach every router at its 10.66.x.x address. Routers dial it at 10.231.0.10:51820 (dev).
+  router-gateway:
+    <<: *backend
+    user: "0:0"                  # needs root + NET_ADMIN to manage the wg0 interface
+    cap_add:
+      - NET_ADMIN
+    command: /app/scripts/gateway-entrypoint.sh
+    sysctls:
+      net.ipv4.ip_forward: "0"   # the hub talks to routers; it never relays router-to-router traffic
+    ports:
+      - "51820:51820/udp"        # physical routers on your LAN dial the laptop's IP on this port
+    networks:
+      default:
+        ipv4_address: 10.231.0.10
+
+  beat:
+    <<: *backend
+    command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
+
+  frontend:
+    build:
+      context: ./frontend
+      target: dev
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+      API_INTERNAL_URL: http://api:8000
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10-alpine
+    ports:
+      - "8088:80"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on:
+      - api
+      - frontend
+    restart: unless-stopped
+
+  # --- Router lab (optional): virtual MikroTik routers (RouterOS CHR under QEMU/KVM) ---
+  # Start with:  make lab-up      The backend reaches them at chr1:8728, chr2:8728, chr3:8728.
+  # WebFig (browser UI) for each: http://localhost:8181 / 8182 / 8183   (login: admin, no password at first)
+  # WinBox for each: 127.0.0.1:8291 / 8292 / 8293
+  chr1:
+    &chr
+    image: evilfreelancer/docker-routeros:7.23.8
+    profiles: ["lab"]
+    devices:
+      - /dev/kvm
+      - /dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - chr1data:/data
+    ports:
+      - "127.0.0.1:8181:80"
+      - "127.0.0.1:8291:8291"   # WinBox: connect to 127.0.0.1:8291
+    restart: unless-stopped
+  chr2:
+    <<: *chr
+    volumes:
+      - chr2data:/data
+    ports:
+      - "127.0.0.1:8182:80"
+      - "127.0.0.1:8292:8291"   # WinBox: connect to 127.0.0.1:8292
+  chr3:
+    <<: *chr
+    volumes:
+      - chr3data:/data
+    ports:
+      - "127.0.0.1:8183:80"
+      - "127.0.0.1:8293:8291"   # WinBox: connect to 127.0.0.1:8293
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.231.0.0/24
+          ip_range: 10.231.0.128/25   # automatic addresses; .2-.127 are free for fixed ones
+
+volumes:
+  pgdata:
+  redisdata:
+  caddydata:
+  chr1data:
+  chr2data:
+  chr3data:

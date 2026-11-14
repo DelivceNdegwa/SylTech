@@ -1,0 +1,211 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from django.contrib.auth import authenticate
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.http import HttpResponse
+from django.middleware.csrf import get_token
+from ninja import Router, Schema
+from pydantic import EmailStr, Field, field_validator
+
+from apps.audit import services as audit
+from apps.core.errors import ApiError, NotAuthenticated, PermissionDenied
+from apps.core.ratelimit import check_rate_limit, client_ip
+from apps.tenancy import services as tenancy
+
+from . import tokens
+from .auth import jwt_auth, platform_auth
+from .models import User
+
+router = Router(tags=["auth"])
+
+KE_PHONE_HELP = "Kenyan mobile number, e.g. 0712345678 or +254712345678"
+
+
+def normalize_phone(value: str) -> str:
+    digits = "".join(ch for ch in value if ch.isdigit())
+    if digits.startswith("0") and len(digits) == 10:
+        digits = "254" + digits[1:]
+    elif len(digits) == 9 and digits[0] in "17":
+        digits = "254" + digits
+    if not (digits.startswith("254") and len(digits) == 12 and digits[3] in "17"):
+        raise ValueError(f"Enter a valid {KE_PHONE_HELP}.")
+    return "+" + digits
+
+
+# ---- schemas ---------------------------------------------------------------------------------
+
+class RegisterISPIn(Schema):
+    isp_name: str = Field(min_length=2, max_length=120)
+    owner_name: str = Field(min_length=2, max_length=150)
+    email: EmailStr
+    phone: str = Field(description=KE_PHONE_HELP)
+    password: str = Field(min_length=8, max_length=128)
+    addons: list[Literal["sms", "vouchers", "reports"]] = Field(default_factory=list, max_length=3)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str) -> str:
+        return normalize_phone(v)
+
+
+class LoginIn(Schema):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class MembershipOut(Schema):
+    isp_id: UUID
+    isp_name: str
+    isp_slug: str
+    role: str
+
+
+class UserOut(Schema):
+    id: UUID
+    email: str
+    full_name: str
+    phone: str
+    is_platform_admin: bool
+    memberships: list[MembershipOut]
+
+
+class SessionOut(Schema):
+    user: UserOut
+    access: str
+    access_expires_at: datetime
+
+
+class OkOut(Schema):
+    ok: bool = True
+
+
+def user_out(user: User) -> dict:
+    memberships = (user.memberships.filter(is_active=True).select_related("isp")
+                   .order_by("created_at"))
+    return {
+        "id": user.pk, "email": user.email, "full_name": user.full_name, "phone": user.phone,
+        "is_platform_admin": user.is_platform_admin,
+        "memberships": [{"isp_id": m.isp_id, "isp_name": m.isp.name, "isp_slug": m.isp.slug,
+                         "role": m.role} for m in memberships],
+    }
+
+
+def _session(request, response: HttpResponse, user: User, scope: str = tokens.ISP) -> dict:
+    pair = tokens.issue_pair(user, scope)
+    tokens.set_auth_cookies(response, pair, scope)
+    get_token(request)  # make sure the dashboard has a CSRF cookie for later writes
+    return {"user": user_out(user), "access": pair["access"],
+            "access_expires_at": pair["access_expires_at"]}
+
+
+# ---- endpoints -------------------------------------------------------------------------------
+
+@router.get("/csrf", response=OkOut, auth=None)
+def csrf(request):
+    """Sets the `csrftoken` cookie. The dashboard calls this once on load."""
+    get_token(request)
+    return {"ok": True}
+
+
+@router.post("/register-isp", response={201: SessionOut}, auth=None)
+def register_isp(request, response: HttpResponse, data: RegisterISPIn):
+    """Create a new ISP workspace and its owner account, then sign the owner in."""
+    check_rate_limit("register", client_ip(request), limit=10, window_seconds=3600)
+    try:
+        validate_password(data.password, User(email=data.email, full_name=data.owner_name))
+    except ValidationError as exc:
+        raise ApiError(" ".join(exc.messages), code="weak_password",
+                       details={"field": "password"}) from exc
+    user, _isp = tenancy.register_isp(isp_name=data.isp_name, owner_name=data.owner_name,
+                                      email=data.email, phone=data.phone, password=data.password,
+                                      addons=data.addons, request=request)
+    return 201, _session(request, response, user)
+
+
+@router.post("/login", response=SessionOut, auth=None)
+def login(request, response: HttpResponse, data: LoginIn):
+    email = data.email.lower()
+    check_rate_limit("login-ip", client_ip(request), limit=30, window_seconds=300)
+    check_rate_limit("login-email", email, limit=8, window_seconds=300)
+    user = authenticate(request, email=email, password=data.password)
+    if user is None:
+        raise NotAuthenticated("Incorrect email or password.", code="invalid_credentials")
+    if user.is_platform_admin:
+        # Platform accounts sign in only on the platform console, with their own session.
+        raise PermissionDenied("This is a Syltech platform account. Sign in at /platform/login.",
+                               code="use_platform_login")
+    User.objects.filter(pk=user.pk).update(last_login=datetime.now().astimezone())
+    audit.record("auth.login", request=request, actor=user)
+    return _session(request, response, user)
+
+
+@router.post("/refresh", response=SessionOut, auth=None)
+def refresh(request, response: HttpResponse):
+    """Exchange the refresh cookie for a new access + refresh pair (rotation)."""
+    payload = tokens.decode(request.COOKIES.get(tokens.REFRESH_COOKIE, ""), tokens.REFRESH)
+    user = None
+    if payload:
+        user = User.objects.filter(pk=payload["sub"], is_active=True).first()
+    if user is None or user.token_version != payload.get("ver") or user.is_platform_admin:
+        tokens.clear_auth_cookies(response)
+        raise NotAuthenticated("Your session has expired. Please sign in again.",
+                               code="session_expired")
+    return _session(request, response, user)
+
+
+@router.post("/logout", response=OkOut, auth=None)
+def logout(request, response: HttpResponse):
+    tokens.clear_auth_cookies(response)
+    return {"ok": True}
+
+
+@router.get("/me", response=UserOut, auth=jwt_auth)
+def me(request):
+    return user_out(request.auth)
+
+
+# ---- platform console sign-in (separate session) ----------------------------------------------
+
+platform_auth_router = Router(tags=["platform-auth"])
+
+
+@platform_auth_router.post("/login", response=SessionOut, auth=None)
+def platform_login(request, response: HttpResponse, data: LoginIn):
+    email = data.email.lower()
+    check_rate_limit("plogin-ip", client_ip(request), limit=10, window_seconds=300)
+    check_rate_limit("plogin-email", email, limit=5, window_seconds=900)
+    user = authenticate(request, email=email, password=data.password)
+    if user is None or not user.is_platform_admin:
+        # Same answer for "no such account" and "not a platform account": reveals nothing.
+        raise NotAuthenticated("Incorrect email or password.", code="invalid_credentials")
+    User.objects.filter(pk=user.pk).update(last_login=datetime.now().astimezone())
+    audit.record("auth.platform_login", request=request, actor=user)
+    return _session(request, response, user, tokens.PLATFORM)
+
+
+@platform_auth_router.post("/refresh", response=SessionOut, auth=None)
+def platform_refresh(request, response: HttpResponse):
+    sc = tokens.SCOPES[tokens.PLATFORM]
+    payload = tokens.decode(request.COOKIES.get(sc.refresh_cookie, ""), tokens.REFRESH, tokens.PLATFORM)
+    user = None
+    if payload:
+        user = User.objects.filter(pk=payload["sub"], is_active=True, is_platform_admin=True).first()
+    if user is None or user.token_version != payload.get("ver"):
+        tokens.clear_auth_cookies(response, tokens.PLATFORM)
+        raise NotAuthenticated("Your platform session has ended. Please sign in again.",
+                               code="session_expired")
+    return _session(request, response, user, tokens.PLATFORM)
+
+
+@platform_auth_router.post("/logout", response=OkOut, auth=None)
+def platform_logout(request, response: HttpResponse):
+    tokens.clear_auth_cookies(response, tokens.PLATFORM)
+    return {"ok": True}
+
+
+@platform_auth_router.get("/me", response=UserOut, auth=platform_auth)
+def platform_me(request):
+    return user_out(request.auth)

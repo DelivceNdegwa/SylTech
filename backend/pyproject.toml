@@ -1,0 +1,43 @@
+[project]
+name = "syltech-backend"
+version = "0.1.0"
+description = "Syltech Telecom ISP management platform API"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "django>=5.2,<5.3",
+    "django-ninja>=1.4,<2",
+    "psycopg[binary]>=3.2,<4",
+    "celery[redis]>=5.5,<6",
+    "redis>=5.2,<7",
+    "gunicorn>=23,<24",
+    "uvicorn[standard]>=0.34,<1",
+    "uvicorn-worker>=0.3",
+    "librouteros>=3.4,<4",
+    "cryptography>=44",
+    "argon2-cffi>=23.1",
+    "pyjwt>=2.10,<3",
+    "email-validator>=2.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-django>=4.10",
+    "ruff>=0.9",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings"
+python_files = ["tests.py", "test_*.py"]
+addopts = "-q --reuse-db"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "DJ"]
+
+[tool.ruff.lint.per-file-ignores]
+"apps/routers/script.py" = ["E501"]  # RouterOS commands must stay on one line

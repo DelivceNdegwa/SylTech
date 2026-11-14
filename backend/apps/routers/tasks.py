@@ -1,0 +1,172 @@
+"""Router work. All of these run on the `router` queue, consumed only by the router-gateway container,
+which owns the WireGuard hub and sits inside the tunnel network.
+"""
+
+import logging
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+
+from celery import shared_task
+from django.core.cache import cache
+from django.utils import timezone
+
+from . import routeros, services, stats, wireguard
+from .models import Router, RouterSample
+
+log = logging.getLogger(__name__)
+
+HANDSHAKE_STALE_AFTER = timedelta(minutes=3)  # WireGuard re-handshakes every ~2 min with traffic/keepalive
+
+
+@contextmanager
+def router_lock(router_id: str, ttl: int = 60):
+    """One task at a time per router, across all gateway workers."""
+    key = f"router-lock:{router_id}"
+    acquired = cache.add(key, "1", timeout=ttl)
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            cache.delete(key)
+
+
+# ---- tunnel peers ------------------------------------------------------------------------------
+
+@shared_task(name="apps.routers.add_peer", autoretry_for=(OSError,), retry_backoff=True, max_retries=5)
+def add_peer(router_id: str) -> None:
+    router = Router.objects.filter(pk=router_id, connection=Router.Connection.VPN).first()
+    if router and wireguard.hub_available():
+        wireguard.set_peer(router.wg_public_key, router.vpn_ip, router.wg_endpoint)
+
+
+@shared_task(name="apps.routers.replace_peer")
+def replace_peer(router_id: str, old_public_key: str) -> None:
+    if not wireguard.hub_available():
+        return
+    if old_public_key:
+        wireguard.remove_peer(old_public_key)
+    add_peer(router_id)
+
+
+@shared_task(name="apps.routers.remove_peer")
+def remove_peer(public_key: str) -> None:
+    if wireguard.hub_available():
+        wireguard.remove_peer(public_key)
+
+
+@shared_task(name="apps.routers.sync_peers")
+def sync_peers() -> dict:
+    """Make wg0's peer list match the database. Runs at gateway start-up and every few minutes."""
+    if not wireguard.hub_available():
+        return {"skipped": "no wg0"}
+    wanted = {key: (ip, endpoint) for key, ip, endpoint in
+              Router.objects.filter(connection=Router.Connection.VPN)
+              .values_list("wg_public_key", "vpn_ip", "wg_endpoint")}
+    present = wireguard.configured_peers()
+    for key in present - wanted.keys():
+        wireguard.remove_peer(key)
+    for key, (ip, endpoint) in wanted.items():
+        wireguard.set_peer(key, ip, endpoint)  # idempotent; also fixes a changed IP
+    return {"peers": len(wanted), "removed": len(present - wanted.keys())}
+
+
+# ---- status ------------------------------------------------------------------------------------
+
+@shared_task(name="apps.routers.poll_handshakes")
+def poll_handshakes() -> None:
+    """Every few seconds: notice tunnels coming up (-> verify) and going quiet (-> offline)."""
+    if not wireguard.hub_available():
+        return
+    states = wireguard.peer_states()
+    now = timezone.now()
+    routers = Router.objects.filter(connection=Router.Connection.VPN).only(
+        "id", "status", "wg_public_key", "last_handshake_at", "wg_endpoint", "name")
+    for router in routers:
+        state = states.get(router.wg_public_key)
+        ts = state.latest_handshake if state else 0
+        seen = datetime.fromtimestamp(ts, tz=UTC) if ts else None
+        fresh = seen is not None and now - seen < HANDSHAKE_STALE_AFTER
+        updates = {}
+        if seen and seen != router.last_handshake_at:
+            updates["last_handshake_at"] = seen
+        if state and state.endpoint and state.endpoint != router.wg_endpoint:
+            updates["wg_endpoint"] = state.endpoint
+        if updates:
+            Router.objects.filter(pk=router.pk).update(**updates)
+        # Only a NEW handshake (newer than the one we last recorded) means the router came back.
+        # A handshake that is merely still "recent" must not undo an offline verdict.
+        advanced = seen is not None and (router.last_handshake_at is None or seen > router.last_handshake_at)
+        if fresh and advanced and router.status in (Router.Status.PENDING, Router.Status.OFFLINE,
+                                                    Router.Status.ERROR):
+            r = Router.objects.get(pk=router.pk)
+            services.set_status(r, Router.Status.CONNECTING, "Secure tunnel is up. Checking the router.")
+            verify_router.delay(str(router.pk))
+        elif not fresh and router.status in (Router.Status.ONLINE, Router.Status.CONNECTING) and seen:
+            r = Router.objects.get(pk=router.pk)
+            services.set_status(r, Router.Status.OFFLINE,
+                                "Tunnel went quiet. The router may be off or offline.")
+
+
+@shared_task(name="apps.routers.verify_router")
+def verify_router(router_id: str) -> str:
+    """Log in over the API and record what the router reports. Marks it online on success."""
+    with router_lock(router_id) as ok:
+        if not ok:
+            return "busy"
+        router = Router.objects.filter(pk=router_id).first()
+        if router is None:
+            return "gone"
+        try:
+            info = routeros.read_info(router)
+        except routeros.RouterAuthFailed:
+            services.set_status(router, Router.Status.ERROR,
+                                "The router refused Syltech's login. Paste the latest setup script again.",
+                                last_error="Login rejected by the router")
+            return "auth_failed"
+        except routeros.RouterUnreachable as exc:
+            status = (Router.Status.OFFLINE if router.status == Router.Status.ONLINE
+                      else router.status)
+            services.set_status(router, status, "Syltech could not reach the router's API.",
+                                last_error=f"API unreachable: {exc}"[:255])
+            return "unreachable"
+        fields = {k: v for k, v in info.__dict__.items() if k != "counters"}
+        snap = stats.build_snapshot(info.counters, router.stats or None)
+        came_online = router.status != Router.Status.ONLINE
+        services.set_status(router, Router.Status.ONLINE, "Router is online and managed by Syltech.",
+                            stats=snap, **fields)
+        if came_online and router.package_sync_state == "pending":
+            from apps.packages.services import queue_sync
+
+            queue_sync([router.pk])  # its packages go on as soon as it's reachable
+        c = snap["clients"]
+        RouterSample.objects.create(
+            router=router, at=timezone.now(), clients=c["total"], pppoe=c.get("pppoe", 0),
+            hotspot=c.get("hotspot", 0), dhcp=c.get("dhcp", 0), wireless=c.get("wireless", 0),
+            connections=snap["connections"], rx_bps=snap["rx_bps"], tx_bps=snap["tx_bps"],
+            errors_delta=snap["errors_delta"], cpu_load=info.cpu_load)
+        return "online"
+
+
+@shared_task(name="apps.routers.refresh_health")
+def refresh_health() -> int:
+    """Every minute: refresh CPU/memory/uptime for routers that are up. Fans out one task each."""
+    ids = list(Router.objects.filter(status__in=[Router.Status.ONLINE, Router.Status.CONNECTING])
+               .values_list("id", flat=True))
+    for rid in ids:
+        verify_router.delay(str(rid))
+    return len(ids)
+
+
+SAMPLE_RETENTION = timedelta(hours=48)
+
+
+@shared_task(name="apps.routers.prune_samples")
+def prune_samples(batch: int = 5000) -> int:
+    """Delete samples older than the retention window, in small batches (no long locks)."""
+    cutoff = timezone.now() - SAMPLE_RETENTION
+    removed = 0
+    while True:
+        ids = list(RouterSample.objects.filter(at__lt=cutoff).values_list("id", flat=True)[:batch])
+        if not ids:
+            return removed
+        removed += RouterSample.objects.filter(id__in=ids).delete()[0]

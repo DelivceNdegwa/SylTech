@@ -1,0 +1,195 @@
+@import "tailwindcss";
+
+/*
+  Syltech: Telemetry Black. Mission control for an ISP's network.
+  Greyscale only. Colour appears solely as status (router LEDs: green / amber / red).
+  Semantic token names: --teal is "the action colour" (white here) and --teal-ink is text on it.
+*/
+:root {
+  --page: #000000;
+  --surface: #0d0d0d;
+  --surface-solid: #0d0d0d;
+  --surface-2: #161616;
+  --ink: #ffffff;
+  --ink-2: #a6a6a6;
+  --muted: #727272;
+  --line: #1e1e1e;
+  --line-strong: #2e2e2e;
+
+  --teal: #ffffff;
+  --teal-hover: #dcdcdc;
+  --teal-ink: #000000;
+  --teal-soft: rgb(255 255 255 / 0.06);
+
+  --led-green: #12b76a;
+  --led-amber: #f5a524;
+  --led-red: #f04438;
+  --led-off: #333333;
+
+  --amber-soft: rgb(245 165 36 / 0.1);
+  --red-soft: rgb(240 68 56 / 0.1);
+
+  --sidebar: #000000;
+  --sidebar-ink: #8c8c8c;
+  --sidebar-active: #ffffff;
+
+  --focus: #ffffff;
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-surface-solid: var(--surface-solid);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-teal: var(--teal);
+  --color-teal-hover: var(--teal-hover);
+  --color-teal-ink: var(--teal-ink);
+  --color-teal-soft: var(--teal-soft);
+  --color-led-green: var(--led-green);
+  --color-led-amber: var(--led-amber);
+  --color-led-red: var(--led-red);
+  --color-led-off: var(--led-off);
+  --color-amber-soft: var(--amber-soft);
+  --color-red-soft: var(--red-soft);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-ink: var(--sidebar-ink);
+  --color-sidebar-active: var(--sidebar-active);
+  --font-sans: var(--font-instrument);
+  --font-display: var(--font-instrument);
+  --font-mono: var(--font-jetbrains);
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.75rem;
+}
+
+html {
+  background: var(--page);
+  color: var(--ink);
+  color-scheme: dark;
+}
+
+body {
+  min-height: 100dvh;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-instrument), system-ui, sans-serif;
+  font-size: var(--text-base);
+  line-height: 1.55;
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+.font-display {
+  font-family: var(--font-instrument), system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+/* An instrument tile. Square-ish, hairline, tightly packed: the grid does the work, not shadows. */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+/* Telemetry readout: big number, small unit. */
+.readout {
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-weight: 500;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.label-mono {
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+
+/* Crop-mark corners framing a viewport (the 3D router). */
+.crop {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-color: #575757;
+  border-style: solid;
+  pointer-events: none;
+}
+
+::selection {
+  background: #fff;
+  color: #000;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes bar-rise {
+  from {
+    transform: scaleY(0.15);
+    opacity: 0.3;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+.signal-bar {
+  transform-origin: bottom;
+  animation: bar-rise 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes packet-flow {
+  to {
+    stroke-dashoffset: -64;
+  }
+}
+.link-live {
+  stroke-dasharray: 2 14;
+  animation: packet-flow 1.6s linear infinite;
+}
+@keyframes core-pulse {
+  0% {
+    r: 30;
+    opacity: 0.5;
+  }
+  100% {
+    r: 80;
+    opacity: 0;
+  }
+}
+.core-pulse {
+  animation: core-pulse 3.2s ease-out infinite;
+}
+@keyframes led-blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+.led-blink {
+  animation: led-blink 1.2s steps(2, jump-none) infinite;
+}

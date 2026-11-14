@@ -1,0 +1,187 @@
+"""Django settings for Syltech Telecom. All deploy-specific values come from the environment."""
+
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def env(name: str, default: str | None = None) -> str:
+    value = os.environ.get(name, default)
+    if value is None:
+        raise RuntimeError(f"Missing required environment variable: {name}")
+    return value
+
+
+def env_bool(name: str, default: bool = False) -> bool:
+    return env(name, str(default)).lower() in {"1", "true", "yes", "on"}
+
+
+def env_list(name: str, default: str = "") -> list[str]:
+    return [item.strip() for item in env(name, default).split(",") if item.strip()]
+
+
+SECRET_KEY = env("DJANGO_SECRET_KEY")
+DEBUG = env_bool("DJANGO_DEBUG")
+ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1")
+CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS", "http://localhost:8088")
+
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "apps.core",
+    "apps.accounts",
+    "apps.tenancy",
+    "apps.routers",
+    "apps.packages",
+    "apps.audit",
+]
+
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
+]
+
+ROOT_URLCONF = "config.urls"
+ASGI_APPLICATION = "config.asgi.application"
+WSGI_APPLICATION = "config.wsgi.application"
+
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+
+# --- Database -------------------------------------------------------------
+# The app talks to Postgres through PgBouncer in transaction-pooling mode, so:
+#   * no server-side cursors (they don't survive across pooled transactions)
+#   * CONN_MAX_AGE can stay short: PgBouncer does the real pooling.
+# Migrations run against Postgres directly (DB_HOST_DIRECT) from the `migrate` service.
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": env("POSTGRES_DB", "syltech"),
+        "USER": env("POSTGRES_USER", "syltech"),
+        "PASSWORD": env("POSTGRES_PASSWORD", "syltech"),
+        "HOST": env("DB_HOST", "pgbouncer"),
+        "PORT": env("DB_PORT", "6432"),
+        "CONN_MAX_AGE": int(env("DB_CONN_MAX_AGE", "60")),
+        "CONN_HEALTH_CHECKS": True,
+        "DISABLE_SERVER_SIDE_CURSORS": True,
+        "OPTIONS": {"connect_timeout": 5},
+    }
+}
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# --- Cache / Redis --------------------------------------------------------
+REDIS_URL = env("REDIS_URL", "redis://redis:6379/0")
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": env("REDIS_CACHE_URL", "redis://redis:6379/1"),
+        "TIMEOUT": 300,
+    }
+}
+
+# --- Auth -----------------------------------------------------------------
+AUTH_USER_MODEL = "accounts.User"
+PASSWORD_HASHERS = [
+    "django.contrib.auth.hashers.Argon2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+]
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+     "OPTIONS": {"min_length": 8}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+JWT_SIGNING_KEY = env("JWT_SIGNING_KEY", SECRET_KEY)
+JWT_ACCESS_TTL_SECONDS = int(env("JWT_ACCESS_TTL_SECONDS", "900"))
+JWT_REFRESH_TTL_SECONDS = int(env("JWT_REFRESH_TTL_SECONDS", str(14 * 24 * 3600)))
+# Syltech's own admin console: shorter sessions (and cookies that end with the browser).
+PLATFORM_ACCESS_TTL_SECONDS = int(env("PLATFORM_ACCESS_TTL_SECONDS", "600"))
+PLATFORM_REFRESH_TTL_SECONDS = int(env("PLATFORM_REFRESH_TTL_SECONDS", str(8 * 3600)))
+
+# Key used to encrypt router API passwords / WireGuard private keys at rest (Fernet).
+FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY", "")
+
+# --- Celery ---------------------------------------------------------------
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL)
+CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://redis:6379/2")
+CELERY_TASK_ACKS_LATE = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_TASK_TIME_LIMIT = 120
+CELERY_TASK_SOFT_TIME_LIMIT = 90
+CELERY_TASK_DEFAULT_QUEUE = "default"
+# Separate queues so a slow/offline router never delays payment processing.
+CELERY_TASK_ROUTES = {
+    # Anything that talks to routers runs only in the router-gateway container (inside the tunnel).
+    "apps.routers.*": {"queue": "router"},
+    "apps.packages.sync_router": {"queue": "router"},
+    "apps.billing.*": {"queue": "payments"},
+    "apps.notifications.*": {"queue": "notify"},
+}
+CELERY_TIMEZONE = "Africa/Nairobi"
+
+# --- MikroTik -------------------------------------------------------------
+# Direct (LAN) router connections are a development convenience only.
+ROUTER_ALLOW_DIRECT_CONNECTIONS = env_bool("ROUTER_ALLOW_DIRECT_CONNECTIONS", DEBUG)
+ROUTER_CONNECT_TIMEOUT = float(env("ROUTER_CONNECT_TIMEOUT", "5"))
+
+# --- WireGuard hub ----------------------------------------------------------
+# Routers dial WG_PUBLIC_ENDPOINT (host:port). In production this is the VPS's public DNS name.
+WG_SERVER_PRIVATE_KEY = env("WG_SERVER_PRIVATE_KEY", "")
+WG_VPN_SUBNET = env("WG_VPN_SUBNET", "10.66.0.0/16")
+WG_PUBLIC_ENDPOINT = env("WG_PUBLIC_ENDPOINT", "10.231.0.10:51820")
+
+from celery.schedules import crontab  # noqa: E402
+
+CELERY_BEAT_SCHEDULE = {
+    "routers-poll-handshakes": {"task": "apps.routers.poll_handshakes", "schedule": 5.0,
+                                "options": {"expires": 5}},
+    "routers-refresh-health": {"task": "apps.routers.refresh_health", "schedule": 60.0,
+                               "options": {"expires": 55}},
+    "routers-sync-peers": {"task": "apps.routers.sync_peers", "schedule": crontab(minute="*/5")},
+    "packages-pending-syncs": {"task": "apps.packages.pending_syncs", "schedule": 30.0,
+                               "options": {"expires": 25}},
+    "routers-prune-samples": {"task": "apps.routers.prune_samples", "schedule": crontab(minute=17)},
+}
+
+# --- i18n / static ----------------------------------------------------------
+LANGUAGE_CODE = "en-us"
+TIME_ZONE = "Africa/Nairobi"
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+# Behind Caddy
+USE_X_FORWARDED_HOST = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {"console": {"class": "logging.StreamHandler"}},
+    "root": {"handlers": ["console"], "level": env("LOG_LEVEL", "INFO")},
+}

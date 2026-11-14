@@ -1,0 +1,160 @@
+import uuid
+
+from django.db import models
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.core import crypto
+from apps.tenancy.models import TenantModel
+
+
+class Router(TenantModel):
+    """A MikroTik router an ISP has registered with Syltech."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Waiting for router"
+        CONNECTING = "connecting", "Tunnel up, verifying"
+        ONLINE = "online", "Online"
+        OFFLINE = "offline", "Offline"
+        ERROR = "error", "Needs attention"
+
+    class Mode(models.TextChoices):
+        HOTSPOT = "hotspot", "Hotspot"
+        PPPOE = "pppoe", "PPPoE"
+        BOTH = "both", "Hotspot and PPPoE"
+
+    class Connection(models.TextChoices):
+        VPN = "vpn", "Secure tunnel (WireGuard)"
+        DIRECT = "direct", "Direct (development only)"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=80)
+    site = models.CharField(max_length=120, blank=True)
+    mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.BOTH)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    connection = models.CharField(max_length=8, choices=Connection.choices, default=Connection.VPN)
+
+    # WireGuard (connection = vpn)
+    vpn_ip = models.GenericIPAddressField(protocol="IPv4", null=True, blank=True, unique=True)
+    wg_public_key = models.CharField(max_length=60, blank=True)
+    wg_private_key_enc = models.TextField(blank=True)
+    last_handshake_at = models.DateTimeField(null=True, blank=True)
+    wg_endpoint = models.CharField(max_length=64, blank=True,
+                                   help_text="Router's last public ip:port seen by the hub.")
+
+    # RouterOS API access
+    host = models.CharField(max_length=255, blank=True, help_text="Direct mode only.")
+    api_port = models.PositiveIntegerField(default=8728)
+    api_username = models.CharField(max_length=64, default="syltech-api")
+    api_password_enc = models.TextField()
+
+    # What the router reports about itself
+    identity = models.CharField(max_length=120, blank=True)
+    board_name = models.CharField(max_length=120, blank=True)
+    model = models.CharField(max_length=120, blank=True)
+    serial = models.CharField(max_length=60, blank=True)
+    ros_version = models.CharField(max_length=60, blank=True)
+    architecture = models.CharField(max_length=30, blank=True)
+    uptime = models.CharField(max_length=40, blank=True)
+    cpu_load = models.PositiveSmallIntegerField(null=True, blank=True)
+    memory_total = models.BigIntegerField(null=True, blank=True)
+    memory_free = models.BigIntegerField(null=True, blank=True)
+    stats = models.JSONField(default=dict, blank=True,
+                             help_text="Latest clients / connections / traffic / error snapshot.")
+    ports = models.JSONField(default=list, blank=True,
+                             help_text="Ethernet ports and link state: [{name, running}]")
+
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    first_online_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True)
+
+    # Package profiles on the router: in sync when the last successful sync started after the last
+    # change. A new router starts "changed" so it receives the ISP's packages when it comes online.
+    packages_changed_at = models.DateTimeField(default=timezone.now)
+    packages_synced_at = models.DateTimeField(null=True, blank=True)
+    package_sync_error = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["isp", "name"], name="router_unique_name_per_isp"),
+            models.CheckConstraint(
+                condition=Q(connection="direct") | Q(vpn_ip__isnull=False),
+                name="router_vpn_needs_ip",
+            ),
+        ]
+        indexes = [models.Index(fields=["isp", "status"], name="router_isp_status_idx")]
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+    # secrets ---------------------------------------------------------------------------------
+    @property
+    def api_password(self) -> str:
+        return crypto.decrypt(self.api_password_enc)
+
+    @api_password.setter
+    def api_password(self, value: str) -> None:
+        self.api_password_enc = crypto.encrypt(value)
+
+    @property
+    def wg_private_key(self) -> str:
+        return crypto.decrypt(self.wg_private_key_enc) if self.wg_private_key_enc else ""
+
+    @wg_private_key.setter
+    def wg_private_key(self, value: str) -> None:
+        self.wg_private_key_enc = crypto.encrypt(value)
+
+    @property
+    def package_sync_state(self) -> str:
+        if self.packages_synced_at is None or self.packages_synced_at < self.packages_changed_at:
+            return "pending"
+        return "error" if self.package_sync_error else "synced"
+
+    @property
+    def api_host(self) -> str:
+        return self.vpn_ip if self.connection == self.Connection.VPN else self.host
+
+
+class RouterEvent(models.Model):
+    """Status changes and errors, newest first. Feeds the router timeline and outage history."""
+
+    router = models.ForeignKey(Router, on_delete=models.CASCADE, related_name="events")
+    kind = models.CharField(max_length=32)  # created, tunnel_up, online, offline, error, rotated
+    message = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["router", "-created_at"], name="routerevent_router_idx")]
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"{self.kind}: {self.message}"
+
+
+class RouterSample(models.Model):
+    """One health-check snapshot, for trend lines. Kept for 48 h (see tasks.prune_samples).
+
+    ~1 row per router per minute. At large fleet sizes move this to a TimescaleDB hypertable or a
+    monthly-partitioned table; the read path (GET /routers/{id}/samples) is already bounded.
+    """
+
+    router = models.ForeignKey(Router, on_delete=models.CASCADE, related_name="samples")
+    at = models.DateTimeField()
+    clients = models.PositiveIntegerField(default=0)
+    pppoe = models.PositiveIntegerField(default=0)
+    hotspot = models.PositiveIntegerField(default=0)
+    dhcp = models.PositiveIntegerField(default=0)
+    wireless = models.PositiveIntegerField(default=0)
+    connections = models.PositiveIntegerField(default=0)
+    rx_bps = models.BigIntegerField(default=0)
+    tx_bps = models.BigIntegerField(default=0)
+    errors_delta = models.PositiveIntegerField(default=0)
+    cpu_load = models.PositiveSmallIntegerField(null=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["router", "-at"], name="routersample_router_at_idx"),
+                   models.Index(fields=["at"], name="routersample_at_idx")]
+
+    def __str__(self) -> str:
+        return f"{self.router_id} @ {self.at:%H:%M}"

@@ -1,0 +1,173 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { Check, Minus } from "lucide-react";
+
+import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
+import { Alert, Button, Logo, TextField } from "@/components/ui";
+import { api, ApiError, bandLabel, feeText, money, type Band, type Tier } from "@/lib/api";
+
+const FEATURE_LABELS: Record<string, string> = {
+  pppoe: "PPPoE subscribers",
+  hotspot: "Hotspot (shared Wi-Fi) customers",
+  mpesa: "M-Pesa payments",
+};
+
+function limitText(n: number | null, one: string, many: string) {
+  if (n === null) return `Unlimited ${many}`;
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export default function SignupPage() {
+  const router = useRouter();
+  const [tier, setTier] = useState<Tier | null>(null);
+  const [form, setForm] = useState({ isp_name: "", owner_name: "", email: "", phone: "", password: "" });
+  const [addons, setAddons] = useState(NO_ADDONS);
+  const [bands, setBands] = useState<Band[]>([]);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    api<Tier[]>("/tiers")
+      .then((tiers) => setTier(tiers.find((t) => t.is_default_signup) ?? tiers[0] ?? null))
+      .catch(() => setTier(null));
+    api<Band[]>("/tariff").then(setBands).catch(() => setBands([]));
+  }, []);
+
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErrors({});
+    setFormError("");
+    setSubmitting(true);
+    try {
+      await api("/auth/register-isp", {
+        method: "POST",
+        body: { ...form, addons: Object.entries(addons).filter(([, on]) => on).map(([k]) => k) },
+      });
+      router.replace("/overview");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const fields = err.fieldErrors();
+        if (err.code === "email_taken") fields.email = err.message;
+        setErrors(fields);
+        if (!Object.keys(fields).length) setFormError(err.message);
+      } else {
+        setFormError("Couldn't reach Syltech. Check your connection and try again.");
+      }
+      setSubmitting(false);
+    }
+  }
+
+  const price = tier && Number(tier.price_monthly) > 0 ? `${tier.currency} ${Number(tier.price_monthly).toLocaleString()} a month` : "Free";
+
+  return (
+    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
+      <section className="flex flex-col px-5 py-8 sm:px-10 lg:px-16">
+        <Logo />
+        <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">
+          <h1 className="text-3xl font-semibold leading-[1.1] text-white">Set up your ISP</h1>
+          <p className="mt-3 text-ink-2">
+            Create a workspace for your business. You can add your MikroTik routers as soon as you&rsquo;re in.
+          </p>
+
+          <form onSubmit={onSubmit} className="mt-8 flex flex-col gap-5" noValidate>
+            {formError && <Alert>{formError}</Alert>}
+            <TextField label="Business name" placeholder="e.g. Kahawa Net" autoComplete="organization" required
+              value={form.isp_name} onChange={set("isp_name")} error={errors.isp_name} />
+            <TextField label="Your name" autoComplete="name" required
+              value={form.owner_name} onChange={set("owner_name")} error={errors.owner_name} />
+            <div className="grid gap-5 sm:grid-cols-2">
+              <TextField label="Email" type="email" autoComplete="email" required
+                value={form.email} onChange={set("email")} error={errors.email} />
+              <TextField label="Phone" type="tel" inputMode="tel" placeholder="0712 345 678" autoComplete="tel" required
+                value={form.phone} onChange={set("phone")} error={errors.phone} />
+            </div>
+            <TextField label="Password" type="password" autoComplete="new-password" required
+              hint="At least 8 characters. Avoid common words."
+              value={form.password} onChange={set("password")} error={errors.password} />
+            <fieldset className="mt-1">
+              <legend className="text-sm font-medium text-ink">Optional extras</legend>
+              <p className="mb-3 mt-0.5 text-sm text-muted">Pick any you want now. You can change these later in Settings.</p>
+              <AddonPicker value={addons} onChange={setAddons} />
+            </fieldset>
+            <Button type="submit" loading={submitting} className="mt-1 h-11">
+              Create workspace
+            </Button>
+            <p className="text-sm text-ink-2">
+              Already using Syltech?{" "}
+              <Link href="/login" className="font-medium text-teal underline-offset-4 hover:underline">
+                Sign in
+              </Link>
+            </p>
+          </form>
+        </div>
+      </section>
+
+      <aside className="relative hidden overflow-hidden border-l border-line bg-surface px-14 py-16 text-sidebar-ink lg:flex lg:flex-col lg:justify-center">
+        <SignalBackdrop />
+        {tier ? (
+          <div className="relative max-w-sm">
+            <p className="text-sm text-sidebar-ink/80">Pay for what you serve</p>
+            <h2 className="mt-1 text-3xl font-semibold tracking-tight text-white">
+              {bands.length && !Number(bands[0].per_subscriber) ? `From ${money(bands[0].monthly_fee, bands[0].currency)} a month` : bands.length ? "Priced per subscriber" : price === "Free" ? "No monthly fee" : price}
+            </h2>
+            <p className="mt-3">No limit on subscribers. Your monthly fee follows how many you have.</p>
+            {bands.length > 0 && (
+              <table className="mt-6 w-full text-left text-[0.95rem]">
+                <caption className="sr-only">Monthly fee by number of subscribers</caption>
+                <thead className="label-mono">
+                  <tr><th scope="col" className="pb-2 font-normal">Subscribers</th><th scope="col" className="pb-2 text-right font-normal">Per month</th></tr>
+                </thead>
+                <tbody>
+                  {bands.map((b) => (
+                    <tr key={b.start} className="border-t border-white/10">
+                      <td className="py-2 font-mono text-white">{bandLabel(b)}</td>
+                      <td className="py-2 text-right font-mono text-white">{feeText(b, b.currency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <ul className="mt-6 space-y-3 text-[0.95rem]">
+              <li className="text-white">{limitText(tier.max_routers, "MikroTik router", "MikroTik routers")}</li>
+              <li className="text-white">{limitText(tier.max_staff, "team member", "team members")}</li>
+            </ul>
+            <ul className="mt-6 space-y-2.5 border-t border-white/10 pt-6 text-sm">
+              {Object.entries(FEATURE_LABELS).map(([key, label]) => {
+                const on = !!tier.features?.[key];
+                return (
+                  <li key={key} className={on ? "flex items-center gap-2.5" : "flex items-center gap-2.5 text-sidebar-ink/50"}>
+                    {on ? <Check size={16} className="text-led-green" aria-hidden /> : <Minus size={16} aria-hidden />}
+                    {label}
+                    <span className="sr-only">{on ? "included" : "not included"}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="mt-8 text-sm text-sidebar-ink/70">Upgrade any time as your network grows.</p>
+          </div>
+        ) : (
+          <p className="relative max-w-sm text-lg text-white">Routers, subscribers and M-Pesa payments for your ISP, in one place.</p>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+/** Quiet field of signal bars behind the plan panel. */
+function SignalBackdrop() {
+  const cols = 14;
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-56 items-end justify-between gap-2 px-8 opacity-[0.06]" aria-hidden>
+      {Array.from({ length: cols }, (_, i) => (
+        <span key={i} className="w-full rounded-t-sm bg-white" style={{ height: `${20 + ((i * 37) % 80)}%` }} />
+      ))}
+    </div>
+  );
+}

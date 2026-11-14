@@ -1,0 +1,48 @@
+from ninja import NinjaAPI
+from ninja.errors import AuthenticationError, ValidationError
+
+from apps.accounts.api import platform_auth_router
+from apps.accounts.api import router as auth_router
+from apps.core.api import router as core_router
+from apps.core.errors import ApiError
+from apps.packages.api import router as packages_router
+from apps.routers.api import router as routers_router
+from apps.tenancy.api import isp_router, platform_router, public_router
+
+api = NinjaAPI(
+    title="Syltech Telecom API",
+    version="1.0.0",
+    urls_namespace="api-v1",
+)
+
+api.add_router("/", core_router)
+api.add_router("/auth", auth_router)
+api.add_router("/platform-auth", platform_auth_router)
+api.add_router("/", public_router)
+api.add_router("/isp", isp_router)
+api.add_router("/platform", platform_router)
+api.add_router("/routers", routers_router)
+api.add_router("/", packages_router)
+
+
+@api.exception_handler(ApiError)
+def _api_error(request, exc: ApiError):
+    return api.create_response(request, exc.as_body(), status=exc.status_code)
+
+
+@api.exception_handler(AuthenticationError)
+def _auth_error(request, exc):
+    body = {"error": {"code": "not_authenticated", "message": "Please sign in.", "details": {}}}
+    return api.create_response(request, body, status=401)
+
+
+@api.exception_handler(ValidationError)
+def _validation_error(request, exc: ValidationError):
+    fields = {}
+    for err in exc.errors:
+        loc = [str(p) for p in err.get("loc", []) if p not in ("body", "data", "query", "filters")]
+        msg = err.get("msg", "Invalid value").removeprefix("Value error, ")
+        fields[".".join(loc) or "non_field"] = msg
+    first = next(iter(fields.values()), "Invalid input.")
+    body = {"error": {"code": "validation_error", "message": first, "details": {"fields": fields}}}
+    return api.create_response(request, body, status=422)
