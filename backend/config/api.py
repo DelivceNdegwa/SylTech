@@ -10,6 +10,7 @@ from apps.packages.api import router as packages_router
 from apps.payments import api as payments_api
 from apps.routers.api import router as routers_router
 from apps.security.api import router as security_router
+from apps.subscribers.api import router as subscribers_router
 from apps.tenancy.api import isp_router, platform_router, public_router
 
 api = NinjaAPI(
@@ -31,6 +32,7 @@ api.add_router("/isp/payments", payments_api.isp_router)
 api.add_router("/platform/payments", payments_api.platform_router)
 api.add_router("/payments", payments_api.public_router)
 api.add_router("/platform/security", security_router)
+api.add_router("/subscribers", subscribers_router)
 
 
 @api.exception_handler(ApiError)

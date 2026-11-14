@@ -5,13 +5,14 @@ from django.utils import timezone
 from apps.routers import routeros
 from apps.routers.models import Router
 from apps.routers.tasks import router_lock
+from apps.subscribers import mikrotik as subscriber_sync
 
 from . import mikrotik, services
 
 
 @shared_task(name="apps.packages.sync_router", bind=True, max_retries=30)
 def sync_router(self, router_id: str) -> str:
-    """Reconcile one router's package profiles. Records when it started reading, so a change made
+    """Reconcile one router's package profiles and subscribers. Records when it started reading, so a change made
     while it runs leaves the router "pending" and gets its own sync."""
     services.clear_queued(router_id)  # from here on, a new change queues a fresh sync
     with router_lock(router_id) as ok:
@@ -24,7 +25,12 @@ def sync_router(self, router_id: str) -> str:
         packages = services.packages_for(router)
         managed = router.package_profiles or {}
         try:
-            problems = mikrotik.sync(router, packages, managed)
+            # One session: package profiles first, then the customers that use them.
+            with routeros.session(router) as api:
+                problems = mikrotik.sync(router, packages, managed, api)
+                Router.objects.filter(pk=router_id).update(package_profiles=managed)
+                router.package_profiles = managed
+                problems += subscriber_sync.sync(router, api)
         except routeros.RouterAuthFailed:
             Router.objects.filter(pk=router_id).update(
                 package_sync_error="The router refused Syltech's login.")

@@ -220,7 +220,7 @@ class FakeApi:
         self.paths = {}
 
     def path(self, *menu):
-        return self.paths.setdefault(menu, FakePath(self.menus[menu]))
+        return self.paths.setdefault(menu, FakePath(self.menus.setdefault(menu, [])))
 
 
 @pytest.fixture

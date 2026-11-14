@@ -1,0 +1,340 @@
+import re
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+from django.db.models import Count, Q
+from django.utils import timezone
+from ninja import Field, Query, Schema
+from ninja import Router as NinjaRouter
+from pydantic import field_validator
+
+from apps.accounts.auth import get_tenant, jwt_auth
+from apps.audit import services as audit
+from apps.core.errors import ApiError, NotFound
+from apps.core.ratelimit import check_rate_limit
+from apps.packages.models import Package
+from apps.payments.models import normalize_phone
+from apps.routers.models import Router
+
+from . import services
+from .models import EXPIRING_WITHIN, Subscriber, normalize_mac
+
+router = NinjaRouter(tags=["subscribers"], auth=jwt_auth)
+
+WRITE_ROLES = ("owner", "admin", "support")
+DELETE_ROLES = ("owner", "admin")
+USERNAME = r"^[A-Za-z0-9._@-]{3,64}$"
+STATES = ("active", "expiring", "expired", "never", "disabled")
+
+
+def _phone(v):
+    if v in (None, ""):
+        return v
+    p = normalize_phone(v)
+    if not p:
+        raise ValueError("Enter a Safaricom number, e.g. 0712 345 678.")
+    return p
+
+
+def _mac(v):
+    if v in (None, ""):
+        return v
+    m = normalize_mac(v)
+    if not m:
+        raise ValueError("Enter the device's MAC address, e.g. AA:BB:CC:DD:EE:FF.")
+    return m
+
+
+class SubscriberIn(Schema):
+    kind: Subscriber.Kind
+    full_name: str = Field(default="", max_length=120)
+    phone: str = Field(default="", max_length=20)
+    email: str = Field(default="", max_length=254)
+    location: str = Field(default="", max_length=160)
+    router_id: UUID | None = None
+    username: str = Field(default="", max_length=64)
+    password: str = Field(default="", max_length=64)
+    mac_address: str = Field(default="", max_length=20)
+    notes: str = Field(default="", max_length=255)
+    package_id: UUID | None = None
+
+    _p = field_validator("phone")(classmethod(lambda cls, v: _phone(v)))
+    _m = field_validator("mac_address")(classmethod(lambda cls, v: _mac(v)))
+
+
+class SubscriberPatch(Schema):
+    full_name: str | None = Field(default=None, max_length=120)
+    phone: str | None = Field(default=None, max_length=20)
+    email: str | None = Field(default=None, max_length=254)
+    location: str | None = Field(default=None, max_length=160)
+    router_id: UUID | None = None
+    username: str | None = Field(default=None, max_length=64)
+    mac_address: str | None = Field(default=None, max_length=20)
+    notes: str | None = Field(default=None, max_length=255)
+
+    _p = field_validator("phone")(classmethod(lambda cls, v: _phone(v)))
+    _m = field_validator("mac_address")(classmethod(lambda cls, v: _mac(v)))
+
+
+class Ref(Schema):
+    id: UUID
+    name: str
+
+
+class PackageRef(Ref):
+    price: Decimal
+    kind: str
+
+
+class SubscriberOut(Schema):
+    id: UUID
+    kind: str
+    full_name: str
+    phone: str
+    email: str
+    location: str
+    router: Ref | None
+    username: str
+    mac_address: str
+    notes: str
+    package: PackageRef | None
+    expires_at: datetime | None
+    state: str
+    is_disabled: bool
+    created_at: datetime
+
+    @staticmethod
+    def resolve_state(obj) -> str:
+        # A model computes it; an already-built dict (detail view) carries it.
+        value = obj.get("state") if isinstance(obj, dict) else getattr(obj, "state", None)
+        return value() if callable(value) else value
+
+
+class PeriodOut(Schema):
+    package_name: str
+    price: Decimal
+    starts_at: datetime
+    expires_at: datetime
+    source: str
+    created_by: str
+
+    @staticmethod
+    def resolve_created_by(obj) -> str:
+        u = obj.created_by
+        return (u.full_name or u.email) if u else ""
+
+
+class SubscriberDetailOut(SubscriberOut):
+    history: list[PeriodOut]
+    sync_state: str
+    sync_error: str
+
+
+class ListQuery(Schema):
+    kind: Subscriber.Kind | None = None
+    state: str | None = Field(default=None, pattern="^(active|expiring|expired|never|disabled)$")
+    q: str | None = Field(default=None, max_length=64)
+    router_id: UUID | None = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=1, le=100)
+
+
+class PageOut(Schema):
+    items: list[SubscriberOut]
+    total: int
+    page: int
+    page_size: int
+    counts: dict[str, int]
+
+
+def _state_q(state: str, now) -> Q:
+    soon = now + EXPIRING_WITHIN
+    live = Q(is_disabled=False)
+    return {
+        "disabled": Q(is_disabled=True),
+        "never": live & Q(expires_at__isnull=True),
+        "expired": live & Q(expires_at__lte=now),
+        "expiring": live & Q(kind="pppoe", expires_at__gt=now, expires_at__lte=soon),
+        "active": live & Q(expires_at__gt=now) & ~Q(kind="pppoe", expires_at__lte=soon),
+    }[state]
+
+
+def _check_username(v: str | None) -> str:
+    v = (v or "").strip()
+    if not re.match(USERNAME, v):
+        raise ApiError("Usernames use letters, numbers and . _ @ - (3 to 64 characters).",
+                       code="validation_error", details={"field": "username"})
+    return v
+
+
+def _get(ctx, sub_id: UUID) -> Subscriber:
+    sub = Subscriber.objects.select_related("router", "package").filter(isp=ctx.isp, pk=sub_id).first()
+    if sub is None:
+        raise NotFound("Customer not found.")
+    return sub
+
+
+def _router(ctx, router_id, kind) -> Router | None:
+    if router_id is None:
+        return None
+    r = Router.objects.filter(isp=ctx.isp, pk=router_id).first()
+    if r is None:
+        raise ApiError("Choose one of your routers.", code="validation_error", details={"field": "router_id"})
+    if r.mode not in (kind, Router.Mode.BOTH):
+        raise ApiError(f"{r.name} doesn't serve {Subscriber.Kind(kind).label} customers.", code="validation_error",
+                       details={"field": "router_id"})
+    return r
+
+
+def _detail(sub: Subscriber) -> dict:
+    data = SubscriberOut.from_orm(sub).dict()
+    data["state"] = sub.state()
+    data["history"] = list(sub.subscriptions.select_related("created_by")[:20])
+    r = sub.router
+    if r is None and sub.kind == Subscriber.Kind.HOTSPOT:
+        states = [x.package_sync_state for x in Router.objects.filter(pk__in=services.routers_for(sub))]
+        data["sync_state"] = "error" if "error" in states else "pending" if "pending" in states else "synced"
+        data["sync_error"] = ""
+    else:
+        data["sync_state"] = r.package_sync_state if r else "n/a"
+        data["sync_error"] = r.package_sync_error if r else ""
+    return data
+
+
+@router.get("", response=PageOut)
+def list_subscribers(request, f: Query[ListQuery]):
+    ctx = get_tenant(request)
+    now = timezone.now()
+    base = Subscriber.objects.filter(isp=ctx.isp)
+    if f.kind:
+        base = base.filter(kind=f.kind)
+    counts = base.aggregate(total=Count("id"), **{s: Count("id", filter=_state_q(s, now)) for s in STATES})
+    qs = base
+    if f.state:
+        qs = qs.filter(_state_q(f.state, now))
+    if f.router_id:
+        qs = qs.filter(router_id=f.router_id)
+    if f.q:
+        term = f.q.strip()
+        cond = Q(full_name__icontains=term) | Q(username__icontains=term)
+        if p := normalize_phone(term):
+            cond |= Q(phone=p)
+        if m := normalize_mac(term):
+            cond |= Q(mac_address=m)
+        qs = qs.filter(cond)
+    total = qs.count() if (f.state or f.q or f.router_id) else counts["total"]
+    start = (f.page - 1) * f.page_size
+    items = list(qs.select_related("router", "package").order_by("-created_at")[start:start + f.page_size])
+    return {"items": items, "total": total, "page": f.page, "page_size": f.page_size, "counts": counts}
+
+
+@router.post("", response={201: SubscriberDetailOut})
+def create_subscriber(request, data: SubscriberIn):
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    r = _router(ctx, data.router_id, data.kind)
+    sub = Subscriber(isp=ctx.isp, kind=data.kind, full_name=data.full_name.strip(), phone=data.phone or "",
+                     email=data.email.strip(), location=data.location.strip(), router=r,
+                     notes=data.notes.strip(), mac_address=data.mac_address or "")
+    password = None
+    if data.kind == Subscriber.Kind.PPPOE:
+        if r is None:
+            raise ApiError("Choose the router this customer connects through.", code="validation_error",
+                           details={"field": "router_id"})
+        sub.username = _check_username(data.username)
+        password = data.password.strip() or services.new_password()
+    elif not sub.mac_address:
+        raise ApiError("Enter the device's MAC address.", code="validation_error", details={"field": "mac_address"})
+    package = None
+    if data.package_id:
+        package = Package.objects.filter(isp=ctx.isp, pk=data.package_id).first()
+        if package is None:
+            raise ApiError("Choose one of your packages.", code="validation_error", details={"field": "package_id"})
+    services.save(sub, password=password, request=request, creating=True)
+    if package:
+        services.assign_package(sub, package, user=request.auth, request=request)
+    return 201, _detail(_get(ctx, sub.pk))
+
+
+@router.get("/{sub_id}", response=SubscriberDetailOut)
+def get_subscriber(request, sub_id: UUID):
+    return _detail(_get(get_tenant(request), sub_id))
+
+
+@router.patch("/{sub_id}", response=SubscriberDetailOut)
+def update_subscriber(request, sub_id: UUID, data: SubscriberPatch):
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    sub = _get(ctx, sub_id)
+    previous_router = sub.router_id
+    fields = data.dict(exclude_unset=True)
+    if "router_id" in fields:
+        sub.router = _router(ctx, fields.pop("router_id"), sub.kind)
+        if sub.kind == Subscriber.Kind.PPPOE and sub.router is None:
+            raise ApiError("A PPPoE customer needs a router.", code="validation_error", details={"field": "router_id"})
+    if "username" in fields and sub.kind == Subscriber.Kind.PPPOE:
+        fields["username"] = _check_username(fields["username"])
+    if sub.kind == Subscriber.Kind.HOTSPOT and "mac_address" in fields and not fields["mac_address"]:
+        raise ApiError("A hotspot customer needs a MAC address.", code="validation_error",
+                       details={"field": "mac_address"})
+    if sub.kind == Subscriber.Kind.HOTSPOT:
+        fields.pop("username", None)
+    for k, v in fields.items():
+        setattr(sub, k, (v or "").strip() if isinstance(v, str) or v is None else v)
+    services.save(sub, request=request, previous_router_id=previous_router)
+    return _detail(_get(ctx, sub.pk))
+
+
+class AssignIn(Schema):
+    package_id: UUID
+    price: Decimal | None = Field(default=None, ge=0, le=1_000_000)
+
+
+@router.post("/{sub_id}/package", response=SubscriberDetailOut)
+def assign(request, sub_id: UUID, data: AssignIn):
+    """Give or renew a package (e.g. paid in cash). Renewing early adds time after the current period."""
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    sub = _get(ctx, sub_id)
+    package = Package.objects.filter(isp=ctx.isp, pk=data.package_id).first()
+    if package is None:
+        raise ApiError("Choose one of your packages.", code="validation_error", details={"field": "package_id"})
+    services.assign_package(sub, package, price=data.price, user=request.auth, request=request)
+    return _detail(_get(ctx, sub.pk))
+
+
+class DisabledIn(Schema):
+    disabled: bool
+
+
+@router.post("/{sub_id}/disabled", response=SubscriberDetailOut)
+def set_disabled(request, sub_id: UUID, data: DisabledIn):
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    services.set_disabled(_get(ctx, sub_id), data.disabled, request=request)
+    return _detail(_get(ctx, sub_id))
+
+
+class PasswordOut(Schema):
+    username: str
+    password: str
+
+
+@router.post("/{sub_id}/password", response=PasswordOut)
+def reveal_password(request, sub_id: UUID, reset: bool = False):
+    """Show (or reset) a PPPoE password so staff can give it to the customer. Every view is audited."""
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    check_rate_limit("pppoe-pw", str(request.auth.pk), limit=30, window_seconds=600)
+    sub = _get(ctx, sub_id)
+    if sub.kind != Subscriber.Kind.PPPOE:
+        raise ApiError("Hotspot customers sign in by device, not password.", code="not_pppoe")
+    if reset:
+        services.save(sub, password=services.new_password(), request=request)
+        sub.refresh_from_db()
+    audit.record("subscriber.password_reset" if reset else "subscriber.password_viewed", request=request,
+                 isp=ctx.isp, target=sub, payload={"username": sub.username})
+    return {"username": sub.username, "password": sub.password}
+
+
+@router.delete("/{sub_id}", response={204: None})
+def delete_subscriber(request, sub_id: UUID):
+    ctx = get_tenant(request, roles=DELETE_ROLES)
+    services.delete(_get(ctx, sub_id), request=request)
+    return 204, None

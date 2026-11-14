@@ -1,0 +1,138 @@
+import re
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+from django.utils import timezone
+
+from apps.packages.models import Package
+from apps.routers.models import Router
+from apps.tenancy.models import TenantModel
+
+MAC_RE = re.compile(r"^" + r"[:-]?".join([r"([0-9A-F]{2})"] * 6) + r"$")
+EXPIRING_WITHIN = timedelta(days=7)  # client's rule: flag PPPoE customers a week before expiry
+
+
+def normalize_mac(raw: str) -> str | None:
+    """aa-bb-cc-dd-ee-ff / aabbccddeeff / AA:BB:... -> AA:BB:CC:DD:EE:FF."""
+    m = MAC_RE.match((raw or "").strip().upper().replace(".", ""))
+    return ":".join(m.groups()) if m else None
+
+
+class Subscriber(TenantModel):
+    """Someone who buys internet from the ISP: a PPPoE account or a hotspot device (by MAC)."""
+
+    class Kind(models.TextChoices):
+        PPPOE = "pppoe", "PPPoE"
+        HOTSPOT = "hotspot", "Hotspot"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=8, choices=Kind.choices)
+    full_name = models.CharField(max_length=120, blank=True)
+    phone = models.CharField(max_length=12, blank=True, help_text="2547XXXXXXXX")
+    email = models.EmailField(blank=True)
+    location = models.CharField(max_length=160, blank=True, help_text="Estate, building, house number.")
+    router = models.ForeignKey(Router, null=True, blank=True, on_delete=models.SET_NULL, related_name="subscribers",
+                               help_text="PPPoE: the router that serves them. Hotspot: empty = all hotspot routers.")
+    # PPPoE
+    username = models.CharField(max_length=64, blank=True)
+    password_enc = models.TextField(blank=True)
+    # Device MAC: the hotspot identity; for PPPoE an optional lock to one device (caller-id).
+    mac_address = models.CharField(max_length=17, blank=True)
+    notes = models.CharField(max_length=255, blank=True)
+
+    # Current service, kept on the row so lists and the expiry sweep never join history.
+    package = models.ForeignKey(Package, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    expires_at = models.DateTimeField(null=True, blank=True)
+    is_disabled = models.BooleanField(default=False, help_text="Switched off by the ISP regardless of expiry.")
+    expired_handled_at = models.DateTimeField(null=True, blank=True,
+                                              help_text="When the expiry sweep cut the service off.")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["isp", "username"], condition=Q(kind="pppoe"),
+                                    name="subscriber_unique_pppoe_username"),
+            models.UniqueConstraint(fields=["isp", "mac_address"], condition=Q(kind="hotspot"),
+                                    name="subscriber_unique_hotspot_mac"),
+        ]
+        indexes = [
+            models.Index(fields=["isp", "kind", "-created_at"], name="subscriber_isp_kind_idx"),
+            models.Index(fields=["isp", "expires_at"], name="subscriber_isp_expiry_idx"),
+            # The expiry sweep: active rows whose time ran out and that haven't been cut off yet.
+            models.Index(fields=["expires_at"], name="subscriber_due_expiry_idx",
+                         condition=Q(expired_handled_at__isnull=True, expires_at__isnull=False)),
+            models.Index(fields=["isp", "phone"], name="subscriber_isp_phone_idx"),
+            models.Index(fields=["isp", "mac_address"], name="subscriber_isp_mac_idx"),
+        ]
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.username or self.mac_address or self.full_name or str(self.pk)
+
+    @property
+    def password(self) -> str:
+        from apps.security import keyring
+
+        return keyring.decrypt(self.password_enc) if self.password_enc else ""
+
+    @password.setter
+    def password(self, value: str) -> None:
+        from apps.security import keyring
+
+        self.password_enc = keyring.encrypt(self.isp_id, value)
+
+    def state(self, now=None) -> str:
+        """disabled / never / expired / expiring / active."""
+        now = now or timezone.now()
+        if self.is_disabled:
+            return "disabled"
+        if self.expires_at is None:
+            return "never"
+        if self.expires_at <= now:
+            return "expired"
+        if self.kind == self.Kind.PPPOE and self.expires_at - now <= EXPIRING_WITHIN:
+            return "expiring"
+        return "active"
+
+    @property
+    def online_allowed(self) -> bool:
+        return not self.is_disabled and self.expires_at is not None and self.expires_at > timezone.now()
+
+    @property
+    def login_name(self) -> str:
+        """Name of the account on the router: PPPoE username, or the MAC for hotspot."""
+        return self.username if self.kind == self.Kind.PPPOE else self.mac_address
+
+
+class Subscription(TenantModel):
+    """One period of service: a package bought (or given) for a time window. History, never edited."""
+
+    class Source(models.TextChoices):
+        MANUAL = "manual", "Added by staff"
+        PAYMENT = "payment", "Paid by M-Pesa"
+        VOUCHER = "voucher", "Voucher"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    subscriber = models.ForeignKey(Subscriber, on_delete=models.CASCADE, related_name="subscriptions")
+    package = models.ForeignKey(Package, null=True, on_delete=models.SET_NULL, related_name="+")
+    package_name = models.CharField(max_length=60, help_text="Kept even if the package is deleted later.")
+    price = models.DecimalField(max_digits=10, decimal_places=2)
+    starts_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    source = models.CharField(max_length=8, choices=Source.choices)
+    payment = models.ForeignKey("payments.MpesaTransaction", null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="+")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["subscriber", "-starts_at"], name="subscription_sub_idx"),
+            models.Index(fields=["isp", "-starts_at"], name="subscription_isp_start_idx"),
+        ]
+        ordering = ["-starts_at"]
+
+    def __str__(self) -> str:
+        return f"{self.package_name} {self.starts_at:%Y-%m-%d} → {self.expires_at:%Y-%m-%d}"

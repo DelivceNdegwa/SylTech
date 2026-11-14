@@ -38,6 +38,7 @@ INSTALLED_APPS = [
     "apps.tenancy",
     "apps.routers",
     "apps.packages",
+    "apps.subscribers",
     "apps.payments",
     "apps.security",
     "apps.audit",
@@ -183,6 +184,7 @@ CELERY_BEAT_SCHEDULE = {
     "payments-reconcile-prompts": {"task": "apps.payments.reconcile_prompts", "schedule": 30.0,
                                    "options": {"expires": 25}},
     "security-rotate-keys": {"task": "apps.security.rotate_if_due", "schedule": crontab(minute="*/5")},
+    "subscribers-expire-due": {"task": "apps.subscribers.expire_due", "schedule": 30.0, "options": {"expires": 25}},
     "routers-prune-samples": {"task": "apps.routers.prune_samples", "schedule": crontab(minute=17)},
 }
 

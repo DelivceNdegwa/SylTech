@@ -46,54 +46,56 @@ def _err(exc: Exception) -> str:
     return str(exc).split("\n")[0][:120]
 
 
-def sync(router, packages: list[Package], managed: dict) -> list[str]:
+def sync(router, packages: list[Package], managed: dict, api=None) -> list[str]:
     """Make the router's Syltech profiles match `packages`. Updates `managed` in place as it goes.
 
-    Returns problems (empty = all good).
+    Returns problems (empty = all good). Pass `api` to reuse an open router session.
     """
+    if api is None:
+        with routeros.session(router) as api:
+            return sync(router, packages, managed, api)
     problems: list[str] = []
-    with routeros.session(router) as api:
-        for kind, menu in MENUS.items():
-            wanted = [p for p in packages if p.kind == kind and p.serves(router)]
-            mine: dict = managed.setdefault(kind, {})
+    for kind, menu in MENUS.items():
+        wanted = [p for p in packages if p.kind == kind and p.serves(router)]
+        mine: dict = managed.setdefault(kind, {})
+        try:
+            path = api.path(*menu)
+            rows = {r.get("name"): r for r in path}
+        except LibRouterosError as exc:
+            if wanted:
+                label = Package.Kind(kind).label
+                problems.append(f"{label}: this router has no {label} menu ({_err(exc)})")
+            continue
+        except OSError as exc:
+            raise routeros.RouterUnreachable(str(exc) or type(exc).__name__) from exc
+        ours = {pid: rows[name] for pid, name in mine.items() if name in rows}
+        for pid in [p for p in mine if p not in ours]:
+            del mine[pid]  # someone removed it on the router; re-added below if still wanted
+        theirs = set(rows) - {r.get("name") for r in ours.values()}
+        for pkg in wanted:
+            pid, attrs = str(pkg.id), profile_attrs(pkg)
+            row = ours.pop(pid, None)
+            if row is None or (row.get("name") != pkg.name and pkg.name in theirs):
+                if pkg.name in theirs:
+                    problems.append(f'"{pkg.name}": the router already has its own profile with this '
+                                    "name. Rename the package or the profile in WinBox.")
+                    continue
             try:
-                path = api.path(*menu)
-                rows = {r.get("name"): r for r in path}
+                if row is None:
+                    path.add(**attrs)
+                else:
+                    if not _same(row, attrs):
+                        path.update(**{".id": row[".id"], **attrs})
+                    if _stale_pool(kind, row, attrs):  # an empty value is ignored; unset it
+                        tuple(api(f"/{'/'.join(menu)}/unset",
+                                  **{".id": row[".id"], "value-name": "remote-address"}))
+                mine[pid] = pkg.name
             except LibRouterosError as exc:
-                if wanted:
-                    label = Package.Kind(kind).label
-                    problems.append(f"{label}: this router has no {label} menu ({_err(exc)})")
-                continue
-            except OSError as exc:
-                raise routeros.RouterUnreachable(str(exc) or type(exc).__name__) from exc
-            ours = {pid: rows[name] for pid, name in mine.items() if name in rows}
-            for pid in [p for p in mine if p not in ours]:
-                del mine[pid]  # someone removed it on the router; re-added below if still wanted
-            theirs = set(rows) - {r.get("name") for r in ours.values()}
-            for pkg in wanted:
-                pid, attrs = str(pkg.id), profile_attrs(pkg)
-                row = ours.pop(pid, None)
-                if row is None or (row.get("name") != pkg.name and pkg.name in theirs):
-                    if pkg.name in theirs:
-                        problems.append(f'"{pkg.name}": the router already has its own profile with this '
-                                        "name. Rename the package or the profile in WinBox.")
-                        continue
-                try:
-                    if row is None:
-                        path.add(**attrs)
-                    else:
-                        if not _same(row, attrs):
-                            path.update(**{".id": row[".id"], **attrs})
-                        if _stale_pool(kind, row, attrs):  # an empty value is ignored; unset it
-                            tuple(api(f"/{'/'.join(menu)}/unset",
-                                      **{".id": row[".id"], "value-name": "remote-address"}))
-                    mine[pid] = pkg.name
-                except LibRouterosError as exc:
-                    problems.append(f'"{pkg.name}": {_err(exc)}')
-            for pid, row in ours.items():  # deleted in Syltech, or no longer for this router
-                try:
-                    path.remove(row[".id"])
-                    del mine[pid]
-                except LibRouterosError as exc:
-                    problems.append(f'Could not remove old profile "{row.get("name")}": {_err(exc)}')
+                problems.append(f'"{pkg.name}": {_err(exc)}')
+        for pid, row in ours.items():  # deleted in Syltech, or no longer for this router
+            try:
+                path.remove(row[".id"])
+                del mine[pid]
+            except LibRouterosError as exc:
+                problems.append(f'Could not remove old profile "{row.get("name")}": {_err(exc)}')
     return problems
