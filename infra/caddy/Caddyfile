@@ -22,6 +22,17 @@
 		keepalive_idle_conns 128
 		keepalive_idle_conns_per_host 64
 		dial_timeout 3s
+	}
+}
+
+# Same pool, plus a response deadline: API requests are budgeted in milliseconds and gunicorn's own
+# timeout is 30 s. (Not for the frontend: the dev server can take a minute to compile a page.)
+(api_tuning) {
+	transport http {
+		keepalive 60s
+		keepalive_idle_conns 128
+		keepalive_idle_conns_per_host 64
+		dial_timeout 3s
 		response_header_timeout 35s
 	}
 }
@@ -54,7 +65,7 @@
 			max_size 2MB
 		}
 		reverse_proxy api:8000 {
-			import proxy_tuning
+			import api_tuning
 			header_up X-Forwarded-Proto {scheme}
 		}
 	}

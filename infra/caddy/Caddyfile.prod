@@ -18,6 +18,15 @@
 		keepalive_idle_conns 128
 		keepalive_idle_conns_per_host 64
 		dial_timeout 3s
+	}
+}
+
+(api_tuning) {
+	transport http {
+		keepalive 60s
+		keepalive_idle_conns 128
+		keepalive_idle_conns_per_host 64
+		dial_timeout 3s
 		response_header_timeout 35s
 	}
 }
@@ -45,7 +54,7 @@
 			max_size 2MB
 		}
 		reverse_proxy api:8000 {
-			import proxy_tuning
+			import api_tuning
 			header_up X-Forwarded-Proto {scheme}
 		}
 	}

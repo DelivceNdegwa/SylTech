@@ -16,6 +16,7 @@ import {
   Router as RouterIcon,
   Settings,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 
@@ -35,6 +36,7 @@ const PLATFORM_NAV = [
   { href: "/platform/overview", label: "Platform overview", icon: Activity },
   { href: "/platform/isps", label: "ISPs", icon: Building2 },
   { href: "/platform/tariff", label: "Tariff", icon: Banknote },
+  { href: "/platform/payments", label: "Payment settings", icon: Wallet },
   { href: "/platform/tiers", label: "Plans", icon: Layers },
 ];
 

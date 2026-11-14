@@ -193,3 +193,15 @@ h2,
 .led-blink {
   animation: led-blink 1.2s steps(2, jump-none) infinite;
 }
+
+/* Sealed secret: the dots breathe slowly, like a locked indicator, never revealing a value. */
+@keyframes sealed-breathe {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.8; }
+}
+.sealed-dots {
+  animation: sealed-breathe 3.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sealed-dots { animation: none; opacity: 0.6; }
+}
