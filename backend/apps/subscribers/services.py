@@ -109,3 +109,80 @@ def delete(sub: Subscriber, request=None) -> None:
             online = list(Router.objects.filter(pk__in=router_ids, status=Router.Status.ONLINE)
                           .values_list("id", flat=True))
             transaction.on_commit(lambda: queue_sync(online))
+
+
+def fulfil_payment(tx) -> None:
+    """A customer's M-Pesa payment arrived: give them the package they paid for (exactly once)."""
+    meta = tx.meta or {}
+    sub = Subscriber.objects.filter(isp_id=tx.isp_id, pk=meta.get("subscriber_id")).first()
+    package = Package.objects.filter(isp_id=tx.isp_id, pk=meta.get("package_id")).first()
+    if sub is None or package is None:
+        raise ValueError("Paid, but the customer or package no longer exists. Assign it manually.")
+    if Subscription.objects.filter(payment=tx).exists():
+        return
+    assign_package(sub, package, source=Subscription.Source.PAYMENT, price=tx.amount, payment=tx)
+
+
+# ---- vouchers ------------------------------------------------------------------------------------
+
+MAX_BATCH = 1000
+CODE_LENGTH = 8
+
+
+def vouchers_enabled(isp) -> None:
+    if not (isp.addons or {}).get("vouchers"):
+        raise ApiError("Vouchers are off for your business. Switch them on in Settings → General.",
+                       code="vouchers_disabled")
+
+
+def create_batch(*, isp, package: Package, count: int, name: str, valid_until=None, user=None, request=None):
+    from .models import VOUCHER_ALPHABET, Voucher, VoucherBatch
+
+    vouchers_enabled(isp)
+    if not 1 <= count <= MAX_BATCH:
+        raise ApiError(f"Make between 1 and {MAX_BATCH} codes at a time.", code="validation_error",
+                       details={"field": "count"})
+    with transaction.atomic():
+        batch = VoucherBatch.objects.create(isp=isp, name=name, package=package, count=count,
+                                            valid_until=valid_until, created_by=user)
+        existing = set()
+        made: list[str] = []
+        while len(made) < count:  # 31^8 ≈ 850 billion codes: collisions are rare; re-draw any that happen
+            need = count - len(made)
+            drawn = {"".join(secrets.choice(VOUCHER_ALPHABET) for _ in range(CODE_LENGTH)) for _ in range(need)}
+            existing |= set(Voucher.objects.filter(isp=isp, code__in=drawn).values_list("code", flat=True))
+            made += [c for c in drawn if c not in existing and c not in made][:need]
+        Voucher.objects.bulk_create([Voucher(isp=isp, batch=batch, code=c, package=package) for c in made],
+                                    batch_size=500)
+        audit.record("vouchers.batch_created", request=request, actor=user, isp=isp, target=batch,
+                     payload={"package": package.name, "count": count})
+    return batch
+
+
+def normalize_code(raw: str) -> str:
+    return (raw or "").strip().upper().replace("-", "").replace(" ", "")
+
+
+def redeem(*, isp, code: str, subscriber: Subscriber, user=None, request=None):
+    """Use a voucher for a customer. Each code works once; checked and used in one locked step."""
+    from .models import Voucher
+
+    vouchers_enabled(isp)
+    with transaction.atomic():
+        v = (Voucher.objects.select_for_update().select_related("batch", "package")
+             .filter(isp=isp, code=normalize_code(code)).first())
+        if v is None:
+            raise ApiError("That code doesn't exist. Check it and try again.", code="voucher_invalid",
+                           details={"field": "code"})
+        if v.status == Voucher.Status.USED:
+            raise ApiError("That code has already been used.", code="voucher_used", details={"field": "code"})
+        if v.status == Voucher.Status.VOID or (v.batch.valid_until and v.batch.valid_until < timezone.now()):
+            raise ApiError("That code is no longer valid.", code="voucher_expired", details={"field": "code"})
+        if v.package.kind != subscriber.kind:
+            raise ApiError(f"That code is for {v.package.get_kind_display()} customers.", code="voucher_wrong_kind",
+                           details={"field": "code"})
+        period = assign_package(subscriber, v.package, source=Subscription.Source.VOUCHER, price=v.package.price,
+                                user=user, request=request)
+        v.status, v.used_by, v.used_at = Voucher.Status.USED, subscriber, timezone.now()
+        v.save(update_fields=["status", "used_by", "used_at", "updated_at"])
+    return period

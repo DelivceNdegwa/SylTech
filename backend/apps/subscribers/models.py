@@ -136,3 +136,46 @@ class Subscription(TenantModel):
 
     def __str__(self) -> str:
         return f"{self.package_name} {self.starts_at:%Y-%m-%d} → {self.expires_at:%Y-%m-%d}"
+
+
+VOUCHER_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to read off a printed card
+
+
+class VoucherBatch(TenantModel):
+    """A set of prepaid codes for one package, e.g. 100 x "1 Hour" cards to sell in a shop."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=80)
+    package = models.ForeignKey(Package, on_delete=models.PROTECT, related_name="+")
+    count = models.PositiveIntegerField()
+    valid_until = models.DateTimeField(null=True, blank=True, help_text="Unused codes stop working after this.")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Voucher(TenantModel):
+    class Status(models.TextChoices):
+        UNUSED = "unused", "Not used yet"
+        USED = "used", "Used"
+        VOID = "void", "Cancelled"
+
+    id = models.BigAutoField(primary_key=True)
+    batch = models.ForeignKey(VoucherBatch, on_delete=models.CASCADE, related_name="vouchers")
+    code = models.CharField(max_length=12)
+    package = models.ForeignKey(Package, on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=6, choices=Status.choices, default=Status.UNUSED)
+    used_by = models.ForeignKey(Subscriber, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["isp", "code"], name="voucher_unique_code_per_isp")]
+        indexes = [models.Index(fields=["batch", "status"], name="voucher_batch_status_idx")]
+
+    def __str__(self) -> str:
+        return self.code

@@ -185,6 +185,7 @@ CELERY_BEAT_SCHEDULE = {
                                    "options": {"expires": 25}},
     "security-rotate-keys": {"task": "apps.security.rotate_if_due", "schedule": crontab(minute="*/5")},
     "subscribers-expire-due": {"task": "apps.subscribers.expire_due", "schedule": 30.0, "options": {"expires": 25}},
+    "payments-retry-fulfilment": {"task": "apps.payments.retry_fulfilment", "schedule": crontab(minute="*/3")},
     "routers-prune-samples": {"task": "apps.routers.prune_samples", "schedule": crontab(minute=17)},
 }
 

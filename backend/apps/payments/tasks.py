@@ -63,3 +63,14 @@ def reconcile_prompts(limit: int = 200) -> int:
             services.apply_result(tx.pk, code="timeout", desc="No answer from the payment provider.")
             done += 1
     return done
+
+
+@shared_task(name="apps.payments.retry_fulfilment")
+def retry_fulfilment(limit: int = 200) -> int:
+    """Paid but not delivered (e.g. a crash between the two): try again every few minutes."""
+    ids = list(MpesaTransaction.objects.filter(status=MpesaTransaction.Status.PAID, fulfilled_at__isnull=True,
+                                               paid_at__lt=timezone.now() - timedelta(minutes=1))
+               .values_list("id", flat=True)[:limit])
+    for tx_id in ids:
+        services.fulfil(tx_id)
+    return len(ids)

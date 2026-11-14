@@ -96,7 +96,7 @@ def callback_url(tx: MpesaTransaction) -> str:
 
 
 def request_payment(*, isp, purpose: str, phone: str, amount: Decimal, reference: str = "", user=None,
-                    cfg=None) -> MpesaTransaction:
+                    cfg=None, meta: dict | None = None) -> MpesaTransaction:
     """Record the payment and queue the prompt (returns at once; the phone rings a moment later).
 
     Uses `cfg` if given (e.g. a test of one gateway), else the owner's chosen, ready gateway. In the
@@ -115,7 +115,7 @@ def request_payment(*, isp, purpose: str, phone: str, amount: Decimal, reference
         gateway=gateway, config=cfg if gateway == Gateway.MPESA else None,
         k2_config=cfg if gateway == Gateway.KOPOKOPO else None, isp=isp, purpose=purpose,
         reference=reference, phone=phone, amount=amount, charged_amount=charge, test_mode=test_mode,
-        initiated_by=user)
+        initiated_by=user, meta=meta or {})
     transaction.on_commit(lambda: tasks.send_prompt.delay(str(tx.pk)))
     return tx
 
@@ -124,6 +124,37 @@ def kes(v) -> str:
     """1 -> "1", 600.00 -> "600", 99.50 -> "99.50" (with thousands separators)."""
     d = Decimal(str(v))
     return f"{d:,.0f}" if d == d.to_integral_value() else f"{d:,.2f}"
+
+
+# purpose -> handler(tx). Apps register what a paid transaction should do (subscribers: activate the
+# package; billing: settle the invoice). Runs once per payment, after the "paid" status is committed.
+FULFILMENT: dict[str, object] = {}
+
+
+def register_fulfilment(purpose: str, handler) -> None:
+    FULFILMENT[purpose] = handler
+
+
+def fulfil(tx_id) -> None:
+    import logging
+
+    with transaction.atomic():
+        tx = MpesaTransaction.objects.select_for_update().get(pk=tx_id)
+        if tx.status != MpesaTransaction.Status.PAID or tx.fulfilled_at is not None:
+            return  # not paid, or already done: exactly once
+        handler = FULFILMENT.get(tx.purpose)
+        if handler is None:
+            tx.fulfilled_at = timezone.now()
+            tx.save(update_fields=["fulfilled_at"])
+            return
+        try:
+            with transaction.atomic():
+                handler(tx)
+            tx.fulfilled_at, tx.fulfil_error = timezone.now(), ""
+        except Exception as exc:  # money arrived but delivery failed: keep it visible, never lose it
+            logging.getLogger(__name__).exception("fulfilment failed for %s", tx.pk)
+            tx.fulfil_error = str(exc)[:255]
+        tx.save(update_fields=["fulfilled_at", "fulfil_error"])
 
 
 def _final(tx) -> bool:
@@ -158,6 +189,8 @@ def apply_result(tx_id, *, code: str, desc: str, meta: dict | None = None, raw=N
             tx.status = MpesaTransaction.Status.FAILED
             tx.failure_reason = daraja.result_text(str(code), desc)[:255]
         tx.save()
+        if tx.status == MpesaTransaction.Status.PAID:
+            transaction.on_commit(lambda: fulfil(tx.pk))
     return tx
 
 

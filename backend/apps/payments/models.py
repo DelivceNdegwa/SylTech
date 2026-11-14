@@ -194,6 +194,12 @@ class MpesaTransaction(TimeStampedModel):
     failure_reason = models.CharField(max_length=255, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     raw_callback = models.JSONField(null=True, blank=True)
+    meta = models.JSONField(default=dict, blank=True,
+                            help_text="What to do once paid, e.g. {subscriber_id, package_id} (see fulfilment).")
+    public_token = models.CharField(max_length=40, default=new_callback_token, editable=False,
+                                    help_text="Lets the buyer's browser poll this payment without signing in.")
+    fulfilled_at = models.DateTimeField(null=True, blank=True)
+    fulfil_error = models.CharField(max_length=255, blank=True)
     initiated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                      on_delete=models.SET_NULL, related_name="+")
 

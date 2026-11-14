@@ -42,3 +42,9 @@ class SubscribersConfig(AppConfig):
             return out
 
         tariff.register_active_counter(by_kind)
+
+        from apps.payments import services as payments
+
+        from .services import fulfil_payment
+
+        payments.register_fulfilment("subscriber", fulfil_payment)

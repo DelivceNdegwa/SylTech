@@ -33,6 +33,12 @@ def packages_changed(isp_id) -> None:
     after commit. A full reconcile per router is cheap (an ISP has tens of profiles, not thousands).
     """
     Router.objects.filter(isp_id=isp_id).update(packages_changed_at=timezone.now())
+    from apps.subscribers.portal_api import forget as forget_portal
+    from apps.tenancy.models import ISP
+
+    slug = ISP.objects.filter(pk=isp_id).values_list("slug", flat=True).first()
+    if slug:
+        transaction.on_commit(lambda: forget_portal(slug))
     online = list(Router.objects.filter(isp_id=isp_id, status=Router.Status.ONLINE)
                   .values_list("id", flat=True))
     if online:

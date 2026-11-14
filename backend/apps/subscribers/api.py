@@ -338,3 +338,39 @@ def delete_subscriber(request, sub_id: UUID):
     ctx = get_tenant(request, roles=DELETE_ROLES)
     services.delete(_get(ctx, sub_id), request=request)
     return 204, None
+
+
+class PayIn(Schema):
+    package_id: UUID
+    phone: str = Field(default="", max_length=20)
+
+    _p = field_validator("phone")(classmethod(lambda cls, v: _phone(v)))
+
+
+class PayOut(Schema):
+    id: UUID
+    status: str
+    amount: Decimal
+    charged_amount: Decimal | None
+    test_mode: bool
+
+
+@router.post("/{sub_id}/pay", response={202: PayOut})
+def send_payment_prompt(request, sub_id: UUID, data: PayIn):
+    """Send the customer an M-Pesa prompt for a package; when they pay, it's activated automatically."""
+    from apps.payments import services as payments
+
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    check_rate_limit("sub-pay", str(request.auth.pk), limit=30, window_seconds=600)
+    sub = _get(ctx, sub_id)
+    package = Package.objects.filter(isp=ctx.isp, pk=data.package_id, kind=sub.kind).first()
+    if package is None:
+        raise ApiError("Choose one of this customer's packages.", code="validation_error",
+                       details={"field": "package_id"})
+    phone = data.phone or sub.phone
+    if not phone:
+        raise ApiError("Add the customer's phone number first.", code="validation_error", details={"field": "phone"})
+    tx = payments.request_payment(isp=ctx.isp, purpose="subscriber", phone=phone, amount=package.price,
+                                  reference=(sub.username or sub.mac_address.replace(":", ""))[:12], user=request.auth,
+                                  meta={"subscriber_id": str(sub.pk), "package_id": str(package.pk)})
+    return 202, tx

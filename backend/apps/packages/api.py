@@ -299,6 +299,9 @@ def set_active(request, package_id: UUID, data: ActiveIn):
     obj.save(update_fields=["is_active", "updated_at"])
     audit.record("package.activated" if data.is_active else "package.deactivated", request=request,
                  isp=ctx.isp, target=obj, payload={"name": obj.name})
+    from apps.subscribers.portal_api import forget as forget_portal
+
+    forget_portal(ctx.isp.slug)  # the hotspot page stops (or starts) offering it at once
     return obj
 
 

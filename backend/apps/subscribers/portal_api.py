@@ -1,0 +1,177 @@
+"""The hotspot portal: the public page a customer sees when they join an ISP's Wi-Fi.
+
+They pick a package and pay by M-Pesa (or type a voucher); their device (MAC) is registered as a
+hotspot customer, the package is activated on payment, and the router lets the device online.
+
+Hot path, so: the package list is pre-rendered JSON bytes in Redis (no ORM, no serialisation per
+visit), every write is rate limited per IP / phone / device, and payment status is polled with a
+per-payment token instead of a session.
+"""
+
+import hmac
+from uuid import UUID
+
+import orjson
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.http import HttpResponse
+from ninja import Field, Schema
+from ninja import Router as NinjaRouter
+from pydantic import field_validator
+
+from apps.core.errors import ApiError, NotFound
+from apps.core.ratelimit import check_rate_limit, client_ip
+from apps.packages.models import Package
+from apps.payments import services as payments
+from apps.payments.models import MpesaTransaction, normalize_phone
+from apps.tenancy.models import ISP
+
+from . import services
+from .models import Subscriber, normalize_mac
+
+router = NinjaRouter(tags=["hotspot portal"])
+PORTAL_TTL = 60  # seconds; package edits also clear it
+
+
+def cache_key(slug: str) -> str:
+    return f"portal:v1:{slug}"
+
+
+def forget(slug: str) -> None:
+    cache.delete(cache_key(slug))
+
+
+def _isp(slug: str) -> ISP:
+    isp = ISP.objects.filter(slug=slug, status=ISP.Status.ACTIVE).only("id", "name", "slug", "addons").first()
+    if isp is None:
+        raise NotFound("This hotspot isn't available.")
+    return isp
+
+
+def _payments_ready(isp) -> bool:
+    return payments.active_config(isp) is not None
+
+
+@router.get("/{slug}", auth=None)
+def portal(request, slug: str):
+    """What the portal shows. Served from cache as ready-made JSON bytes."""
+    key = cache_key(slug)
+    body = cache.get(key)
+    if body is None:
+        isp = _isp(slug)
+        pkgs = Package.objects.filter(isp=isp, kind=Package.Kind.HOTSPOT, is_active=True).select_related("bandwidth")
+        body = orjson.dumps({
+            "isp": {"name": isp.name, "slug": isp.slug},
+            "payments": _payments_ready(isp),
+            "vouchers": bool((isp.addons or {}).get("vouchers")),
+            "packages": [{"id": str(p.id), "name": p.name, "description": p.description, "price": str(p.price),
+                          "validity_value": p.validity_value, "validity_unit": p.validity_unit,
+                          "download_kbps": p.bandwidth.download_kbps, "devices": p.shared_users,
+                          "data_limit_mb": p.data_limit_mb} for p in pkgs.order_by("price")[:50]],
+        })
+        cache.set(key, body, PORTAL_TTL)
+    return HttpResponse(body, content_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+def _mac(v):
+    m = normalize_mac(v)
+    if not m:
+        raise ValueError("We couldn't read this device's address. Reconnect to the Wi-Fi and try again.")
+    return m
+
+
+class BuyIn(Schema):
+    mac: str = Field(max_length=20)
+    phone: str = Field(max_length=20)
+    package_id: UUID
+
+    _m = field_validator("mac")(classmethod(lambda cls, v: _mac(v)))
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v):
+        p = normalize_phone(v)
+        if not p:
+            raise ValueError("Enter your Safaricom number, e.g. 0712 345 678.")
+        return p
+
+
+def _device(isp, mac: str, phone: str = "") -> Subscriber:
+    """The hotspot customer for this device, created the first time it buys."""
+    sub = Subscriber.objects.filter(isp=isp, kind=Subscriber.Kind.HOTSPOT, mac_address=mac).first()
+    if sub is not None:
+        if phone and sub.phone != phone:
+            Subscriber.objects.filter(pk=sub.pk).update(phone=phone)
+        return sub
+    try:
+        with transaction.atomic():
+            return Subscriber.objects.create(isp=isp, kind=Subscriber.Kind.HOTSPOT, mac_address=mac, phone=phone)
+    except IntegrityError:  # two taps at once
+        return Subscriber.objects.get(isp=isp, kind=Subscriber.Kind.HOTSPOT, mac_address=mac)
+
+
+class Started(Schema):
+    id: UUID
+    token: str
+    amount: str
+    charged: str
+    test_mode: bool
+
+
+@router.post("/{slug}/buy", response={202: Started}, auth=None)
+def buy(request, slug: str, data: BuyIn):
+    ip = client_ip(request)
+    check_rate_limit("portal-buy-ip", ip, limit=10, window_seconds=600)
+    check_rate_limit("portal-buy-phone", data.phone, limit=5, window_seconds=600)
+    isp = _isp(slug)
+    package = Package.objects.filter(isp=isp, pk=data.package_id, kind=Package.Kind.HOTSPOT, is_active=True).first()
+    if package is None:
+        raise ApiError("That package isn't available any more. Pick another.", code="package_unavailable")
+    if not _payments_ready(isp):
+        raise ApiError("This hotspot isn't taking M-Pesa payments yet. Ask for a voucher.", code="payments_off")
+    sub = _device(isp, data.mac, data.phone)
+    tx = payments.request_payment(isp=isp, purpose="subscriber", phone=data.phone, amount=package.price,
+                                  reference=package.name[:12], meta={"subscriber_id": str(sub.pk),
+                                                                    "package_id": str(package.pk), "portal": True})
+    return 202, {"id": tx.pk, "token": tx.public_token, "amount": str(tx.amount), "charged": str(tx.charge),
+                 "test_mode": tx.test_mode}
+
+
+class StatusOut(Schema):
+    status: str
+    failure_reason: str = ""
+    online: bool = False
+    expires_at: str | None = None
+    package: str = ""
+
+
+@router.get("/{slug}/payments/{tx_id}", response=StatusOut, auth=None)
+def payment_status(request, slug: str, tx_id: UUID, token: str = ""):
+    tx = MpesaTransaction.objects.filter(pk=tx_id, isp__slug=slug).first()
+    if tx is None or not hmac.compare_digest(tx.public_token, token or ""):
+        raise NotFound("Payment not found.")
+    out = {"status": tx.status, "failure_reason": tx.failure_reason if tx.status == "failed" else ""}
+    if tx.status == MpesaTransaction.Status.PAID and tx.fulfilled_at:
+        sub = Subscriber.objects.filter(pk=(tx.meta or {}).get("subscriber_id")).select_related("package").first()
+        if sub and sub.online_allowed:
+            out.update(online=True, expires_at=sub.expires_at.isoformat(), package=sub.package.name)
+    return out
+
+
+class VoucherIn(Schema):
+    mac: str = Field(max_length=20)
+    code: str = Field(min_length=4, max_length=20)
+
+    _m = field_validator("mac")(classmethod(lambda cls, v: _mac(v)))
+
+
+@router.post("/{slug}/voucher", response=StatusOut, auth=None)
+def use_voucher(request, slug: str, data: VoucherIn):
+    # Guessing codes is the attack: few tries per network address and per device.
+    check_rate_limit("portal-voucher-ip", client_ip(request), limit=10, window_seconds=900)
+    check_rate_limit("portal-voucher-mac", data.mac, limit=6, window_seconds=900)
+    isp = _isp(slug)
+    sub = _device(isp, data.mac)
+    period = services.redeem(isp=isp, code=data.code, subscriber=sub)
+    return {"status": "paid", "online": True, "expires_at": period.expires_at.isoformat(),
+            "package": period.package_name}

@@ -233,3 +233,106 @@ def test_sync_task_runs_packages_then_subscribers(setup, monkeypatch):
     assert pkg_tasks.sync_router.run(str(r.pk)) == "synced"
     assert any(x["name"] == "Home 5M" for x in api.menus[("ppp", "profile")])
     assert any(x["name"] == "z" and x["profile"] == "Home 5M" for x in api.menus[("ppp", "secret")])
+
+
+# ---- paying, vouchers, hotspot portal -----------------------------------------------------------
+
+@pytest.fixture
+def paying(setup, monkeypatch):
+    """ISP with M-Pesa ready (prompts are not actually sent)."""
+    from apps.payments import services as pay
+    from apps.payments import tasks as pay_tasks
+
+    user, isp, r, home, hour = setup
+    monkeypatch.setattr(pay_tasks.send_prompt, "delay", mock.Mock())
+    pay.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
+                    secrets={"consumer_key": "k" * 10, "consumer_secret": "s" * 10, "passkey": "p" * 10})
+    return setup
+
+
+def _pay(tx_id, receipt="RCPT0001"):
+    from apps.payments import services as pay
+    from apps.payments.models import MpesaTransaction
+
+    MpesaTransaction.objects.filter(pk=tx_id).update(status="prompted", checkout_request_id=f"ws_{receipt}")
+    tx = MpesaTransaction.objects.get(pk=tx_id)
+    with commit_hooks():
+        return pay.apply_result(tx.pk, code="0", desc="", meta={"MpesaReceiptNumber": receipt, "Amount": tx.charge})
+
+
+@pytest.mark.django_db
+def test_staff_prompt_activates_on_payment_exactly_once(client, paying):
+    from apps.payments import services as pay
+
+    user, isp, r, home, _ = paying
+    sid = call(client, "post", "/subscribers", user, pppoe(r, home, package_id=None)).json()["id"]
+    res = call(client, "post", f"/subscribers/{sid}/pay", user, {"package_id": str(home.pk)})
+    assert res.status_code == 202, res.content
+    tx_id = res.json()["id"]
+    _pay(tx_id)
+    sub = Subscriber.objects.get(pk=sid)
+    assert sub.package_id == home.pk and sub.state() == "active"
+    period = sub.subscriptions.get()
+    assert period.source == "payment" and str(period.payment_id) == tx_id
+    pay.fulfil(tx_id)  # a second delivery attempt changes nothing
+    assert sub.subscriptions.count() == 1
+
+
+@pytest.mark.django_db
+def test_vouchers_batch_redeem_once_and_addon_gate(client, setup):
+    from apps.subscribers.models import Voucher
+
+    user, isp, r, home, hour = setup
+    assert call(client, "post", "/vouchers/batches", user, {"package_id": str(hour.pk), "count": 5}).status_code == 400
+    isp.addons = {"vouchers": True}
+    isp.save()
+    res = call(client, "post", "/vouchers/batches", user, {"package_id": str(hour.pk), "count": 25})
+    assert res.status_code == 201 and res.json()["unused"] == 25
+    codes = list(Voucher.objects.values_list("code", flat=True))
+    assert len(set(codes)) == 25 and all(len(c) == 8 and not set(c) & set("0O1IL") for c in codes)
+    dev = Subscriber.objects.create(isp=isp, kind="hotspot", mac_address="AA:00:00:00:00:01")
+    code = codes[0]
+    res = call(client, "post", "/vouchers/redeem", user, {"code": f"{code[:4]}-{code[4:].lower()}", "subscriber_id": str(dev.pk)})
+    assert res.status_code == 200 and res.json()["package"] == "1 Hour"
+    assert call(client, "post", "/vouchers/redeem", user, {"code": code, "subscriber_id": str(dev.pk)}).json()["error"]["code"] == "voucher_used"
+    bid = res and Voucher.objects.get(code=code).batch_id
+    body = call(client, "post", f"/vouchers/batches/{bid}/void", user).json()
+    assert body["used"] == 1 and body["void"] == 24 and body["unused"] == 0
+    csv = call(client, "get", f"/vouchers/batches/{bid}/codes.csv", user)
+    assert csv.status_code == 200 and f"{code[:4]}-{code[4:]}" in csv.content.decode()
+
+
+@pytest.mark.django_db
+def test_hotspot_portal_buy_and_voucher(client, paying):
+    from apps.subscribers.models import Voucher
+
+    user, isp, r, home, hour = paying
+    body = client.get(f"/api/v1/portal/{isp.slug}").json()
+    assert body["isp"]["name"] == isp.name and body["payments"] is True
+    assert [p["name"] for p in body["packages"]] == ["1 Hour"]  # hotspot packages only
+    assert client.get("/api/v1/portal/no-such-isp").status_code == 404
+
+    res = client.post(f"/api/v1/portal/{isp.slug}/buy", data={"mac": "a4:5e:60:00:00:09", "phone": "0712345678",
+                                                             "package_id": str(hour.pk)}, content_type="application/json")
+    assert res.status_code == 202, res.content
+    started = res.json()
+    url = f"/api/v1/portal/{isp.slug}/payments/{started['id']}"
+    assert client.get(url + "?token=wrong").status_code == 404
+    assert client.get(url + f"?token={started['token']}").json()["status"] == "queued"
+    _pay(started["id"], receipt="RCPT0002")
+    st = client.get(url + f"?token={started['token']}").json()
+    assert st["online"] is True and st["package"] == "1 Hour"
+    dev = Subscriber.objects.get(mac_address="A4:5E:60:00:00:09")
+    assert dev.kind == "hotspot" and dev.phone == "254712345678"
+
+    # voucher at the portal; guessing is rate limited
+    isp.addons = {"vouchers": True}
+    isp.save()
+    services.create_batch(isp=isp, package=hour, count=1, name="b")
+    code = Voucher.objects.get().code
+    res = client.post(f"/api/v1/portal/{isp.slug}/voucher", data={"mac": "a4:5e:60:00:00:10", "code": code},
+                      content_type="application/json")
+    assert res.status_code == 200 and res.json()["online"] is True
+    statuses = [client.post(f"/api/v1/portal/{isp.slug}/voucher", data={"mac": "a4:5e:60:00:00:11", "code": "ZZZZZZZZ"},
+                            content_type="application/json").status_code for _ in range(8)]
+    assert statuses[:6] == [400] * 6 and statuses[-1] == 429

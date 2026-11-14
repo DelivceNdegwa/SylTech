@@ -5,7 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 // is renewed by the API client on the first 401.
 //
 // Two separate sessions: ISP dashboard (/login) and Syltech's platform console (/platform/login).
-const ISP_PUBLIC = ["/login", "/signup"];
+const ISP_PUBLIC = ["/login", "/signup", "/portal/"]; // /portal/: the public hotspot page customers see
 const PLATFORM_LOGIN = "/platform/login";
 
 export function middleware(req: NextRequest) {
