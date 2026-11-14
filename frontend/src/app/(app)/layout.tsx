@@ -12,6 +12,7 @@ import {
   Layers,
   LogOut,
   Menu,
+  Package,
   Router as RouterIcon,
   Settings,
   Users,
@@ -25,6 +26,7 @@ import { SessionProvider, useSession } from "@/lib/session";
 const ISP_NAV = [
   { href: "/overview", label: "Overview", icon: Gauge },
   { href: "/routers", label: "Routers", icon: RouterIcon },
+  { href: "/packages", label: "Packages", icon: Package },
   { href: "/subscribers", label: "Subscribers", icon: Users },
   { href: "/payments", label: "Payments", icon: CreditCard },
   { href: "/settings", label: "Settings", icon: Settings },

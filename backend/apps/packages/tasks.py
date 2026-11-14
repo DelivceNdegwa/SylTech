@@ -22,8 +22,9 @@ def sync_router(self, router_id: str) -> str:
             return "skipped"  # synced when it comes online (see pending_syncs)
         started = timezone.now()
         packages = services.packages_for(router)
+        managed = router.package_profiles or {}
         try:
-            problems = mikrotik.sync(router, packages)
+            problems = mikrotik.sync(router, packages, managed)
         except routeros.RouterAuthFailed:
             Router.objects.filter(pk=router_id).update(
                 package_sync_error="The router refused Syltech's login.")
@@ -32,6 +33,8 @@ def sync_router(self, router_id: str) -> str:
             Router.objects.filter(pk=router_id).update(
                 package_sync_error=f"Router unreachable: {exc}"[:255])
             return "unreachable"  # stays pending; retried by pending_syncs
+        finally:  # keep track of what was created even if the router dropped mid-way
+            Router.objects.filter(pk=router_id).update(package_profiles=managed)
         Router.objects.filter(pk=router_id).update(packages_synced_at=started,
                                                    package_sync_error=" ".join(problems)[:255])
         return "problems" if problems else "synced"

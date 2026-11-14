@@ -122,9 +122,25 @@ export function bytes(n: number | null): string {
   return `${v.toFixed(v >= 100 || i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-/** Poll `fn` every `ms` while the tab is visible. Returns latest value, error and a manual refresh. */
-export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
+// Last good response per key, kept for the life of the tab: revisiting a page paints instantly from
+// memory while a fresh copy loads in the background (stale-while-revalidate).
+const memo = new Map<string, unknown>();
+export const forget = (prefix: string) => [...memo.keys()].forEach((k) => k.startsWith(prefix) && memo.delete(k));
+
+/**
+ * Poll `fn` every `ms` while the tab is visible. Returns latest value, error and a manual refresh.
+ * With `key`, the last response is cached in memory and shown immediately on the next visit.
+ */
+export function usePoll<T>(fn: () => Promise<T>, ms: number, deps: unknown[] = [], key?: string) {
+  const [data, setDataRaw] = useState<T | null>(() => (key ? ((memo.get(key) as T) ?? null) : null));
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const setData = (v: T | null | ((prev: T | null) => T | null)) =>
+    setDataRaw((prev) => {
+      const next = typeof v === "function" ? (v as (p: T | null) => T | null)(prev) : v;
+      if (keyRef.current && next !== null) memo.set(keyRef.current, next);
+      return next;
+    });
   const [error, setError] = useState<unknown>(null);
   const fnRef = useRef(fn);
   fnRef.current = fn;

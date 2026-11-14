@@ -205,6 +205,13 @@ class FakePath:
 
 
 class FakeApi:
+    def __call__(self, cmd, **kw):
+        assert cmd.endswith("/unset")
+        menu = tuple(cmd.strip("/").split("/")[:-1])
+        row = next(r for r in self.menus[menu] if r[".id"] == kw[".id"])
+        row.pop(kw["value-name"], None)
+        return iter(())
+
     def __init__(self):
         self.menus = {("ip", "hotspot", "user", "profile"): [{".id": "*1", "name": "default"},
                                                               {".id": "*2", "name": "Taken"}],
@@ -236,12 +243,13 @@ def test_sync_reconciles_profiles(owner, fake_router):
                                 validity_value=1, validity_unit="hours", shared_users=3)
     pp = Package.objects.create(isp=isp, kind="pppoe", name="Home 5M", bandwidth=bw, price=1500,
                                 validity_value=1, validity_unit="months", address_pool="pppoe-pool")
-    assert mikrotik.sync(router, services.packages_for(router)) == []
+    managed = {}
+    assert mikrotik.sync(router, services.packages_for(router), managed) == []
     hotspot = fake_router.menus[("ip", "hotspot", "user", "profile")]
     ppp = fake_router.menus[("ppp", "profile")]
     mine = next(r for r in hotspot if r["name"] == "1 Hour")
     assert mine["rate-limit"] == "2M/5M" and mine["shared-users"] == "3"
-    assert mine["comment"] == f"syltech:{hs.pk}"
+    assert managed == {"hotspot": {str(hs.pk): "1 Hour"}, "pppoe": {str(pp.pk): "Home 5M"}}
     home = next(r for r in ppp if r["name"] == "Home 5M")
     assert home["remote-address"] == "pppoe-pool" and home["only-one"] == "yes"
 
@@ -251,10 +259,26 @@ def test_sync_reconciles_profiles(owner, fake_router):
     bw.download_kbps = 10000
     bw.save()
     pp.delete()
-    assert mikrotik.sync(router, services.packages_for(router)) == []
+    assert mikrotik.sync(router, services.packages_for(router), managed) == []
+    assert managed == {"hotspot": {str(hs.pk): "60 Minutes"}, "pppoe": {}}
     assert [r["name"] for r in hotspot] == ["default", "Taken", "60 Minutes"]
     assert hotspot[2]["rate-limit"] == "2M/10M"
     assert [r["name"] for r in ppp] == ["default"]
+
+
+@pytest.mark.django_db
+def test_clearing_pool_unsets_it_on_the_router(owner, fake_router):
+    _, isp = owner
+    router = mk_router(isp)
+    pp = Package.objects.create(isp=isp, kind="pppoe", name="Home", bandwidth=mk_bw(isp), price=1500,
+                                validity_value=1, validity_unit="months", address_pool="pool1")
+    managed = {}
+    mikrotik.sync(router, services.packages_for(router), managed)
+    pp.address_pool = ""
+    pp.save()
+    assert mikrotik.sync(router, services.packages_for(router), managed) == []
+    home = next(r for r in fake_router.menus[("ppp", "profile")] if r["name"] == "Home")
+    assert "remote-address" not in home
 
 
 @pytest.mark.django_db
@@ -268,15 +292,24 @@ def test_sync_respects_mode_scope_and_conflicts(owner, fake_router):
     scoped = Package.objects.create(isp=isp, kind="pppoe", name="Biz", bandwidth=bw, price=5000,
                                     validity_value=1, validity_unit="months", all_routers=False)
     scoped.routers.set([other])
-    assert mikrotik.sync(router, services.packages_for(router)) == []
+    managed = {}
+    assert mikrotik.sync(router, services.packages_for(router), managed) == []
     assert len(fake_router.menus[("ip", "hotspot", "user", "profile")]) == 2  # PPPoE-only router
     assert len(fake_router.menus[("ppp", "profile")]) == 1  # Biz is only for "Elsewhere"
 
     router.mode = "both"
     Package.objects.create(isp=isp, kind="hotspot", name="Taken", bandwidth=bw, price=1,
                            validity_value=1, validity_unit="days")
-    problems = mikrotik.sync(router, services.packages_for(router))
+    problems = mikrotik.sync(router, services.packages_for(router), managed)
     assert len(problems) == 1 and "already has its own profile" in problems[0]
+    taken = fake_router.menus[("ip", "hotspot", "user", "profile")][1]
+    assert taken == {".id": "*2", "name": "Taken"}  # the ISP's own profile is untouched
+
+    # a profile Syltech made that someone deleted in WinBox comes back
+    hourly = fake_router.menus[("ip", "hotspot", "user", "profile")].pop()
+    assert hourly["name"] == "Hourly"
+    assert mikrotik.sync(router, services.packages_for(router), managed)  # still the "Taken" problem
+    assert any(r["name"] == "Hourly" for r in fake_router.menus[("ip", "hotspot", "user", "profile")])
 
 
 @pytest.mark.django_db
@@ -287,6 +320,7 @@ def test_sync_task_records_state(owner, fake_router):
     assert tasks.sync_router.run(str(router.pk)) == "synced"
     router.refresh_from_db()
     assert router.package_sync_state == "synced"
+    assert router.package_profiles == {"hotspot": {}, "pppoe": {}}
     assert tasks.pending_router_ids() == []
 
     services.packages_changed(isp.pk)

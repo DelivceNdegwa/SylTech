@@ -1,6 +1,7 @@
 "use client";
 
-import { forwardRef, useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { forwardRef, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 
 export function cx(...parts: (string | false | null | undefined)[]) {
   return parts.filter(Boolean).join(" ");
@@ -122,23 +123,41 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
   const auto = useId();
   const inputId = id ?? auto;
   const describedBy = error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined;
+  const isPassword = rest.type === "password";
+  const [reveal, setReveal] = useState(false);
   return (
     <div className={cx("flex flex-col gap-1.5", className)}>
       <label htmlFor={inputId} className="text-sm font-medium text-ink">
         {label}
       </label>
-      <input
-        ref={ref}
-        id={inputId}
-        aria-invalid={!!error}
-        aria-describedby={describedBy}
-        className={cx(
-          "h-11 rounded-lg border bg-black px-3.5 text-base text-ink placeholder:text-muted/80 transition-colors",
-          "focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20",
-          error ? "border-led-red" : "border-line-strong",
+      <div className="relative">
+        <input
+          ref={ref}
+          id={inputId}
+          aria-invalid={!!error}
+          aria-describedby={describedBy}
+          {...rest}
+          type={isPassword && reveal ? "text" : rest.type}
+          className={cx(
+            "h-11 w-full rounded-lg border bg-black px-3.5 text-base text-ink placeholder:text-muted/80 transition-colors",
+            "focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20",
+            isPassword && "pr-12",
+            error ? "border-led-red" : "border-line-strong",
+          )}
+        />
+        {isPassword && (
+          <button
+            type="button"
+            onClick={() => setReveal((v) => !v)}
+            aria-label={reveal ? "Hide password" : "Show password"}
+            aria-pressed={reveal}
+            aria-controls={inputId}
+            className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-muted transition-colors hover:text-white"
+          >
+            {reveal ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
+          </button>
         )}
-        {...rest}
-      />
+      </div>
       {error ? (
         <p id={`${inputId}-error`} className="text-sm text-led-red">
           {error}
@@ -205,6 +224,74 @@ export function Spinner({ label = "Loading" }: { label?: string }) {
     <div className="flex items-center gap-3 py-16 text-muted" role="status">
       <span className="size-4 animate-spin rounded-full border-2 border-teal border-r-transparent" aria-hidden="true" />
       {label}…
+    </div>
+  );
+}
+
+type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & { label: string; hint?: string; error?: string };
+
+export function SelectField({ label, hint, error, className, id, children, ...rest }: SelectProps) {
+  const auto = useId();
+  const selectId = id ?? auto;
+  return (
+    <div className={cx("flex flex-col gap-1.5", className)}>
+      <label htmlFor={selectId} className="text-sm font-medium text-ink">
+        {label}
+      </label>
+      <select
+        id={selectId}
+        aria-invalid={!!error}
+        aria-describedby={error ? `${selectId}-error` : hint ? `${selectId}-hint` : undefined}
+        className={cx(
+          "h-11 rounded-lg border bg-black px-3 text-base text-ink transition-colors",
+          "focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20",
+          error ? "border-led-red" : "border-line-strong",
+        )}
+        {...rest}
+      >
+        {children}
+      </select>
+      {error ? (
+        <p id={`${selectId}-error`} className="text-sm text-led-red">{error}</p>
+      ) : hint ? (
+        <p id={`${selectId}-hint`} className="text-sm text-muted">{hint}</p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Segmented control (radio group) for two to four short choices. */
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  disabled,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg border border-line-strong bg-black p-1">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={value === o.value}
+          disabled={disabled}
+          onClick={() => onChange(o.value)}
+          className={cx(
+            "h-8 rounded-md px-3.5 text-sm transition-colors disabled:cursor-not-allowed",
+            value === o.value ? "bg-white font-medium text-black" : "text-ink-2 hover:text-white",
+          )}
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }

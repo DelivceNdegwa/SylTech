@@ -11,7 +11,7 @@ import { useSession } from "@/lib/session";
 
 export default function RoutersPage() {
   const { isp } = useSession();
-  const { data, error } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000);
+  const { data, error } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000, [], "routers");
   const limit = isp?.usage.routers.limit ?? null;
   const used = data?.total ?? isp?.usage.routers.used ?? 0;
   const atLimit = limit !== null && used >= limit;

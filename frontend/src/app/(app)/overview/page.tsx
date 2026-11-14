@@ -35,7 +35,7 @@ function memPct(r: RouterRow) {
 function Overview() {
   const { isp } = useSession();
   const now = useClock();
-  const { data } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000);
+  const { data } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000, [], "routers");
   const routers = useMemo(() => data?.items ?? [], [data]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [view, setView] = useState<"fleet" | "router" | null>(null);

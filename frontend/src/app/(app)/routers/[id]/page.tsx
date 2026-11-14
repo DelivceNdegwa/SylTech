@@ -30,7 +30,7 @@ const NAIROBI = { timeZone: "Africa/Nairobi" } as const;
 export default function RouterDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [fast, setFast] = useState(true);
-  const { data: r, error, refresh, setData } = usePoll(() => api<RouterDetail>(`/routers/${id}`), fast ? 2000 : 10000, [id]);
+  const { data: r, error, refresh, setData } = usePoll(() => api<RouterDetail>(`/routers/${id}`), fast ? 2000 : 10000, [id], `router:${id}`);
 
   useEffect(() => {
     if (r) setFast(r.status !== "online");
@@ -82,7 +82,7 @@ function Connected({ r }: { r: RouterDetail }) {
   const [pinned, setPinned] = useState<number | null>(null);
   const shown = hoverPort ?? pinned;
   const port = shown !== null ? s.ports[shown] : null;
-  const { data: samples } = usePoll(() => api<RouterSample[]>(`/routers/${r.id}/samples?hours=6`), 60000, [r.id]);
+  const { data: samples } = usePoll(() => api<RouterSample[]>(`/routers/${r.id}/samples?hours=6`), 60000, [r.id], `samples:${r.id}`);
   const series = (k: keyof RouterSample) => (samples ?? []).map((x) => Number(x[k] ?? 0));
   const traffic = (samples ?? []).map((x) => x.rx_bps + x.tx_bps);
   const thr = fmtBps(s.rxBps + s.txBps);

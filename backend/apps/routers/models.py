@@ -73,6 +73,8 @@ class Router(TenantModel):
     packages_changed_at = models.DateTimeField(default=timezone.now)
     packages_synced_at = models.DateTimeField(null=True, blank=True)
     package_sync_error = models.CharField(max_length=255, blank=True)
+    package_profiles = models.JSONField(default=dict, blank=True,
+                                        help_text="Profiles Syltech created: {kind: {package_id: name}}")
 
     class Meta:
         constraints = [
