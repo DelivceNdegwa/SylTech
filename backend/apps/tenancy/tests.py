@@ -1,9 +1,11 @@
 import json
+import uuid
 
 import pytest
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.audit.models import AuditLog
@@ -439,3 +441,34 @@ def test_platform_refresh_and_logout(client, free_tier, platform_admin):
     post(client, "/platform-auth/logout", {}, HTTP_X_CSRFTOKEN=token)
     assert client.get(API + "/platform/stats").status_code == 401
     assert post(client, "/platform-auth/refresh", {}).status_code == 401
+
+
+@pytest.mark.django_db
+def test_precompiled_tenant_lookup_matches_the_orm(free_tier):
+    """The auth path's precompiled join must return exactly what the ORM would."""
+    from django.test import RequestFactory
+
+    from apps.accounts.auth import _memberships
+
+    user = User.objects.create_user(email="p@q.co.ke", password="x" * 12, full_name="P")
+    isp = ISP.objects.create(name="Prep Net", slug="prep-net", owner=user, email="p@q.co.ke",
+                             phone="+254700000000", tier=free_tier, tier_started_at=timezone.now(),
+                             addons={"sms": True, "vouchers": False, "reports": False})
+    Membership.objects.create(user=user, isp=isp, role="owner")
+    rf = RequestFactory()
+    fast = _memberships(rf.get("/"), user.pk)
+    assert len(fast) == 1
+    orm = Membership.objects.select_related("user", "isp", "isp__tier").get(user=user)
+    m = fast[0]
+    assert (m.pk, m.role, m.user.email, m.user.token_version) == (orm.pk, orm.role, orm.user.email,
+                                                                  orm.user.token_version)
+    assert m.isp.addons == {"sms": True, "vouchers": False, "reports": False}  # JSON decoded
+    assert m.isp.tier.features == orm.isp.tier.features and m.isp.tier.pk == free_tier.pk
+    assert m.isp.created_at == orm.isp.created_at and m.isp.pk == isp.pk
+    # with X-ISP-ID: right ISP matches, wrong or malformed ones match nothing
+    assert len(_memberships(rf.get("/", HTTP_X_ISP_ID=str(isp.pk)), user.pk)) == 1
+    assert _memberships(rf.get("/", HTTP_X_ISP_ID=str(uuid.uuid4())), user.pk) == []
+    assert _memberships(rf.get("/", HTTP_X_ISP_ID="' OR 1=1 --"), user.pk) == []
+    user.is_active = False
+    user.save()
+    assert _memberships(rf.get("/"), user.pk) == []

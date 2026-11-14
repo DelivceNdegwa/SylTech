@@ -5,6 +5,9 @@ Multi-tenant ISP management platform: ISPs sign up, register their MikroTik rout
 
 - Plan and milestones: [docs/PLAN.md](docs/PLAN.md)
 - MikroTik notes: [docs/MIKROTIK_SETUP.md](docs/MIKROTIK_SETUP.md)
+- How it works (plain language): [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md)
+- Adding a router: [docs/ADD_A_ROUTER.md](docs/ADD_A_ROUTER.md)
+- Performance, image size and the hotspot scale design: [docs/PERFORMANCE.md](docs/PERFORMANCE.md)
 
 ## Run locally
 
@@ -31,8 +34,9 @@ Postgres is published on `127.0.0.1:5442` for SQL clients. Redis stays internal.
 | Service | Role |
 |---|---|
 | `caddy` | Reverse proxy; the only public entry point |
-| `api` | Django + django-ninja (ASGI). Dev runs uvicorn with `--reload`; the image's default CMD is Gunicorn + Uvicorn workers |
-| `worker` | Celery on queues `default`, `router`, `payments`, `notify` |
+| `api` | Django + django-ninja on gunicorn with threaded WSGI workers (dev adds `--reload`). See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
+| `worker` | Celery on queues `default`, `payments`, `notify` (Redis is the broker) |
+| `router-gateway` | WireGuard hub + the only consumer of the `router` queue (talks to MikroTiks) |
 | `beat` | Celery scheduler (expiry sweeps, router health) |
 | `migrate` | One-shot migrations applied directly to Postgres |
 | `pgbouncer` | Connection pooling (transaction mode) |

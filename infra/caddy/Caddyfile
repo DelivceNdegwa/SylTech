@@ -1,18 +1,67 @@
+# Edge proxy. Locally it listens on :80 (plain HTTP/1.1). In production, replace ":80" with the
+# domain: Caddy then gets TLS certificates automatically and serves HTTP/1.1, HTTP/2 and HTTP/3
+# (QUIC, publish 443/udp) to clients. See infra/caddy/Caddyfile.prod.
 {
 	admin off
+	servers {
+		# Clients keep their connection open between dashboard polls (no new handshake each time).
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+(proxy_tuning) {
+	# Caddy keeps a pool of open connections to each upstream and reuses them, so a request never
+	# pays a TCP handshake between Caddy and the app. Idle upstream connections are dropped after
+	# 60 s, before gunicorn's 75 s keep-alive, so Caddy never reuses a socket the app just closed
+	# (that race shows up as random 502s).
+	transport http {
+		keepalive 60s
+		keepalive_idle_conns 128
+		keepalive_idle_conns_per_host 64
+		dial_timeout 3s
+		response_header_timeout 35s
+	}
+}
+
+(security_headers) {
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Cross-Origin-Opener-Policy same-origin
+		-Server
+		-X-Powered-By
+	}
 }
 
 :80 {
-	encode zstd gzip
+	import security_headers
+	# Compress text only, and only when it's worth it: tiny JSON responses cost more CPU to compress
+	# than they save on the wire.
+	encode {
+		zstd
+		gzip 5
+		minimum_length 1024
+	}
 
 	@backend path /api/* /django-admin/* /static/*
 	handle @backend {
+		request_body {
+			max_size 2MB
+		}
 		reverse_proxy api:8000 {
+			import proxy_tuning
 			header_up X-Forwarded-Proto {scheme}
 		}
 	}
 
 	handle {
-		reverse_proxy frontend:3000
+		reverse_proxy frontend:3000 {
+			import proxy_tuning
+		}
 	}
 }

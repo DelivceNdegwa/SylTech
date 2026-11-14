@@ -83,7 +83,9 @@ DATABASES = {
         "PASSWORD": env("POSTGRES_PASSWORD", "syltech"),
         "HOST": env("DB_HOST", "pgbouncer"),
         "PORT": env("DB_PORT", "6432"),
-        "CONN_MAX_AGE": int(env("DB_CONN_MAX_AGE", "60")),
+        # Keep each worker thread's connection to PgBouncer open across requests (no TCP + auth
+        # handshake per request); health checks transparently replace a dead one.
+        "CONN_MAX_AGE": int(env("DB_CONN_MAX_AGE", "600")),
         "CONN_HEALTH_CHECKS": True,
         "DISABLE_SERVER_SIDE_CURSORS": True,
         "OPTIONS": {"connect_timeout": 5},

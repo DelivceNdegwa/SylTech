@@ -9,10 +9,13 @@ exactly one ISP, that one is used.
 """
 
 from dataclasses import dataclass
+from uuid import UUID, uuid4
 
+from django.db import connection
 from django.middleware.csrf import CsrfViewMiddleware
 
 from apps.core.errors import NotAuthenticated, PermissionDenied
+from apps.core.prepared import PreparedQuery
 
 from . import tokens
 from .models import User
@@ -20,13 +23,105 @@ from .models import User
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
-def _user_from_token(token: str | None, scope: str) -> User | None:
+def _requested_isp(request) -> str | None:
+    """The X-ISP-ID header, if it is a well-formed UUID (anything else can never match)."""
+    raw = request.headers.get("X-ISP-ID")
+    if not raw:
+        return None
+    try:
+        return str(UUID(raw))
+    except ValueError:
+        return "00000000-0000-0000-0000-000000000000"
+
+
+def _concrete(model, prefix: str = "") -> list[str]:
+    return [prefix + f.attname for f in model._meta.concrete_fields]
+
+
+def _membership_query(with_isp: bool) -> PreparedQuery:
+    """User + membership + ISP + tier, joined, as one precompiled query (see apps/core/prepared.py)."""
+    from apps.tenancy.models import ISP, Membership, Tier
+
+    cols = (_concrete(Membership) + _concrete(User, "user__") + _concrete(ISP, "isp__")
+            + _concrete(Tier, "isp__tier__"))
+
+    def build(user_id, isp_id=None):
+        qs = Membership.objects.filter(user_id=user_id, is_active=True, user__is_active=True)
+        if with_isp:
+            return qs.filter(isp_id=isp_id).order_by().values_list(*cols)[:1]
+        return qs.order_by().values_list(*cols)[:2]
+
+    samples = (uuid4, uuid4) if with_isp else (uuid4,)
+    return PreparedQuery(build, samples)
+
+
+_MEMBERSHIP_ANY = _membership_query(with_isp=False)
+_MEMBERSHIP_FOR_ISP = _membership_query(with_isp=True)
+
+
+_LAYOUT: list | None = None
+
+
+def _layout() -> list:
+    """Per model: (model, field names, converters) in the query's column order. Built once."""
+    global _LAYOUT
+    if _LAYOUT is None:
+        from apps.tenancy.models import ISP, Membership, Tier
+
+        _LAYOUT = []
+        for model in (Membership, User, ISP, Tier):
+            fields = model._meta.concrete_fields
+            # Same per-field conversion the ORM applies (e.g. JSONField decodes its text).
+            convs = [getattr(f, "from_db_value", None) for f in fields]
+            _LAYOUT.append((model, [f.attname for f in fields], convs))
+    return _LAYOUT
+
+
+def _hydrate(row: tuple):
+    """Turn one joined row back into Membership with .user, .isp and .isp.tier attached."""
+    out, i = [], 0
+    for model, names, convs in _layout():
+        values = list(row[i:i + len(names)])
+        for j, conv in enumerate(convs):
+            if conv is not None and values[j] is not None:
+                values[j] = conv(values[j], None, connection)
+        out.append(model.from_db("default", names, values))
+        i += len(names)
+    membership, user, isp, tier = out
+    isp.tier = tier
+    membership.user = user
+    membership.isp = isp
+    return membership
+
+
+def _memberships(request, user_id) -> list:
+    """The caller's user, ISP membership, ISP and tier in ONE query (joined), for get_tenant().
+
+    At most 2 rows: one is the answer; two means "pick a workspace" when no X-ISP-ID was sent.
+    """
+    try:
+        user_id = UUID(str(user_id))
+    except ValueError:
+        return []
+    isp_id = _requested_isp(request)
+    rows = _MEMBERSHIP_FOR_ISP(user_id, UUID(isp_id)) if isp_id else _MEMBERSHIP_ANY(user_id)
+    return [_hydrate(r) for r in rows]
+
+
+def _user_from_token(token: str | None, scope: str, request=None) -> User | None:
     if not token:
         return None
     payload = tokens.decode(token, tokens.ACCESS, scope)
     if payload is None:
         return None
-    user = User.objects.filter(pk=payload["sub"], is_active=True).first()
+    user = None
+    if scope == tokens.ISP and request is not None:
+        # ISP requests nearly always need the membership too: fetch both in one round trip.
+        rows = _memberships(request, payload["sub"])
+        request._tenant_rows = rows
+        user = rows[0].user if rows else None
+    if user is None:  # platform scope, or a user with no matching membership
+        user = User.objects.filter(pk=payload["sub"], is_active=True).first()
     if user is None or user.token_version != payload.get("ver"):
         return None
     # Platform accounts only ever hold platform sessions, and vice versa.
@@ -51,9 +146,10 @@ class JWTAuth:
     def __call__(self, request):
         header = request.headers.get("Authorization", "")
         if header.startswith("Bearer "):
-            user = _user_from_token(header.removeprefix("Bearer ").strip(), self.scope)
+            user = _user_from_token(header.removeprefix("Bearer ").strip(), self.scope, request)
         else:
-            user = _user_from_token(request.COOKIES.get(tokens.SCOPES[self.scope].access_cookie), self.scope)
+            user = _user_from_token(request.COOKIES.get(tokens.SCOPES[self.scope].access_cookie),
+                                    self.scope, request)
             if user is not None and request.method not in SAFE_METHODS and not _csrf_ok(request):
                 raise PermissionDenied("CSRF check failed. Refresh the page and try again.",
                                        code="csrf_failed")
@@ -78,22 +174,21 @@ class TenantContext:
 
 
 def get_tenant(request, *, roles: tuple[str, ...] | None = None) -> TenantContext:
-    """Resolve the ISP for this request and check the caller's role. 1 query."""
-    from apps.tenancy.models import ISP, Membership
+    """Resolve the ISP for this request and check the caller's role.
+
+    0 extra queries when the auth step already fetched the membership (the normal case), else 1.
+    """
+    from apps.tenancy.models import ISP
 
     user = request.auth
     if user is None:
         raise NotAuthenticated("Please sign in.")
-    qs = Membership.objects.filter(user=user, is_active=True).select_related("isp", "isp__tier")
-    isp_id = request.headers.get("X-ISP-ID")
-    if isp_id:
-        membership = qs.filter(isp_id=isp_id).first()
-    else:
-        memberships = list(qs[:2])
-        membership = memberships[0] if len(memberships) == 1 else None
-        if len(memberships) > 1:
-            raise PermissionDenied("Choose an ISP workspace (X-ISP-ID header).",
-                                   code="isp_required")
+    rows = getattr(request, "_tenant_rows", None)
+    if rows is None:
+        rows = _memberships(request, user.pk)
+    if len(rows) > 1:
+        raise PermissionDenied("Choose an ISP workspace (X-ISP-ID header).", code="isp_required")
+    membership = rows[0] if rows else None
     if membership is None:
         raise PermissionDenied("You don't have access to this ISP.", code="no_isp_access")
     if membership.isp.status == ISP.Status.SUSPENDED:

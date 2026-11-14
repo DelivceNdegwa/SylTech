@@ -61,7 +61,8 @@ services:
       LISTEN_PORT: "6432"
       MAX_CLIENT_CONN: "2000"
       DEFAULT_POOL_SIZE: "40"
-      MAX_PREPARED_STATEMENTS: "0"
+      # Lets precompiled hot-path queries use server-side prepared statements (planned once).
+      MAX_PREPARED_STATEMENTS: "200"
     depends_on:
       postgres:
         condition: service_healthy
@@ -90,6 +91,8 @@ services:
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
+      # Migrations may legitimately run long: lift the app role's query/lock timeouts here only.
+      PGOPTIONS: "-c statement_timeout=0 -c lock_timeout=0"
     user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ./backend:/app

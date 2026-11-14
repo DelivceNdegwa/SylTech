@@ -174,7 +174,8 @@ def test_list_query_count_is_constant(client, owner, django_assert_max_num_queri
     with CaptureQueriesContext(connection) as big:
         res = call(client, "get", "/packages", user)
     assert len(res.json()["items"]) == 22
-    assert len(big) == len(small) <= 6
+    # membership+user (1, joined in auth), counts (1), packages+speeds (1), routers prefetch (1)
+    assert len(big) == len(small) == 4, [q["sql"][:60] for q in big]
 
 
 # ---- router sync --------------------------------------------------------------------------------
