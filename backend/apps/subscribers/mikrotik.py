@@ -57,6 +57,12 @@ def _norm(v) -> str:
     return "" if v is None else str(v)
 
 
+def _same(key: str, have, want) -> bool:
+    if key == "limit-bytes-total" and _norm(have) in ("", "0") and _norm(want) in ("", "0"):
+        return True  # RouterOS doesn't report a zero (unlimited) cap
+    return _norm(have) == _norm(want)
+
+
 def _err(exc) -> str:
     return str(exc).split("\n")[0][:100]
 
@@ -85,7 +91,7 @@ def sync(router, api) -> list[str]:
                         continue
                     path.add(**a)
                     continue
-                changed = {k: v for k, v in a.items() if _norm(row.get(k)) != _norm(v)}
+                changed = {k: v for k, v in a.items() if not _same(k, row.get(k), v)}
                 if changed:
                     path.update(**{".id": row[".id"], **changed})
                 if sub.kind == Subscriber.Kind.PPPOE and not sub.mac_address and row.get("caller-id"):
