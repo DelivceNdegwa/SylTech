@@ -1,0 +1,214 @@
+import calendar
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from apps.audit import services as audit
+from apps.core.errors import ApiError
+from apps.tenancy import tariff
+from apps.tenancy.models import ISP
+
+from .models import Invoice, InvoiceEntry
+
+DUE_AFTER_DAYS = 7  # due a week after the month ends
+
+
+def month_bounds(d: date) -> tuple[date, date]:
+    start = d.replace(day=1)
+    return start, start.replace(day=calendar.monthrange(d.year, d.month)[1])
+
+
+def _band(b) -> str:
+    if b is None:
+        return ""
+    return f"{max(1, b.start)}+" if b.up_to is None else f"{max(1, b.start)}–{b.up_to}"
+
+
+def _number(isp: ISP, start: date) -> str:
+    n = Invoice.objects.filter(period_start=start).count() + 1
+    return f"SYL-{start:%Y-%m}-{n:04d}"
+
+
+def _price(inv: Invoice, counts: dict | None = None) -> None:
+    counts = counts or tariff.active_counts([inv.isp_id])[inv.isp_id]
+    b = tariff.bill(counts)
+    inv.pppoe_count, inv.pppoe_fee, inv.pppoe_band = counts["pppoe"], b["pppoe"]["fee"], _band(b["pppoe"]["band"])
+    inv.hotspot_count, inv.hotspot_fee = counts["hotspot"], b["hotspot"]["fee"]
+    inv.hotspot_band = _band(b["hotspot"]["band"])
+    inv.amount, inv.currency = b["monthly_fee"], b["currency"]
+
+
+def current_invoice(isp: ISP, today: date | None = None) -> Invoice:
+    """This month's (accruing) invoice, created on first use and re-priced from live counts."""
+    today = today or timezone.localdate()
+    start, end = month_bounds(today)
+    inv = Invoice.objects.filter(isp=isp, period_start=start).first()
+    if inv is None:
+        for _ in range(3):  # invoice numbers are sequential per month; retry on a clash
+            try:
+                with transaction.atomic():
+                    inv = Invoice(isp=isp, period_start=start, period_end=end,
+                                  due_date=end + timedelta(days=DUE_AFTER_DAYS), number=_number(isp, start))
+                    _price(inv)
+                    inv.save()
+                    break
+            except IntegrityError:
+                inv = Invoice.objects.filter(isp=isp, period_start=start).first()
+                if inv:
+                    break
+    if inv.status == Invoice.Status.ACCRUING:
+        _price(inv)
+        Invoice.objects.filter(pk=inv.pk).update(
+            pppoe_count=inv.pppoe_count, pppoe_fee=inv.pppoe_fee, pppoe_band=inv.pppoe_band,
+            hotspot_count=inv.hotspot_count, hotspot_fee=inv.hotspot_fee, hotspot_band=inv.hotspot_band,
+            amount=inv.amount, updated_at=timezone.now())
+    return inv
+
+
+def close(inv: Invoice, now=None) -> Invoice:
+    """Month over: freeze the amount from the final counts. Nothing owed = paid straight away."""
+    now = now or timezone.now()
+    with transaction.atomic():
+        inv = Invoice.objects.select_for_update().get(pk=inv.pk)
+        if inv.status != Invoice.Status.ACCRUING:
+            return inv
+        _price(inv)
+        inv.closed_at = now
+        old = inv.status
+        inv.status = Invoice.Status.PAID if inv.amount <= 0 else Invoice.Status.DUE
+        if inv.status == Invoice.Status.PAID:
+            inv.paid_at = now
+        inv.save()
+        InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.STATUS, from_status=old, to_status=inv.status,
+                                    reason="Month closed; amount fixed from active customers.")
+    return inv
+
+
+def roll(today: date | None = None) -> dict:
+    """Hourly: open this month's invoice for every active ISP and close last month's."""
+    today = today or timezone.localdate()
+    opened = closed = 0
+    for isp in ISP.objects.filter(status=ISP.Status.ACTIVE).only("id"):
+        if not Invoice.objects.filter(isp=isp, period_start=today.replace(day=1)).exists():
+            current_invoice(isp, today)
+            opened += 1
+    for inv in Invoice.objects.filter(status=Invoice.Status.ACCRUING, period_end__lt=today):
+        close(inv)
+        closed += 1
+    return {"opened": opened, "closed": closed}
+
+
+def _settle(inv: Invoice) -> None:
+    if inv.status == Invoice.Status.REVERSED:
+        return
+    if inv.amount_paid >= inv.amount and inv.amount > 0:
+        inv.status, inv.paid_at = Invoice.Status.PAID, inv.paid_at or timezone.now()
+    elif inv.amount_paid > 0:
+        inv.status = Invoice.Status.PARTIALLY_PAID
+    elif inv.status in (Invoice.Status.PAID, Invoice.Status.PARTIALLY_PAID):
+        inv.status = Invoice.Status.DUE
+
+
+def record_payment(inv: Invoice, *, amount: Decimal, method: str, reference: str = "", tx=None, actor=None,
+                   reason: str = "", request=None) -> InvoiceEntry:
+    if amount <= 0:
+        raise ApiError("Enter an amount above zero.", code="validation_error", details={"field": "amount"})
+    with transaction.atomic():
+        inv = Invoice.objects.select_for_update().get(pk=inv.pk)
+        if inv.status in (Invoice.Status.REVERSED, Invoice.Status.ACCRUING):
+            raise ApiError("This invoice isn't open for payment.", code="invoice_not_open")
+        entry = InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.PAYMENT, amount=amount, method=method,
+                                            reference=reference[:64], payment=tx, actor=actor, reason=reason[:255])
+        old = inv.status
+        inv.amount_paid += amount
+        inv.status_reason = ""
+        _settle(inv)
+        inv.save()
+        audit.record("invoice.payment_recorded", request=request, actor=actor, isp=inv.isp, target=inv,
+                     payload={"amount": str(amount), "method": method, "reference": reference, "from": old,
+                              "to": inv.status})
+    return entry
+
+
+def reverse_payment(entry: InvoiceEntry, *, reason: str, actor, request=None) -> InvoiceEntry:
+    if not reason.strip():
+        raise ApiError("Say why the payment is being reversed.", code="validation_error", details={"field": "reason"})
+    with transaction.atomic():
+        inv = Invoice.objects.select_for_update().get(pk=entry.invoice_id)
+        if entry.kind != InvoiceEntry.Kind.PAYMENT or InvoiceEntry.objects.filter(
+                invoice=inv, kind=InvoiceEntry.Kind.REVERSAL, reference=f"entry:{entry.pk}").exists():
+            raise ApiError("Only a payment can be reversed, once.", code="not_reversible")
+        rev = InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.REVERSAL, amount=entry.amount,
+                                          method=entry.method, reference=f"entry:{entry.pk}", reason=reason[:255],
+                                          actor=actor)
+        old = inv.status
+        inv.amount_paid = max(Decimal(0), inv.amount_paid - entry.amount)
+        inv.paid_at = None if inv.amount_paid < inv.amount else inv.paid_at
+        _settle(inv)
+        inv.save()
+        audit.record("invoice.payment_reversed", request=request, actor=actor, isp=inv.isp, target=inv,
+                     payload={"amount": str(entry.amount), "reason": reason, "from": old, "to": inv.status})
+    return rev
+
+
+def set_status(inv: Invoice, status: str, *, reason: str, actor, request=None) -> Invoice:
+    """Manual override by a platform admin, e.g. when something went wrong. A reason is required."""
+    if not reason.strip():
+        raise ApiError("Say why you're changing the status.", code="validation_error", details={"field": "reason"})
+    if status == Invoice.Status.ACCRUING:
+        raise ApiError("An invoice can't be set back to accruing.", code="validation_error")
+    with transaction.atomic():
+        inv = Invoice.objects.select_for_update().get(pk=inv.pk)
+        old = inv.status
+        if inv.status == Invoice.Status.ACCRUING:
+            _price(inv)
+            inv.closed_at = timezone.now()
+        inv.status, inv.status_reason = status, reason[:255]
+        if status == Invoice.Status.PAID:
+            inv.paid_at = inv.paid_at or timezone.now()
+        inv.save()
+        InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.STATUS, from_status=old, to_status=status,
+                                    reason=reason[:255], actor=actor)
+        audit.record("invoice.status_changed", request=request, actor=actor, isp=inv.isp, target=inv,
+                     payload={"from": old, "to": status, "reason": reason})
+    return inv
+
+
+# ---- M-Pesa / Kopo Kopo payments into Syltech's account ---------------------------------------
+
+def start_payment(inv: Invoice, *, phone: str, user=None, amount: Decimal | None = None):
+    from apps.payments import services as payments
+
+    if inv.status not in Invoice.OPEN:
+        raise ApiError("This invoice isn't open for payment.", code="invoice_not_open")
+    amount = amount or inv.balance
+    if amount <= 0:
+        raise ApiError("Nothing is owed on this invoice.", code="nothing_due")
+    return payments.request_payment(isp=None, purpose="isp_invoice", phone=phone, amount=amount,
+                                    reference=inv.number[-12:], user=user,
+                                    meta={"invoice_id": str(inv.pk), "isp_id": str(inv.isp_id)})
+
+
+def payment_succeeded(tx) -> None:
+    inv = Invoice.objects.filter(pk=(tx.meta or {}).get("invoice_id")).first()
+    if inv is None:
+        raise ValueError("Paid, but the invoice no longer exists. Record it manually.")
+    if InvoiceEntry.objects.filter(payment=tx).exists():
+        return
+    record_payment(inv, amount=tx.amount, method=tx.gateway, reference=tx.receipt or "", tx=tx,
+                   actor=tx.initiated_by)
+
+
+def payment_failed(tx) -> None:
+    inv = Invoice.objects.filter(pk=(tx.meta or {}).get("invoice_id")).first()
+    if inv is None:
+        return
+    with transaction.atomic():
+        inv = Invoice.objects.select_for_update().get(pk=inv.pk)
+        InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.PAYMENT_FAILED, amount=tx.amount,
+                                    method=tx.gateway, reason=tx.failure_reason[:255], actor=tx.initiated_by)
+        if inv.status in (Invoice.Status.DUE, Invoice.Status.FAILED):  # partly paid stays partly paid
+            inv.status, inv.status_reason = Invoice.Status.FAILED, tx.failure_reason[:255]
+            inv.save(update_fields=["status", "status_reason", "updated_at"])

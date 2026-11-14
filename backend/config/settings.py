@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     "apps.subscribers",
     "apps.payments",
     "apps.security",
+    "apps.billing",
     "apps.audit",
 ]
 
@@ -186,6 +187,7 @@ CELERY_BEAT_SCHEDULE = {
     "security-rotate-keys": {"task": "apps.security.rotate_if_due", "schedule": crontab(minute="*/5")},
     "subscribers-expire-due": {"task": "apps.subscribers.expire_due", "schedule": 30.0, "options": {"expires": 25}},
     "payments-retry-fulfilment": {"task": "apps.payments.retry_fulfilment", "schedule": crontab(minute="*/3")},
+    "billing-roll-invoices": {"task": "apps.billing.roll_invoices", "schedule": crontab(minute=10)},
     "routers-prune-samples": {"task": "apps.routers.prune_samples", "schedule": crontab(minute=17)},
 }
 

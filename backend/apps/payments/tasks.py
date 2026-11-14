@@ -27,9 +27,12 @@ def send_prompt(self, tx_id: str) -> str:
     except daraja.DarajaError as exc:
         if exc.retryable and self.request.retries < self.max_retries:
             raise self.retry(countdown=2 ** self.request.retries * 3) from exc
-        MpesaTransaction.objects.filter(pk=tx.pk, status=MpesaTransaction.Status.QUEUED).update(
+        updated = MpesaTransaction.objects.filter(pk=tx.pk, status=MpesaTransaction.Status.QUEUED).update(
             status=MpesaTransaction.Status.FAILED, failure_reason=exc.message[:255],
             result_code=exc.code[:10])
+        if updated and tx.purpose in services.FAILURE:
+            tx.refresh_from_db()
+            services.FAILURE[tx.purpose](tx)
         return "failed"
     MpesaTransaction.objects.filter(pk=tx.pk, status=MpesaTransaction.Status.QUEUED).update(
         status=MpesaTransaction.Status.PROMPTED, merchant_request_id=merchant_id[:64],

@@ -135,6 +135,14 @@ def register_fulfilment(purpose: str, handler) -> None:
     FULFILMENT[purpose] = handler
 
 
+# purpose -> handler(tx) for failed payments (e.g. billing marks the invoice "payment failed" with the reason)
+FAILURE: dict[str, object] = {}
+
+
+def register_failure(purpose: str, handler) -> None:
+    FAILURE[purpose] = handler
+
+
 def fulfil(tx_id) -> None:
     import logging
 
@@ -191,6 +199,9 @@ def apply_result(tx_id, *, code: str, desc: str, meta: dict | None = None, raw=N
         tx.save()
         if tx.status == MpesaTransaction.Status.PAID:
             transaction.on_commit(lambda: fulfil(tx.pk))
+        elif tx.status == MpesaTransaction.Status.FAILED and tx.purpose in FAILURE:
+            handler = FAILURE[tx.purpose]
+            transaction.on_commit(lambda: handler(tx))
     return tx
 
 
