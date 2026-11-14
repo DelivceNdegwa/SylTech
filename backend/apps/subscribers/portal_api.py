@@ -145,12 +145,20 @@ class StatusOut(Schema):
     package: str = ""
 
 
+# Reasons a customer can act on. Anything else is the ISP's setup and stays off the customer's screen.
+CUSTOMER_REASONS = {"1", "1032", "1037", "2001", "1019", "1001", "1025", "k2_failed"}
+GENERIC_FAILURE = "Payments aren't working on this hotspot right now. Please try again later or ask for a voucher."
+
+
 @router.get("/{slug}/payments/{tx_id}", response=StatusOut, auth=None)
 def payment_status(request, slug: str, tx_id: UUID, token: str = ""):
     tx = MpesaTransaction.objects.filter(pk=tx_id, isp__slug=slug).first()
     if tx is None or not hmac.compare_digest(tx.public_token, token or ""):
         raise NotFound("Payment not found.")
-    out = {"status": tx.status, "failure_reason": tx.failure_reason if tx.status == "failed" else ""}
+    reason = ""
+    if tx.status == MpesaTransaction.Status.FAILED:
+        reason = tx.failure_reason if tx.result_code in CUSTOMER_REASONS else GENERIC_FAILURE
+    out = {"status": tx.status, "failure_reason": reason}
     if tx.status == MpesaTransaction.Status.PAID and tx.fulfilled_at:
         sub = Subscriber.objects.filter(pk=(tx.meta or {}).get("subscriber_id")).select_related("package").first()
         if sub and sub.online_allowed:
