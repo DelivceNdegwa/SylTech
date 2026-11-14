@@ -7,16 +7,13 @@ import { Alert, Button, cx, Segmented, Spinner, TextField } from "@/components/u
 import { api, ApiError } from "@/lib/api";
 import { timeAgo, usePoll } from "@/lib/routers";
 
-type Secrets = { consumer_key: boolean; consumer_secret: boolean; passkey: boolean };
-type Mpesa = {
+type GatewayId = "mpesa" | "kopokopo";
+type Config = {
   configured: boolean;
   ready: boolean;
   environment: "sandbox" | "production";
-  kind: "paybill" | "till";
-  shortcode: string;
-  till_number: string;
-  account_label: string;
-  secrets: Secrets;
+  fields: Record<string, string>;
+  secrets: Record<string, boolean>;
   secrets_set_at: string | null;
   secrets_set_by: string;
   last_test_at: string | null;
@@ -24,66 +21,136 @@ type Mpesa = {
   last_test_message: string;
   callback_ready: boolean;
 };
-type Tx = { id: string; status: "queued" | "prompted" | "paid" | "failed"; receipt: string | null; failure_reason: string; amount: string; phone: string };
+type Mode = { mode: "dev" | "prod"; charge: number };
+type Overview = { gateway: GatewayId; modes: Record<GatewayId, Mode>; mpesa: Config; kopokopo: Config };
+type Tx = {
+  id: string; status: "queued" | "prompted" | "paid" | "failed"; receipt: string | null; failure_reason: string;
+  amount: string; charged_amount: string | null; test_mode: boolean; phone: string;
+};
 
-const SECRET_LABEL: Record<keyof Secrets, string> = { consumer_key: "Consumer key", consumer_secret: "Consumer secret", passkey: "Passkey" };
+const SECRET_LABEL: Record<string, string> = {
+  consumer_key: "Consumer key", consumer_secret: "Consumer secret", passkey: "Passkey",
+  client_id: "Client ID", client_secret: "Client secret", api_key: "API key",
+};
+const GATEWAYS: Record<GatewayId, { name: string; secrets: string[]; blurb: string; keysHelp: string }> = {
+  mpesa: {
+    name: "M-Pesa (Safaricom)",
+    secrets: ["consumer_key", "consumer_secret", "passkey"],
+    blurb: "Your own paybill or till, connected straight to Safaricom (Daraja). No middleman fees.",
+    keysHelp: "From your app on developer.safaricom.co.ke (My Apps). The passkey comes from Safaricom when you go live; the sandbox one is public.",
+  },
+  kopokopo: {
+    name: "Kopo Kopo",
+    secrets: ["client_id", "client_secret", "api_key"],
+    blurb: "If you already collect with Kopo Kopo. Easier to get going; Kopo Kopo charges its own fees.",
+    keysHelp: "From your Kopo Kopo dashboard: Settings → API / Applications. Use sandbox keys from sandbox.kopokopo.com while testing.",
+  },
+};
 const SANDBOX = { shortcode: "174379", passkey: "bfb279f9aa9bdbcf158e97dd71a467cd2e0c893059b10f78e6b72ada1ed2c919" };
+const emptyKeys = (g: GatewayId) => Object.fromEntries(GATEWAYS[g].secrets.map((k) => [k, ""])) as Record<string, string>;
 
 /**
- * Guided M-Pesa setup. `base` is "/isp/payments" (an ISP's own account) or "/platform/payments"
- * (Syltech's account). Keys are write-only: shown once right after saving, then only "sealed".
+ * Payment settings: pick a gateway (M-Pesa direct or Kopo Kopo), set it up, test it. `base` is
+ * "/isp/payments" (an ISP's own account) or "/platform/payments" (Syltech's). Keys are write-only:
+ * shown once right after saving, then only "sealed".
  */
-export function MpesaSetup({ base, who, canEdit }: { base: string; who: "isp" | "platform"; canEdit: boolean }) {
-  const { data, error, setData } = usePoll(() => api<Mpesa>(`${base}/mpesa`), 600000, [base], `mpesa:${base}`);
+export function PaymentSettings({ base, who, canEdit }: { base: string; who: "isp" | "platform"; canEdit: boolean }) {
+  const { data, error, setData, refresh } = usePoll(() => api<Overview>(base), 600000, [base], `payments:${base}`);
+  const [open, setOpen] = useState<GatewayId | null>(null);
   // Lives here, not in <Setup>: saving re-keys <Setup>, and the one-time reveal must survive that.
-  const [revealOnce, setRevealOnce] = useState<null | Record<keyof Secrets, string>>(null);
+  const [revealOnce, setRevealOnce] = useState<null | Record<string, string>>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [err, setErr] = useState("");
   if (error instanceof ApiError) return <Alert>{error.message}</Alert>;
-  if (!data) return <Spinner label="Loading M-Pesa settings" />;
+  if (!data) return <Spinner label="Loading payment settings" />;
+  const shown: GatewayId = open ?? data.gateway;
+
+  async function use(g: GatewayId) {
+    setChoosing(true);
+    setErr("");
+    try {
+      setData(await api<Overview>(`${base}/gateway`, { method: "PUT", body: { gateway: g } }));
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech.");
+    } finally {
+      setChoosing(false);
+    }
+  }
+
   return (
-    <>
-      {revealOnce && <div className="mb-4"><RevealOnce values={revealOnce} onDone={() => setRevealOnce(null)} /></div>}
-      <Setup key={String(data.secrets_set_at)} cfg={data} base={base} who={who} canEdit={canEdit} onSaved={setData}
-        onKeysSaved={setRevealOnce} />
-    </>
+    <div className="flex flex-col gap-4">
+      {err && <Alert>{err}</Alert>}
+      <div className="grid gap-1.5 sm:grid-cols-2" role="tablist" aria-label="Payment gateway">
+        {(Object.keys(GATEWAYS) as GatewayId[]).map((g) => {
+          const c = data[g];
+          const inUse = data.gateway === g && c.ready;
+          const dev = data.modes[g]?.mode === "dev";
+          return (
+            <button key={g} role="tab" aria-selected={shown === g} onClick={() => setOpen(g)}
+              className={cx("panel flex flex-col items-start gap-2 px-5 py-4 text-left transition-colors",
+                shown === g ? "border-white/60!" : "hover:border-white/25")}>
+              <span className="flex w-full items-center justify-between gap-3">
+                <span className="font-medium text-white">{GATEWAYS[g].name}</span>
+                <span className={cx("label-mono", inUse ? "text-led-green" : c.ready ? "text-ink-2" : "text-muted")}>
+                  {inUse ? "in use" : c.ready ? "ready" : c.configured ? "incomplete" : "not set up"}
+                </span>
+              </span>
+              <span className="text-sm text-muted">{GATEWAYS[g].blurb}</span>
+              {dev && <span className="rounded border border-led-amber/40 bg-amber-soft px-1.5 py-0.5 font-mono text-[11px] text-led-amber">TEST MODE · prompts charge KES {data.modes[g].charge}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {data[shown].ready && data.gateway !== shown && canEdit && (
+        <div className="panel flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <span className="text-sm text-ink-2">{GATEWAYS[shown].name} is ready. Customers currently pay with {GATEWAYS[data.gateway].name}.</span>
+          <Button loading={choosing} onClick={() => use(shown)}>Use {GATEWAYS[shown].name} for payments</Button>
+        </div>
+      )}
+      {revealOnce && <RevealOnce values={revealOnce} onDone={() => setRevealOnce(null)} />}
+      <Setup key={`${shown}:${String(data[shown].secrets_set_at)}`} gateway={shown} cfg={data[shown]} base={base} who={who}
+        canEdit={canEdit} onSaved={() => refresh()} onKeysSaved={setRevealOnce} mode={data.modes[shown]} />
+    </div>
   );
 }
 
-function Setup({ cfg, base, who, canEdit, onSaved, onKeysSaved }: {
-  cfg: Mpesa; base: string; who: "isp" | "platform"; canEdit: boolean;
-  onSaved: (c: Mpesa) => void; onKeysSaved: (keys: Record<keyof Secrets, string>) => void;
+function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }: {
+  gateway: GatewayId; cfg: Config; base: string; who: "isp" | "platform"; canEdit: boolean;
+  onSaved: () => void; onKeysSaved: (keys: Record<string, string>) => void; mode?: Mode;
 }) {
+  const g = GATEWAYS[gateway];
   const [env, setEnv] = useState(cfg.environment);
-  const [kind, setKind] = useState(cfg.kind);
-  const [shortcode, setShortcode] = useState(cfg.shortcode);
-  const [till, setTill] = useState(cfg.till_number);
-  const [label, setLabel] = useState(cfg.account_label);
-  const sealed = cfg.secrets.consumer_key && cfg.secrets.consumer_secret && cfg.secrets.passkey;
+  const [kind, setKind] = useState(cfg.fields.kind ?? "paybill");
+  const [shortcode, setShortcode] = useState(cfg.fields.shortcode ?? "");
+  const [till, setTill] = useState(cfg.fields.till_number ?? "");
+  const [label, setLabel] = useState(cfg.fields.account_label ?? "");
+  const sealed = g.secrets.every((k) => cfg.secrets[k]);
   const [replacing, setReplacing] = useState(!sealed);
-  const [keys, setKeys] = useState({ consumer_key: "", consumer_secret: "", passkey: "" });
+  const [keys, setKeys] = useState(emptyKeys(gateway));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const envChanged = cfg.configured && env !== cfg.environment;
   const needKeys = replacing || envChanged || !sealed;
-  const dirty = !cfg.configured || envChanged || kind !== cfg.kind || shortcode !== cfg.shortcode || till !== cfg.till_number ||
-    label !== cfg.account_label || Object.values(keys).some(Boolean);
+  const fields: Record<string, string> = gateway === "mpesa"
+    ? { kind, shortcode: shortcode.trim(), till_number: kind === "till" ? till.trim() : "", account_label: label.trim() }
+    : { till_number: till.trim() };
+  const dirty = !cfg.configured || envChanged || Object.entries(fields).some(([k, v]) => (cfg.fields[k] ?? "") !== v) || Object.values(keys).some(Boolean);
+  const canSave = gateway === "mpesa" ? !!shortcode : !!till;
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setErrors({});
     setFormError("");
     setSaving(true);
-    const sent = needKeys ? keys : { consumer_key: "", consumer_secret: "", passkey: "" };
+    const sent = needKeys ? keys : emptyKeys(gateway);
     try {
-      const saved = await api<Mpesa>(`${base}/mpesa`, {
-        method: "PUT",
-        body: { environment: env, kind, shortcode: shortcode.trim(), till_number: kind === "till" ? till.trim() : "", account_label: label.trim(), ...sent },
-      });
+      await api<Config>(`${base}/${gateway}`, { method: "PUT", body: { environment: env, ...fields, ...sent } });
       if (Object.values(sent).some(Boolean)) onKeysSaved({ ...sent });
-      setKeys({ consumer_key: "", consumer_secret: "", passkey: "" });
+      setKeys(emptyKeys(gateway));
       setReplacing(false);
-      onSaved(saved);
+      onSaved();
     } catch (err) {
       if (err instanceof ApiError) {
         const f = err.fieldErrors();
@@ -97,60 +164,68 @@ function Setup({ cfg, base, who, canEdit, onSaved, onKeysSaved }: {
 
   return (
     <div className="flex flex-col gap-4">
-      <Readiness cfg={cfg} />
+      <Readiness cfg={cfg} name={g.name} />
 
       <form onSubmit={save} className="panel flex flex-col gap-0" noValidate>
         {formError && <div className="px-6 pt-6"><Alert>{formError}</Alert></div>}
 
         <Step n={1} title="Where the money goes" body={who === "isp"
-          ? "Your own paybill or till. Customer payments land there directly; Syltech never holds your money."
-          : "Syltech's paybill or till. ISPs' monthly payments land here."}>
+          ? "Your own account. Customer payments land there directly; Syltech never holds your money."
+          : "Syltech's account. ISPs' monthly payments land here."}>
           <div className="flex flex-wrap gap-3">
             <Segmented label="Environment" value={env} disabled={!canEdit} onChange={setEnv}
               options={[{ value: "sandbox", label: "Sandbox (testing)" }, { value: "production", label: "Live" }]} />
-            <Segmented label="Account type" value={kind} disabled={!canEdit} onChange={setKind}
-              options={[{ value: "paybill", label: "Paybill" }, { value: "till", label: "Till (Buy Goods)" }]} />
+            {gateway === "mpesa" && (
+              <Segmented label="Account type" value={kind} disabled={!canEdit} onChange={setKind}
+                options={[{ value: "paybill", label: "Paybill" }, { value: "till", label: "Till (Buy Goods)" }]} />
+            )}
           </div>
-          {env === "sandbox" && canEdit && (
+          {gateway === "mpesa" && env === "sandbox" && canEdit && (
             <button type="button" className="self-start text-sm text-ink-2 underline decoration-dotted underline-offset-4 hover:text-white"
               onClick={() => { setShortcode(SANDBOX.shortcode); setKind("paybill"); setKeys((k) => ({ ...k, passkey: SANDBOX.passkey })); setReplacing(true); }}>
               Fill in Safaricom&rsquo;s public sandbox shortcode and passkey
             </button>
           )}
           {envChanged && <Alert tone="amber">Live and sandbox use different keys. Enter the {env === "production" ? "live" : "sandbox"} keys below.</Alert>}
-          <div className="grid gap-4 sm:grid-cols-3">
-            <TextField label={kind === "paybill" ? "Paybill number" : "Store / head-office number"} inputMode="numeric" disabled={!canEdit}
-              value={shortcode} onChange={(e) => setShortcode(e.target.value.replace(/\D/g, ""))} error={errors.shortcode}
-              hint={kind === "paybill" ? "Also your API shortcode." : "The shortcode from Daraja (often not the till)."} />
-            {kind === "till" && (
-              <TextField label="Till number" inputMode="numeric" disabled={!canEdit} value={till}
-                onChange={(e) => setTill(e.target.value.replace(/\D/g, ""))} error={errors.till_number ?? errors.non_field} hint="What customers pay to." />
-            )}
-            {kind === "paybill" && (
-              <TextField label="Account name on the prompt" disabled={!canEdit} maxLength={12} value={label}
-                onChange={(e) => setLabel(e.target.value)} error={errors.account_label} hint="Optional, up to 12 characters." placeholder={who === "isp" ? "e.g. KahawaNet" : "Syltech"} />
-            )}
-          </div>
+          {gateway === "mpesa" ? (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <TextField label={kind === "paybill" ? "Paybill number" : "Store / head-office number"} inputMode="numeric" disabled={!canEdit}
+                value={shortcode} onChange={(e) => setShortcode(e.target.value.replace(/\D/g, ""))} error={errors.shortcode}
+                hint={kind === "paybill" ? "Also your API shortcode." : "The shortcode from Daraja (often not the till)."} />
+              {kind === "till" && (
+                <TextField label="Till number" inputMode="numeric" disabled={!canEdit} value={till}
+                  onChange={(e) => setTill(e.target.value.replace(/\D/g, ""))} error={errors.till_number ?? errors.non_field} hint="What customers pay to." />
+              )}
+              {kind === "paybill" && (
+                <TextField label="Account name on the prompt" disabled={!canEdit} maxLength={12} value={label}
+                  onChange={(e) => setLabel(e.target.value)} error={errors.account_label} hint="Optional, up to 12 characters." placeholder={who === "isp" ? "e.g. KahawaNet" : "Syltech"} />
+              )}
+            </div>
+          ) : (
+            <TextField label="Kopo Kopo till / online payments number" className="max-w-xs" disabled={!canEdit} value={till}
+              onChange={(e) => setTill(e.target.value.toUpperCase().replace(/[^K0-9]/g, ""))} error={errors.till_number}
+              placeholder="K000000" hint="Online payments accounts start with K." />
+          )}
         </Step>
 
-        <Step n={2} title="Safaricom API keys" body="From your app on developer.safaricom.co.ke (My Apps). The passkey comes from Safaricom when you go live; the sandbox one is public.">
+        <Step n={2} title={`${g.name} API keys`} body={g.keysHelp}>
           {!needKeys ? (
-            <SealedVault cfg={cfg} canEdit={canEdit} onReplace={() => setReplacing(true)} />
+            <SealedVault cfg={cfg} names={g.secrets} canEdit={canEdit} onReplace={() => setReplacing(true)} />
           ) : (
             <div className="flex flex-col gap-4">
               <div className="flex items-start gap-3 rounded-md border border-line bg-black/40 px-4 py-3 text-sm text-ink-2">
                 <ShieldCheck size={18} className="mt-0.5 shrink-0 text-led-green" />
-                <p>Keys are encrypted before they are stored and are never shown again after you save, not even to you or Syltech staff. They are only unlocked in memory at the moment a payment is made.</p>
+                <p>Keys are encrypted with {who === "isp" ? "your business's own key" : "Syltech's own key"} before they are stored, and are never shown again after you save, not even to you or Syltech staff. They are only unlocked in memory at the moment a payment is made.</p>
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
-                {(Object.keys(SECRET_LABEL) as (keyof Secrets)[]).map((k) => (
+                {g.secrets.map((k) => (
                   <TextField key={k} label={SECRET_LABEL[k]} type="password" autoComplete="off" spellCheck={false} disabled={!canEdit}
                     value={keys[k]} onChange={(e) => setKeys((v) => ({ ...v, [k]: e.target.value }))} error={errors[k]}
                     placeholder={cfg.secrets[k] && !envChanged ? "Leave empty to keep" : ""} />
                 ))}
               </div>
               {sealed && !envChanged && (
-                <button type="button" className="self-start text-sm text-ink-2 hover:text-white" onClick={() => { setReplacing(false); setKeys({ consumer_key: "", consumer_secret: "", passkey: "" }); }}>
+                <button type="button" className="self-start text-sm text-ink-2 hover:text-white" onClick={() => { setReplacing(false); setKeys(emptyKeys(gateway)); }}>
                   Keep the sealed keys
                 </button>
               )}
@@ -161,12 +236,12 @@ function Setup({ cfg, base, who, canEdit, onSaved, onKeysSaved }: {
         {canEdit && (
           <div className="flex items-center justify-between gap-3 border-t border-line px-6 py-4">
             <p className="text-sm text-muted">{cfg.configured ? "Changes apply to the next payment." : "You can test before anyone pays."}</p>
-            <Button type="submit" loading={saving} disabled={!dirty || !shortcode}>{cfg.configured ? "Save changes" : "Save and seal keys"}</Button>
+            <Button type="submit" loading={saving} disabled={!dirty || !canSave}>{cfg.configured ? "Save changes" : "Save and seal keys"}</Button>
           </div>
         )}
       </form>
 
-      {cfg.configured && <TestPanel cfg={cfg} base={base} canEdit={canEdit} onTested={onSaved} />}
+      {cfg.configured && <TestPanel cfg={cfg} base={base} gateway={gateway} canEdit={canEdit} onTested={onSaved} mode={mode} />}
     </div>
   );
 }
@@ -184,10 +259,10 @@ function Step({ n, title, body, children }: { n: number; title: string; body: st
   );
 }
 
-function Readiness({ cfg }: { cfg: Mpesa }) {
-  const sealed = cfg.secrets.consumer_key && cfg.secrets.consumer_secret && cfg.secrets.passkey;
+function Readiness({ cfg, name }: { cfg: Config; name: string }) {
+  const sealed = Object.values(cfg.secrets).length > 0 && Object.values(cfg.secrets).every(Boolean);
   const items = [
-    { ok: cfg.configured && !!cfg.shortcode, label: "Account details" },
+    { ok: cfg.configured, label: "Account details" },
     { ok: sealed, label: "Keys sealed" },
     { ok: cfg.last_test_ok === true, warn: cfg.last_test_ok === false, label: "Connection tested" },
     { ok: cfg.callback_ready, warn: !cfg.callback_ready, label: "Payment confirmations" },
@@ -195,7 +270,7 @@ function Readiness({ cfg }: { cfg: Mpesa }) {
   return (
     <div className="panel flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3.5">
       <span className={cx("text-sm font-medium", cfg.ready && cfg.last_test_ok ? "text-led-green" : "text-ink")}>
-        {cfg.ready && cfg.last_test_ok ? "Ready to take payments" : cfg.ready ? "Saved. Test it next." : "Not set up yet"}
+        {name}: {cfg.ready && cfg.last_test_ok ? "ready to take payments" : cfg.ready ? "saved, test it next" : "not set up yet"}
         {cfg.configured && <span className="ml-2 font-mono text-xs text-muted">{cfg.environment === "production" ? "LIVE" : "SANDBOX"}</span>}
       </span>
       <ol className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
@@ -211,11 +286,11 @@ function Readiness({ cfg }: { cfg: Mpesa }) {
 }
 
 /** Keys exist but are never sent back: show that they're there, sealed, without any value. */
-function SealedVault({ cfg, canEdit, onReplace }: { cfg: Mpesa; canEdit: boolean; onReplace: () => void }) {
+function SealedVault({ cfg, names, canEdit, onReplace }: { cfg: Config; names: string[]; canEdit: boolean; onReplace: () => void }) {
   return (
     <div className="rounded-md border border-line bg-black/40">
       <ul className="divide-y divide-line">
-        {(Object.keys(SECRET_LABEL) as (keyof Secrets)[]).map((k, i) => (
+        {names.map((k, i) => (
           <li key={k} className="flex items-center gap-3 px-4 py-3">
             <span className="flex size-8 items-center justify-center rounded-md border border-line-strong bg-surface-2 text-led-green">
               <Lock size={15} />
@@ -267,9 +342,9 @@ function RevealOnce({ values, onDone }: { values: Record<string, string>; onDone
           <ul className="mt-4 flex flex-col gap-2">
             {entries.map(([k, v]) => (
               <li key={k} className="flex items-center gap-3 rounded-md border border-line bg-black px-3 py-2">
-                <span className="w-32 shrink-0 text-sm text-muted">{SECRET_LABEL[k as keyof Secrets]}</span>
+                <span className="w-32 shrink-0 text-sm text-muted">{SECRET_LABEL[k]}</span>
                 <code className="min-w-0 flex-1 truncate font-mono text-sm text-white select-all">{v}</code>
-                <Button type="button" variant="ghost" className="h-8 px-2" onClick={() => copy(k, v)} aria-label={`Copy ${SECRET_LABEL[k as keyof Secrets]}`}>
+                <Button type="button" variant="ghost" className="h-8 px-2" onClick={() => copy(k, v)} aria-label={`Copy ${SECRET_LABEL[k]}`}>
                   {copied === k ? <Check size={15} className="text-led-green" /> : <Copy size={15} />}
                 </Button>
               </li>
@@ -286,7 +361,9 @@ function RevealOnce({ values, onDone }: { values: Record<string, string>; onDone
   );
 }
 
-function TestPanel({ cfg, base, canEdit, onTested }: { cfg: Mpesa; base: string; canEdit: boolean; onTested: (c: Mpesa) => void }) {
+function TestPanel({ cfg, base, gateway, canEdit, onTested, mode }: {
+  cfg: Config; base: string; gateway: GatewayId; canEdit: boolean; onTested: () => void; mode?: Mode;
+}) {
   const [testing, setTesting] = useState(false);
   const [err, setErr] = useState("");
   const [phone, setPhone] = useState("");
@@ -300,7 +377,8 @@ function TestPanel({ cfg, base, canEdit, onTested }: { cfg: Mpesa; base: string;
     setTesting(true);
     setErr("");
     try {
-      onTested(await api<Mpesa>(`${base}/mpesa/test-connection`, { method: "POST" }));
+      await api<Config>(`${base}/${gateway}/test-connection`, { method: "POST" });
+      onTested();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech.");
     } finally {
@@ -311,7 +389,7 @@ function TestPanel({ cfg, base, canEdit, onTested }: { cfg: Mpesa; base: string;
   function follow(id: string, n = 0) {
     timer.current = setTimeout(async () => {
       try {
-        const t = await api<Tx>(`${base}/mpesa/payments/${id}`);
+        const t = await api<Tx>(`${base}/transactions/${id}`);
         setTx(t);
         if ((t.status === "queued" || t.status === "prompted") && n < 60) follow(id, n + 1);
       } catch {
@@ -325,7 +403,7 @@ function TestPanel({ cfg, base, canEdit, onTested }: { cfg: Mpesa; base: string;
     setSending(true);
     setErr("");
     try {
-      const t = await api<Tx>(`${base}/mpesa/test-payment`, { method: "POST", body: { phone } });
+      const t = await api<Tx>(`${base}/${gateway}/test-payment`, { method: "POST", body: { phone } });
       setTx(t);
       follow(t.id);
     } catch (e2) {
@@ -337,7 +415,7 @@ function TestPanel({ cfg, base, canEdit, onTested }: { cfg: Mpesa; base: string;
 
   return (
     <section className="panel flex flex-col gap-0">
-      <Step n={3} title="Test it" body="Check Safaricom accepts the keys, then send yourself a KES 1 prompt to see the whole payment work.">
+      <Step n={3} title="Test it" body="Check the keys are accepted, then send yourself a small prompt to see the whole payment work.">
         {err && <Alert>{err}</Alert>}
         <div className="flex flex-wrap items-center gap-3">
           <Button type="button" variant="secondary" loading={testing} disabled={!cfg.ready || !canEdit} onClick={testConnection}>
@@ -352,14 +430,14 @@ function TestPanel({ cfg, base, canEdit, onTested }: { cfg: Mpesa; base: string;
         </div>
         {!cfg.callback_ready && (
           <Alert tone="amber">
-            This server has no public HTTPS address yet, so Safaricom can&rsquo;t send payment confirmations here. Test prompts still reach the phone; Syltech confirms them by asking Safaricom a minute later. Live payments need the staging or production server.
+            This server has no public HTTPS address yet, so the gateway can&rsquo;t send payment confirmations here. Test prompts still reach the phone; Syltech confirms them by asking the gateway a minute later. Live payments need the staging or production server.
           </Alert>
         )}
         <form onSubmit={sendPrompt} className="flex flex-wrap items-end gap-3" noValidate>
           <TextField label="Your Safaricom number" type="tel" autoComplete="tel" placeholder="0712 345 678" className="w-56" disabled={!cfg.ready || !canEdit}
             value={phone} onChange={(e) => setPhone(e.target.value)} />
           <Button type="submit" loading={sending} disabled={!cfg.ready || !canEdit || phone.replace(/\D/g, "").length < 9}>
-            <PhoneCall size={15} /> Send KES 1 prompt
+            <PhoneCall size={15} /> Send KES {mode?.mode === "dev" ? mode.charge : 1} prompt
           </Button>
         </form>
         {tx && <PromptProgress tx={tx} />}
@@ -392,7 +470,7 @@ function PromptProgress({ tx }: { tx: Tx }) {
           );
         })}
       </ol>
-      {tx.status === "paid" && <p className="mt-3 text-sm text-led-green">Received KES {Number(tx.amount)} · M-Pesa receipt <span className="font-mono">{tx.receipt}</span></p>}
+      {tx.status === "paid" && <p className="mt-3 text-sm text-led-green">Received KES {Number(tx.charged_amount ?? tx.amount)} · receipt <span className="font-mono">{tx.receipt}</span></p>}
       {tx.status === "failed" && <p className="mt-3 text-sm text-[#ffb9ae]">{tx.failure_reason}</p>}
     </div>
   );

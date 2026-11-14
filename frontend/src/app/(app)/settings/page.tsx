@@ -1,11 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ChevronRight, Wallet } from "lucide-react";
 
 import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
-import { Alert, Button, PageHeader, TextField } from "@/components/ui";
+import { Alert, Button, SectionIntro, TextField } from "@/components/ui";
 import { ADDONS, api, ApiError, type CurrentISP } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
@@ -30,7 +28,7 @@ export default function SettingsPage() {
     setAddons(isp.addons);
   }, [isp]);
 
-  if (!isp) return <PageHeader title="Settings" description="Platform staff accounts have no business profile." />;
+  if (!isp) return <SectionIntro title="Business profile" body="Platform staff accounts have no business profile." />;
 
   const canEdit = EDITORS.includes(isp.role);
   const addonsDirty = ADDONS.some((a) => addons[a.key] !== isp.addons[a.key]);
@@ -65,16 +63,8 @@ export default function SettingsPage() {
 
   return (
     <div className="max-w-2xl">
-      <PageHeader title="Settings" description="Your business details. The name appears across your dashboard and, later, on customer receipts and the hotspot login page." />
+      <SectionIntro title="Business profile" body="Your business details. The name appears across your dashboard and, later, on customer receipts and the hotspot login page." />
 
-      <Link href="/settings/payments" className="panel group mb-4 flex items-center gap-4 px-6 py-4 transition-colors hover:border-white/30">
-        <span className="flex size-10 items-center justify-center rounded-md border border-line-strong bg-surface-2 text-white"><Wallet size={18} /></span>
-        <span className="min-w-0 flex-1">
-          <span className="block font-medium text-white">M-Pesa</span>
-          <span className="block text-sm text-muted">Your paybill or till for customer payments. Guided setup with a KES 1 test.</span>
-        </span>
-        <ChevronRight size={18} className="text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-white" />
-      </Link>
 
       <form onSubmit={onSubmit} className="panel flex flex-col gap-6 px-6 py-6" noValidate>
         <div>

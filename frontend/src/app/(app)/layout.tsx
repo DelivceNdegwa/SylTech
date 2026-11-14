@@ -15,14 +15,13 @@ import {
   Package,
   Router as RouterIcon,
   Settings,
-  ShieldCheck,
   Users,
-  Wallet,
   X,
 } from "lucide-react";
 
 import { Alert, Button, cx, Led, Logo, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
+import { usePoll } from "@/lib/routers";
 import { SessionProvider, useSession } from "@/lib/session";
 
 const ISP_NAV = [
@@ -31,16 +30,15 @@ const ISP_NAV = [
   { href: "/packages", label: "Packages", icon: Package },
   { href: "/subscribers", label: "Subscribers", icon: Users },
   { href: "/payments", label: "Payments", icon: CreditCard },
-  { href: "/settings", label: "Settings", icon: Settings },
 ];
+const ISP_BOTTOM = [{ href: "/settings", label: "Settings", icon: Settings }];
 const PLATFORM_NAV = [
   { href: "/platform/overview", label: "Platform overview", icon: Activity },
   { href: "/platform/isps", label: "ISPs", icon: Building2 },
   { href: "/platform/tariff", label: "Tariff", icon: Banknote },
-  { href: "/platform/payments", label: "Payment settings", icon: Wallet },
-  { href: "/platform/security", label: "Security", icon: ShieldCheck },
   { href: "/platform/tiers", label: "Plans", icon: Layers },
 ];
+const PLATFORM_BOTTOM = [{ href: "/platform/settings", label: "Settings", icon: Settings }];
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -92,6 +90,11 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
           <NavGroup items={PLATFORM_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
         </div>
       )}
+      {/* Configuration lives at the bottom, apart from day-to-day work */}
+      <div className="mt-auto border-t border-line pb-3 pt-3">
+        {scope === "isp" && isp && <NavGroup items={ISP_BOTTOM} pathname={pathname} onNavigate={() => setOpen(false)} />}
+        {scope === "platform" && user.is_platform_admin && <NavGroup items={PLATFORM_BOTTOM} pathname={pathname} onNavigate={() => setOpen(false)} />}
+      </div>
     </nav>
   );
 
@@ -154,8 +157,34 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
             </Alert>
           </div>
         )}
+        <TestModeBanner scope={scope} />
         <div className="mx-auto max-w-[1520px]">{children}</div>
       </main>
+    </div>
+  );
+}
+
+const GATEWAY_NAME = { mpesa: "M-Pesa", kopokopo: "Kopo Kopo" } as const;
+
+/** Always visible while any gateway is in DEV mode: payments charge a token amount. */
+function TestModeBanner({ scope }: { scope: "isp" | "platform" }) {
+  const { isp } = useSession();
+  const { data } = usePoll(
+    () => (scope === "platform"
+      ? api<Record<"mpesa" | "kopokopo", { mode: string; test_charge: number }>>("/platform/security/payment-mode")
+      : Promise.resolve(null)),
+    60000, [scope], `banner:${scope}`,
+  );
+  const list = scope === "isp"
+    ? (isp?.test_payments ?? [])
+    : data ? (Object.entries(data) as ["mpesa" | "kopokopo", { mode: string; test_charge: number }][])
+        .filter(([, m]) => m.mode === "dev").map(([gateway, m]) => ({ gateway, charge: m.test_charge })) : [];
+  if (!list.length) return null;
+  return (
+    <div role="status" className="mx-auto mb-4 flex max-w-[1520px] items-center gap-2.5 rounded-md border border-led-amber/40 bg-amber-soft px-4 py-2.5 text-sm text-[#ffd9a0]">
+      <span className="font-mono text-xs text-led-amber">TEST MODE</span>
+      <span>{list.map((t) => `${GATEWAY_NAME[t.gateway]} prompts charge KES ${t.charge}`).join(" · ")}. Bills show the real amounts.</span>
+      {scope === "platform" && <Link href="/platform/settings/advanced" className="ml-auto underline underline-offset-4 hover:text-white">Change</Link>}
     </div>
   );
 }

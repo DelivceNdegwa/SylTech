@@ -176,6 +176,7 @@ export type CurrentISP = {
   usage: Record<"routers" | "subscribers" | "staff", Usage>;
   billing: Billing;
   created_at: string;
+  test_payments: { gateway: "mpesa" | "kopokopo"; charge: number }[];
 };
 export type ISPRow = {
   id: string;

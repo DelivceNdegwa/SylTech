@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { CalendarClock, KeyRound, RotateCw, ShieldCheck, Timer } from "lucide-react";
 
-import { Alert, Button, cx, PageHeader, Segmented, Spinner, TextField } from "@/components/ui";
+import { Alert, Button, cx, SectionIntro, Segmented, Spinner, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { timeAgo, usePoll } from "@/lib/routers";
 
@@ -29,8 +29,8 @@ export default function PlatformSecurityPage() {
   if (error instanceof ApiError) return <Alert>{error.message}</Alert>;
   if (!data) return <Spinner label="Loading security settings" />;
   return (
-    <div className="max-w-5xl">
-      <PageHeader title="Security" description="How Syltech protects the payment keys ISPs (and Syltech) store here." />
+    <div>
+      <SectionIntro title="Key protection" body="How Syltech protects the payment keys ISPs (and Syltech) store here." />
       <Explainer data={data} />
       <Schedule key={data.rotation_period + data.rotation_time} data={data} onSaved={setData} />
       <RotateNow onQueued={() => { setFast(true); setTimeout(() => { setFast(false); refresh(); }, 20000); }} />

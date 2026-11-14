@@ -295,3 +295,13 @@ export function Segmented<T extends string>({
     </div>
   );
 }
+
+/** Heading for one section inside a tabbed settings page. */
+export function SectionIntro({ title, body }: { title: string; body?: string }) {
+  return (
+    <div className="mb-5 max-w-2xl">
+      <h2 className="text-lg font-medium text-white">{title}</h2>
+      {body && <p className="mt-1 text-sm text-ink-2">{body}</p>}
+    </div>
+  );
+}

@@ -15,6 +15,7 @@ from apps.accounts.api import KE_PHONE_HELP, normalize_phone
 from apps.accounts.auth import get_tenant, jwt_auth, platform_auth, require_platform_admin
 from apps.audit import services as audit
 from apps.core.errors import PermissionDenied
+from apps.security import mode as payment_mode
 
 from . import limits, services, tariff
 from .models import ADDONS, ISP, Tier
@@ -121,6 +122,7 @@ class CurrentISPOut(Schema):
     usage: dict[str, UsageItem]
     billing: BillingOut
     created_at: datetime
+    test_payments: list[dict] = []  # gateways in DEV mode: [{"gateway": "mpesa", "charge": 1}]
 
 
 class ISPProfileIn(Schema):
@@ -231,6 +233,8 @@ def _current_out(ctx) -> dict:
         "addons": {a: bool((isp.addons or {}).get(a)) for a in ADDONS},
         "usage": {r: {"used": used[r], "limit": isp.tier.limit_for(r)}
                   for r in limits.LIMITED_RESOURCES},
+        "test_payments": [{"gateway": g, "charge": m["charge"]} for g, m in payment_mode.current().items()
+                          if m["mode"] == "dev"],
     }
 
 
