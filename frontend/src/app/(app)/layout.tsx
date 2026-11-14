@@ -15,6 +15,7 @@ import {
   Package,
   Router as RouterIcon,
   Settings,
+  ShieldCheck,
   Users,
   Wallet,
   X,
@@ -37,6 +38,7 @@ const PLATFORM_NAV = [
   { href: "/platform/isps", label: "ISPs", icon: Building2 },
   { href: "/platform/tariff", label: "Tariff", icon: Banknote },
   { href: "/platform/payments", label: "Payment settings", icon: Wallet },
+  { href: "/platform/security", label: "Security", icon: ShieldCheck },
   { href: "/platform/tiers", label: "Plans", icon: Layers },
 ];
 
