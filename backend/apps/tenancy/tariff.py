@@ -1,5 +1,11 @@
-"""The platform tariff: monthly fee by subscriber count. Subscribers are never capped; they're billed."""
+"""The platform tariff: what an ISP pays Syltech each month, by how many active customers it has.
 
+There are two tariffs, one per customer type (PPPoE customers and hotspot users), each a table of
+bands. An ISP's monthly fee is the PPPoE fee for its active PPPoE customers plus the hotspot fee
+for its active hotspot users. Customers are never capped; they're billed.
+"""
+
+from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -8,7 +14,8 @@ from django.db import transaction
 
 from .models import TariffBand
 
-CACHE_KEY = "tariff:bands:v2"
+KINDS = (TariffBand.Kind.PPPOE, TariffBand.Kind.HOTSPOT)
+CACHE_KEY = "tariff:bands:v3:{kind}"
 
 
 @dataclass(frozen=True)
@@ -24,33 +31,65 @@ class Band:
         return self.monthly_fee + self.per_subscriber * subscribers
 
 
-def bands() -> list[Band]:
-    """All bands in order, each with its computed start. Cached; cleared on every save."""
-    cached = cache.get(CACHE_KEY)
+def bands(kind: str = TariffBand.Kind.PPPOE) -> list[Band]:
+    """One tariff's bands in order, each with its computed start. Cached; cleared on every save."""
+    key = CACHE_KEY.format(kind=kind)
+    cached = cache.get(key)
     if cached is not None:
         return cached
     out, start = [], 0
-    for b in TariffBand.objects.all():
+    for b in TariffBand.objects.filter(kind=kind):
         out.append(Band(start=start, up_to=b.up_to, monthly_fee=b.monthly_fee, currency=b.currency,
                         per_subscriber=b.per_subscriber))
         start = (b.up_to or 0) + 1
-    cache.set(CACHE_KEY, out, 300)
+    cache.set(key, out, 300)
     return out
 
 
-def band_for(subscribers: int, table: list[Band] | None = None) -> Band | None:
-    """The band a subscriber count falls in. Above the last band (no "and above" band yet) the
-    last band applies, so an ISP is never left without a price."""
-    table = bands() if table is None else table
+def all_bands() -> dict[str, list[Band]]:
+    return {k: bands(k) for k in KINDS}
+
+
+def band_for(subscribers: int, table: list[Band]) -> Band | None:
+    """The band a count falls in. Above the last band (no "and above" band yet) the last band
+    applies, so an ISP is never left without a price."""
     for b in table:
         if b.up_to is None or subscribers <= b.up_to:
             return b
     return table[-1] if table else None
 
 
-def fee_for(subscribers: int, table: list[Band] | None = None) -> Decimal | None:
-    band = band_for(subscribers, table)
-    return band.fee_for(subscribers) if band else None
+def bill(counts: dict[str, int], tables: dict[str, list[Band]] | None = None) -> dict:
+    """{"pppoe": {"subscribers", "band", "fee"}, "hotspot": {...}, "monthly_fee", "currency"}.
+    A type with no customers costs nothing (an ISP selling only hotspot pays no PPPoE base fee)."""
+    tables = tables or all_bands()
+    out: dict = {}
+    total, currency = Decimal(0), "KES"
+    for kind in KINDS:
+        n = counts.get(kind, 0)
+        band = band_for(n, tables[kind]) if n else None
+        fee = band.fee_for(n) if band else Decimal(0)
+        out[kind] = {"subscribers": n, "band": band, "fee": fee}
+        total += fee
+        currency = band.currency if band else currency
+    out["monthly_fee"], out["currency"] = total, currency
+    out["subscribers"] = sum(counts.get(k, 0) for k in KINDS)
+    return out
+
+
+# Active customers by type, per ISP. Registered by the subscribers app (tenancy never imports it).
+_active_counter: Callable[[list], dict] | None = None
+
+
+def register_active_counter(fn: Callable[[list], dict]) -> None:
+    global _active_counter
+    _active_counter = fn
+
+
+def active_counts(isp_ids: list) -> dict:
+    """{isp_id: {"pppoe": n, "hotspot": m}} in a fixed number of queries."""
+    found = _active_counter(isp_ids) if _active_counter else {}
+    return {i: {k: found.get(i, {}).get(k, 0) for k in KINDS} for i in isp_ids}
 
 
 def validate(rows: list[dict]) -> None:
@@ -74,13 +113,13 @@ def validate(rows: list[dict]) -> None:
         prev = up_to
 
 
-def replace(rows: list[dict], currency: str = "KES") -> list[Band]:
-    """Swap the whole tariff atomically (it's edited as one table)."""
+def replace(kind: str, rows: list[dict], currency: str = "KES") -> list[Band]:
+    """Swap one tariff atomically (it's edited as one table). The other tariff is untouched."""
     validate(rows)
     with transaction.atomic():
-        TariffBand.objects.all().delete()
+        TariffBand.objects.filter(kind=kind).delete()
         TariffBand.objects.bulk_create(
-            TariffBand(up_to=r.get("up_to"), monthly_fee=r["monthly_fee"],
+            TariffBand(kind=kind, up_to=r.get("up_to"), monthly_fee=r["monthly_fee"],
                        per_subscriber=r.get("per_subscriber", 0), currency=currency) for r in rows)
-    cache.delete(CACHE_KEY)
-    return bands()
+    cache.delete(CACHE_KEY.format(kind=kind))
+    return bands(kind)

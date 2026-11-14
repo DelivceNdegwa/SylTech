@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Alert, Button, PageHeader, Spinner } from "@/components/ui";
-import { api, ApiError, money, type Band } from "@/lib/api";
+import { api, ApiError, money, type Band, type Tariff } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
 type Row = { up_to: string; fee: string; rate: string; open: boolean };
@@ -20,26 +20,48 @@ const toRows = (bands: Band[]): Row[] =>
 
 const feeFor = (r: Row, subscribers: number) => Number(r.fee || 0) + Number(r.rate || 0) * subscribers;
 
+type Kind = "pppoe" | "hotspot";
+const KIND_TEXT: Record<Kind, { tab: string; who: string }> = {
+  pppoe: { tab: "PPPoE customers", who: "active PPPoE customers (service not expired)" },
+  hotspot: { tab: "Hotspot users", who: "active hotspot users (devices that bought in the last 30 days)" },
+};
+
 export default function TariffPage() {
   const { user } = useSession();
   if (!user.is_platform_admin) redirect("/overview");
-  return <Inner />;
+  return <Tabs />;
 }
 
-function Inner() {
-  const [saved, setSaved] = useState<Band[] | null>(null);
-  const [rows, setRows] = useState<Row[]>([]);
+function Tabs() {
+  const [all, setAll] = useState<Tariff | null>(null);
+  const [kind, setKind] = useState<Kind>("pppoe");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    api<Tariff>("/platform/tariff").then(setAll).catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load the tariff."));
+  }, []);
+  if (!all) return error ? <Alert>{error}</Alert> : <Spinner label="Loading tariff" />;
+  return (
+    <div className="max-w-5xl">
+      <PageHeader title="Tariff"
+        description="What an ISP pays Syltech each month. There are two tariffs: one for PPPoE customers and one for hotspot users. An ISP pays both, each for its own count; a type with no active customers costs nothing." />
+      <div role="tablist" aria-label="Tariff" className="mb-5 flex gap-1 border-b border-line">
+        {(Object.keys(KIND_TEXT) as Kind[]).map((k) => (
+          <button key={k} role="tab" aria-selected={kind === k} onClick={() => setKind(k)}
+            className={"-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors " + (kind === k ? "border-white font-medium text-white" : "border-transparent text-ink-2 hover:text-white")}>
+            {KIND_TEXT[k].tab}
+          </button>
+        ))}
+      </div>
+      <Inner key={kind} kind={kind} saved={all[kind]} onSaved={setAll} />
+    </div>
+  );
+}
+
+function Inner({ kind, saved, onSaved }: { kind: Kind; saved: Band[]; onSaved: (t: Tariff) => void }) {
+  const [rows, setRows] = useState<Row[]>(toRows(saved));
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    api<Band[]>("/platform/tariff")
-      .then((b) => (setSaved(b), setRows(toRows(b))))
-      .catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load the tariff."));
-  }, []);
-
-  if (!saved) return error ? <Alert>{error}</Alert> : <Spinner label="Loading tariff" />;
 
   // Each band starts one above the previous band's end.
   const starts = rows.map((_, i) => (i === 0 ? 0 : Number(rows[i - 1].up_to || 0) + 1));
@@ -75,11 +97,10 @@ function Inner() {
     setError("");
     setNotice("");
     try {
-      const body = { bands: rows.map((r) => ({ up_to: r.open ? null : Number(r.up_to), monthly_fee: Number(r.fee), per_subscriber: Number(r.rate) })) };
-      const b = await api<Band[]>("/platform/tariff", { method: "PUT", body });
-      setSaved(b);
-      setRows(toRows(b));
-      setNotice("Tariff saved. Every ISP's monthly fee now follows the new bands.");
+      const body = { kind, bands: rows.map((r) => ({ up_to: r.open ? null : Number(r.up_to), monthly_fee: Number(r.fee), per_subscriber: Number(r.rate) })) };
+      const t = await api<Tariff>("/platform/tariff", { method: "PUT", body });
+      onSaved(t);
+      setNotice(`${KIND_TEXT[kind].tab} tariff saved. Every ISP's monthly fee now follows the new bands.`);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't save the tariff.");
     } finally {
@@ -90,11 +111,8 @@ function Inner() {
   const currency = saved[0]?.currency ?? "KES";
 
   return (
-    <div className="max-w-5xl">
-      <PageHeader
-        title="Tariff"
-        description="What an ISP pays Syltech each month, by how many subscribers it has. Subscribers are never capped. If an ISP grows past the last band, the last band's fee applies until you add a higher one."
-      />
+    <div>
+      <p className="mb-4 max-w-3xl text-sm text-ink-2">Priced by the number of {KIND_TEXT[kind].who}. If an ISP grows past the last band, the last band&rsquo;s fee applies until you add a higher one.</p>
       <div className="mb-4 flex flex-col gap-2" aria-live="polite">
         {notice && <Alert tone="teal">{notice}</Alert>}
         {error && <Alert>{error}</Alert>}

@@ -39,6 +39,10 @@ function Overview() {
   const routers = useMemo(() => data?.items ?? [], [data]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [view, setView] = useState<"fleet" | "router" | null>(null);
+  // Getting-started checklist: cheap reads, cached across pages
+  const { data: pkgs } = usePoll(() => api<{ counts: { total: number } }>("/packages"), 60000, [], "packages-count");
+  const { data: pay } = usePoll(() => api<{ gateway: "mpesa" | "kopokopo"; mpesa: { ready: boolean }; kopokopo: { ready: boolean } }>("/isp/payments"),
+    120000, [], "payments-ready");
   if (!isp) return null;
 
   const focus = routers.find((r) => r.id === focusId) ?? routers.find((r) => r.status === "online") ?? routers[0] ?? null;
@@ -53,9 +57,9 @@ function Overview() {
 
   const steps = [
     { title: "Connect a router", body: "Paste a script into your MikroTik", href: "/routers/new", done: total > 0 },
-    { title: "Create internet packages", body: "Speeds, durations, prices", href: "/subscribers", done: false },
+    { title: "Create internet packages", body: "Speeds, durations, prices", href: "/packages", done: (pkgs?.counts.total ?? 0) > 0 },
     { title: "Add subscribers", body: "PPPoE and hotspot", href: "/subscribers", done: isp.usage.subscribers.used > 0 },
-    { title: "Connect M-Pesa", body: "Paybill or Till", href: "/payments", done: false },
+    { title: "Connect payments", body: "M-Pesa or Kopo Kopo", href: "/settings/payments", done: !!pay && (pay.mpesa.ready || pay.kopokopo.ready) },
   ];
   const next = steps.findIndex((s) => !s.done);
   const summary = !data ? "Reading network…" : total === 0 ? "No routers connected" : down ? `${down} router${down === 1 ? "" : "s"} down` : "All systems nominal";
@@ -145,14 +149,24 @@ function Overview() {
             );
           })()}
           <div className="border-t border-line px-5 py-5">
-            <TileHead title="Subscribers" note={isp.billing.band ? `Band ${bandLabel(isp.billing.band)}` : "No tariff set"} />
+            <TileHead title="Subscribers" note="active, as billed" />
             <div className="mt-2"><Readout value={isp.billing.subscribers.toLocaleString()} unit="active" size="xl" /></div>
-            <Ticks className="mt-4" value={isp.billing.subscribers - (isp.billing.band?.start ?? 0)}
-              max={isp.billing.band?.up_to != null ? isp.billing.band.up_to - isp.billing.band.start + 1 : null} />
+            <dl className="mt-3 flex flex-col gap-1.5 text-sm">
+              {(["pppoe", "hotspot"] as const).map((k) => {
+                const part = isp.billing[k];
+                return (
+                  <div key={k} className="flex items-baseline justify-between gap-3">
+                    <dt className="text-ink-2">{k === "pppoe" ? "PPPoE" : "Hotspot"} <span className="font-mono text-white">{part.subscribers.toLocaleString()}</span>
+                      {part.band && <span className="text-muted"> · band {bandLabel(part.band)}</span>}</dt>
+                    <dd className="font-mono text-ink-2">{money(part.fee, isp.billing.currency)}</dd>
+                  </div>
+                );
+              })}
+            </dl>
             <div className="mt-4 flex items-baseline justify-between gap-3 border-t border-line pt-3">
               <span className="label-mono">Your Syltech fee</span>
               <span className="font-mono text-sm text-white">
-                {isp.billing.monthly_fee !== null ? `${money(isp.billing.monthly_fee, isp.billing.currency)} / month` : "—"}
+                {`${money(isp.billing.monthly_fee, isp.billing.currency)} / month`}
               </span>
             </div>
           </div>

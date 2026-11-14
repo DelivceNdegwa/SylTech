@@ -50,7 +50,12 @@ __all__ = ["TestClient", "bearer"]
 
 @pytest.fixture
 def demo_tariff(db):
-    """The seeded demo band (0-50 subscribers: KES 500), re-created if a test truncated it."""
+    """Demo bands (re-created if a test truncated them): PPPoE 1-50 = KES 500, hotspot 1-50 = KES 300."""
+    from django.core.cache import cache
+
     from apps.tenancy.models import TariffBand
 
-    TariffBand.objects.get_or_create(up_to=50, defaults={"monthly_fee": 500, "currency": "KES"})
+    TariffBand.objects.all().delete()
+    TariffBand.objects.create(kind="pppoe", up_to=50, monthly_fee=500, currency="KES")
+    TariffBand.objects.create(kind="hotspot", up_to=50, monthly_fee=300, currency="KES")
+    cache.clear()

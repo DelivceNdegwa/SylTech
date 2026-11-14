@@ -22,7 +22,7 @@ class SubscribersConfig(AppConfig):
 
     def ready(self) -> None:
         from apps.security import keyring
-        from apps.tenancy import limits
+        from apps.tenancy import limits, tariff
 
         from .models import Subscriber
 
@@ -32,3 +32,13 @@ class SubscribersConfig(AppConfig):
         limits.register_bulk_counter("subscribers", lambda ids: dict(
             Subscriber.objects.filter(active_filter(), isp_id__in=ids).values("isp_id")
             .annotate(n=Count("id", distinct=True)).values_list("isp_id", "n")))
+
+        def by_kind(ids):
+            out: dict = {}
+            rows = (Subscriber.objects.filter(active_filter(), isp_id__in=ids).values("isp_id", "kind")
+                    .annotate(n=Count("id", distinct=True)).values_list("isp_id", "kind", "n"))
+            for isp_id, kind, n in rows:
+                out.setdefault(isp_id, {})[kind] = n
+            return out
+
+        tariff.register_active_counter(by_kind)

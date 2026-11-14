@@ -7,7 +7,7 @@ import { Check, Minus } from "lucide-react";
 
 import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
 import { Alert, Button, Logo, TextField } from "@/components/ui";
-import { api, ApiError, bandLabel, feeText, money, type Band, type Tier } from "@/lib/api";
+import { api, ApiError, bandLabel, feeText, money, type Tariff, type Tier } from "@/lib/api";
 
 const FEATURE_LABELS: Record<string, string> = {
   pppoe: "PPPoE subscribers",
@@ -25,7 +25,8 @@ export default function SignupPage() {
   const [tier, setTier] = useState<Tier | null>(null);
   const [form, setForm] = useState({ isp_name: "", owner_name: "", email: "", phone: "", password: "" });
   const [addons, setAddons] = useState(NO_ADDONS);
-  const [bands, setBands] = useState<Band[]>([]);
+  const [tariff, setTariff] = useState<Tariff>({ pppoe: [], hotspot: [] });
+  const bands = tariff.pppoe;
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -34,7 +35,7 @@ export default function SignupPage() {
     api<Tier[]>("/tiers")
       .then((tiers) => setTier(tiers.find((t) => t.is_default_signup) ?? tiers[0] ?? null))
       .catch(() => setTier(null));
-    api<Band[]>("/tariff").then(setBands).catch(() => setBands([]));
+    api<Tariff>("/tariff").then(setTariff).catch(() => setTariff({ pppoe: [], hotspot: [] }));
   }, []);
 
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
@@ -117,15 +118,15 @@ export default function SignupPage() {
             <h2 className="mt-1 text-3xl font-semibold tracking-tight text-white">
               {bands.length && !Number(bands[0].per_subscriber) ? `From ${money(bands[0].monthly_fee, bands[0].currency)} a month` : bands.length ? "Priced per subscriber" : price === "Free" ? "No monthly fee" : price}
             </h2>
-            <p className="mt-3">No limit on subscribers. Your monthly fee follows how many you have.</p>
-            {bands.length > 0 && (
-              <table className="mt-6 w-full text-left text-[0.95rem]">
-                <caption className="sr-only">Monthly fee by number of subscribers</caption>
+            <p className="mt-3">No limit on subscribers. Your monthly fee follows how many active customers you have: PPPoE and hotspot are priced separately, and a type you don&rsquo;t sell costs nothing.</p>
+            {(["pppoe", "hotspot"] as const).filter((k) => tariff[k].length > 0).map((k) => (
+              <table key={k} className="mt-6 w-full text-left text-[0.95rem]">
+                <caption className="sr-only">Monthly fee by number of {k === "pppoe" ? "PPPoE customers" : "hotspot users"}</caption>
                 <thead className="label-mono">
-                  <tr><th scope="col" className="pb-2 font-normal">Subscribers</th><th scope="col" className="pb-2 text-right font-normal">Per month</th></tr>
+                  <tr><th scope="col" className="pb-2 font-normal">{k === "pppoe" ? "PPPoE customers" : "Hotspot users"}</th><th scope="col" className="pb-2 text-right font-normal">Per month</th></tr>
                 </thead>
                 <tbody>
-                  {bands.map((b) => (
+                  {tariff[k].map((b) => (
                     <tr key={b.start} className="border-t border-white/10">
                       <td className="py-2 font-mono text-white">{bandLabel(b)}</td>
                       <td className="py-2 text-right font-mono text-white">{feeText(b, b.currency)}</td>
@@ -133,7 +134,7 @@ export default function SignupPage() {
                   ))}
                 </tbody>
               </table>
-            )}
+            ))}
             <ul className="mt-6 space-y-3 text-[0.95rem]">
               <li className="text-white">{limitText(tier.max_routers, "MikroTik router", "MikroTik routers")}</li>
               <li className="text-white">{limitText(tier.max_staff, "team member", "team members")}</li>

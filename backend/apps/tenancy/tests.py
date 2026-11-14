@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import timedelta
 
 import pytest
 from django.core.cache import cache
@@ -330,28 +331,65 @@ def put(client, path, body, **headers):
     return client.put(API + path, data=json.dumps(body), content_type="application/json", **headers)
 
 
+def _customers(isp, pppoe=0, hotspot=0):
+    """Active customers of each type, the way the tariff counts them."""
+    from apps.packages.models import Bandwidth, Package
+    from apps.routers.models import Router
+    from apps.subscribers import services as sub_services
+    from apps.subscribers.models import Subscriber
+
+    r = Router.objects.create(isp=isp, name=f"R{Router.objects.count()}", mode="both", connection="direct",
+                              host="10.0.0.1", api_password="x")
+    bw = Bandwidth.objects.create(isp=isp, name=f"bw{Bandwidth.objects.count()}", download_kbps=1000, upload_kbps=500)
+    hs = Package.objects.create(isp=isp, kind="hotspot", name=f"h{Package.objects.count()}", bandwidth=bw, price=10,
+                                validity_value=1, validity_unit="hours")
+    for i in range(pppoe):
+        Subscriber.objects.create(isp=isp, kind="pppoe", username=f"u{i}-{r.pk.hex[:6]}", router=r,
+                                  expires_at=timezone.now() + timedelta(days=10))
+    for i in range(hotspot):
+        dev = Subscriber.objects.create(isp=isp, kind="hotspot", mac_address=f"AA:BB:CC:00:{i // 256:02X}:{i % 256:02X}")
+        sub_services.assign_package(dev, hs)
+
+
 @pytest.mark.django_db
 def test_demo_tariff_is_seeded_and_priced(client, free_tier, demo_tariff):
-    table = tariff.bands()
-    assert [(b.start, b.up_to, b.monthly_fee) for b in table] == [(0, 50, Decimal("500.00"))]
-    assert tariff.band_for(0).monthly_fee == Decimal("500.00")
-    assert tariff.band_for(10_000).monthly_fee == Decimal("500.00")  # above the last band: last band applies
+    pppoe = tariff.bands("pppoe")
+    assert [(b.start, b.up_to, b.monthly_fee) for b in pppoe] == [(0, 50, Decimal("500.00"))]
+    assert tariff.band_for(10_000, pppoe).monthly_fee == Decimal("500.00")  # above the last band: last band applies
+    assert tariff.bands("hotspot")[0].monthly_fee == Decimal("300.00")
     owner, _ = _register(client)
     billing = client.get(API + "/isp/current", **hdr(owner)).json()["billing"]
-    assert billing["subscribers"] == 0 and Decimal(billing["monthly_fee"]) == Decimal("500")
-    assert client.get(API + "/tariff").status_code == 200  # public, for the sign-up page
+    assert billing["subscribers"] == 0 and Decimal(billing["monthly_fee"]) == 0  # no customers yet: nothing to pay
+    body = client.get(API + "/tariff").json()  # public, for the sign-up page
+    assert set(body) == {"pppoe", "hotspot"}
 
 
 @pytest.mark.django_db
-def test_platform_admin_replaces_tariff(client, free_tier, demo_tariff, platform_admin):
+def test_isp_pays_both_tariffs(client, free_tier, demo_tariff):
+    owner, _ = _register(client)
+    isp = ISP.objects.get()
+    _customers(isp, pppoe=3, hotspot=2)
+    billing = client.get(API + "/isp/current", **hdr(owner)).json()["billing"]
+    assert billing["pppoe"]["subscribers"] == 3 and Decimal(billing["pppoe"]["fee"]) == 500
+    assert billing["hotspot"]["subscribers"] == 2 and Decimal(billing["hotspot"]["fee"]) == 300
+    assert Decimal(billing["monthly_fee"]) == 800 and billing["subscribers"] == 5
+    # hotspot-only ISP pays no PPPoE base fee
+    b = tariff.bill({"pppoe": 0, "hotspot": 4})
+    assert b["pppoe"]["fee"] == 0 and b["monthly_fee"] == Decimal("300.00")
+
+
+@pytest.mark.django_db
+def test_platform_admin_replaces_one_tariff(client, free_tier, demo_tariff, platform_admin):
     bands = [{"up_to": 50, "monthly_fee": 500}, {"up_to": 200, "monthly_fee": 1500},
              {"up_to": None, "monthly_fee": 4000}]
-    res = put(client, "/platform/tariff", {"bands": bands}, **hdr(platform_admin))
+    res = put(client, "/platform/tariff", {"kind": "pppoe", "bands": bands}, **hdr(platform_admin))
     assert res.status_code == 200, res.content
-    assert [(b["start"], b["up_to"]) for b in res.json()] == [(0, 50), (51, 200), (201, None)]
-    assert tariff.band_for(51).monthly_fee == Decimal("1500.00")
-    assert tariff.band_for(9999).monthly_fee == Decimal("4000.00")
-    assert AuditLog.objects.filter(action="tariff.updated").exists()
+    assert [(b["start"], b["up_to"]) for b in res.json()["pppoe"]] == [(0, 50), (51, 200), (201, None)]
+    assert [b["up_to"] for b in res.json()["hotspot"]] == [50]  # the other tariff is untouched
+    table = tariff.bands("pppoe")
+    assert tariff.band_for(51, table).monthly_fee == Decimal("1500.00")
+    assert tariff.band_for(9999, table).monthly_fee == Decimal("4000.00")
+    assert AuditLog.objects.filter(action="tariff.updated", payload__kind="pppoe").exists()
 
 
 @pytest.mark.django_db
@@ -362,15 +400,16 @@ def test_platform_admin_replaces_tariff(client, free_tier, demo_tariff, platform
     [],
 ])
 def test_invalid_tariff_is_rejected_and_old_one_kept(client, free_tier, demo_tariff, platform_admin, bands):
-    res = put(client, "/platform/tariff", {"bands": bands}, **hdr(platform_admin))
+    res = put(client, "/platform/tariff", {"kind": "hotspot", "bands": bands}, **hdr(platform_admin))
     assert res.status_code in (400, 422)
-    assert [b.up_to for b in tariff.bands()] == [50]
+    assert [b.up_to for b in tariff.bands("hotspot")] == [50]
 
 
 @pytest.mark.django_db
 def test_isp_owner_cannot_change_tariff(client, free_tier, demo_tariff):
     owner, _ = _register(client)
-    res = put(client, "/platform/tariff", {"bands": [{"up_to": None, "monthly_fee": 0}]}, **hdr(owner))
+    res = put(client, "/platform/tariff", {"kind": "pppoe", "bands": [{"up_to": None, "monthly_fee": 0}]},
+              **hdr(owner))
     assert res.status_code == 401
 
 
@@ -378,10 +417,13 @@ def test_isp_owner_cannot_change_tariff(client, free_tier, demo_tariff):
 def test_platform_stats_revenue(client, free_tier, demo_tariff, platform_admin):
     _register(client)
     _register(client, isp_name="Ruiru Net", email="o@ruiru.co.ke")
+    a, b = ISP.objects.order_by("created_at")
+    _customers(a, pppoe=2, hotspot=1)
+    _customers(b, pppoe=1)
     body = client.get(API + "/platform/stats", **hdr(platform_admin)).json()
-    assert body["isps_active"] == 2
-    assert Decimal(body["monthly_revenue"]) == Decimal("1000")
-    assert body["by_band"][0]["isps"] == 2
+    assert body["isps_active"] == 2 and body["subscribers_total"] == 4
+    assert Decimal(body["monthly_revenue"]) == Decimal("1300")  # (500 + 300) + 500
+    assert body["by_band"]["pppoe"][0]["isps"] == 2 and body["by_band"]["hotspot"][0]["isps"] == 1
     assert len(body["signups_30d"]) == 30 and body["signups_30d"][-1] == 2
 
 
@@ -389,12 +431,11 @@ def test_platform_stats_revenue(client, free_tier, demo_tariff, platform_admin):
 def test_per_subscriber_rate_is_added_to_base(client, free_tier, demo_tariff, platform_admin):
     bands = [{"up_to": 100, "monthly_fee": 0, "per_subscriber": 5},
              {"up_to": None, "monthly_fee": 200, "per_subscriber": 3}]
-    assert put(client, "/platform/tariff", {"bands": bands}, **hdr(platform_admin)).status_code == 200
-    assert tariff.fee_for(40) == Decimal("200.00")           # 40 x 5
-    assert tariff.fee_for(150) == Decimal("650.00")          # 200 + 150 x 3
+    assert put(client, "/platform/tariff", {"kind": "pppoe", "bands": bands}, **hdr(platform_admin)).status_code == 200
+    assert tariff.bill({"pppoe": 40})["pppoe"]["fee"] == Decimal("200.00")      # 40 x 5
+    assert tariff.bill({"pppoe": 150})["pppoe"]["fee"] == Decimal("650.00")     # 200 + 150 x 3
     bad = [{"up_to": None, "monthly_fee": 0, "per_subscriber": -1}]
-    assert put(client, "/platform/tariff", {"bands": bad}, **hdr(platform_admin)).status_code in (400, 422)
-
+    assert put(client, "/platform/tariff", {"kind": "pppoe", "bands": bad}, **hdr(platform_admin)).status_code in (400, 422)
 
 
 # ---- separate platform sign-in -----------------------------------------------------------------

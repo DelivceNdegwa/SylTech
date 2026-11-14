@@ -18,7 +18,7 @@ from apps.core.errors import PermissionDenied
 from apps.security import mode as payment_mode
 
 from . import limits, services, tariff
-from .models import ADDONS, ISP, Tier
+from .models import ADDONS, ISP, TariffBand, Tier
 
 public_router = Router(tags=["tiers"])
 isp_router = Router(tags=["isp"], auth=jwt_auth)
@@ -97,13 +97,26 @@ class BandIn(Schema):
 
 
 class TariffIn(Schema):
+    kind: TariffBand.Kind
     bands: list[BandIn] = Field(min_length=1, max_length=50)
+
+
+class TariffOut(Schema):
+    pppoe: list[BandOut]
+    hotspot: list[BandOut]
+
+
+class BillPart(Schema):
+    subscribers: int
+    band: BandOut | None
+    fee: Decimal
 
 
 class BillingOut(Schema):
     subscribers: int
-    band: BandOut | None
-    monthly_fee: Decimal | None
+    pppoe: BillPart
+    hotspot: BillPart
+    monthly_fee: Decimal
     currency: str
 
 
@@ -197,7 +210,7 @@ class PlatformStatsOut(Schema):
     subscribers_total: int
     monthly_revenue: Decimal
     currency: str
-    by_band: list[dict]
+    by_band: dict[str, list[dict]]
     signups_30d: list[int]
     top_isps: list[dict]
 
@@ -210,10 +223,10 @@ def public_tiers(request):
     return Tier.objects.filter(is_active=True, is_public=True)
 
 
-@public_router.get("/tariff", response=list[BandOut], auth=None)
+@public_router.get("/tariff", response=TariffOut, auth=None)
 def public_tariff(request):
-    """Monthly price by number of subscribers (shown on sign-up)."""
-    return tariff.bands()
+    """Monthly price by number of active customers, one tariff per type (shown on sign-up)."""
+    return tariff.all_bands()
 
 
 # ---- current ISP -----------------------------------------------------------------------------
@@ -221,11 +234,8 @@ def public_tariff(request):
 def _current_out(ctx) -> dict:
     isp = ctx.isp
     used = limits.current_usage(isp.pk)
-    band = tariff.band_for(used["subscribers"])
     return {
-        "billing": {"subscribers": used["subscribers"], "band": band,
-                    "monthly_fee": band.fee_for(used["subscribers"]) if band else None,
-                    "currency": band.currency if band else "KES"},
+        "billing": tariff.bill(tariff.active_counts([isp.pk])[isp.pk]),
         "id": isp.pk, "name": isp.name, "slug": isp.slug, "email": isp.email, "phone": isp.phone,
         "status": isp.status, "role": ctx.role, "tier": isp.tier,
         "tier_started_at": isp.tier_started_at, "tier_expires_at": isp.tier_expires_at,
@@ -290,23 +300,24 @@ def platform_stats(request):
         waiting=Count("id", filter=Q(status__in=[Router.Status.PENDING, Router.Status.CONNECTING])),
     )
 
-    # Revenue: active ISPs only, priced by their subscriber band.
+    # Revenue: active ISPs only; each pays the PPPoE tariff plus the hotspot tariff.
     active = list(ISP.objects.filter(status=ISP.Status.ACTIVE).values_list("id", "name"))
     ids = [i for i, _ in active]
-    subs = limits.usage_for_many("subscribers", ids)
+    counts = tariff.active_counts(ids)
     routers = limits.usage_for_many("routers", ids)
-    table = tariff.bands()
+    tables = tariff.all_bands()
     revenue = Decimal(0)
-    band_counts: dict[int, int] = {}
+    band_counts: dict[str, dict[int, int]] = {k: {} for k in tariff.KINDS}
     rows = []
     for isp_id, name in active:
-        band = tariff.band_for(subs[isp_id], table)
-        fee = band.fee_for(subs[isp_id]) if band else Decimal(0)
-        revenue += fee
-        if band:
-            band_counts[band.start] = band_counts.get(band.start, 0) + 1
-        rows.append({"id": str(isp_id), "name": name, "subscribers": subs[isp_id],
-                     "routers": routers[isp_id], "monthly_fee": fee})
+        b = tariff.bill(counts[isp_id], tables)
+        revenue += b["monthly_fee"]
+        for k in tariff.KINDS:
+            if b[k]["band"]:
+                band_counts[k][b[k]["band"].start] = band_counts[k].get(b[k]["band"].start, 0) + 1
+        rows.append({"id": str(isp_id), "name": name, "subscribers": b["subscribers"],
+                     "pppoe": counts[isp_id]["pppoe"], "hotspot": counts[isp_id]["hotspot"],
+                     "routers": routers[isp_id], "monthly_fee": b["monthly_fee"]})
     rows.sort(key=lambda x: (x["monthly_fee"], x["subscribers"], x["routers"]), reverse=True)
 
     today = timezone.localdate()
@@ -319,32 +330,34 @@ def platform_stats(request):
             "by_tier": by_tier,
             "routers_total": r["total"], "routers_online": r["online"], "routers_down": r["down"],
             "routers_waiting": r["waiting"],
-            "subscribers_total": sum(subs.values()),
-            "monthly_revenue": revenue, "currency": table[0].currency if table else "KES",
-            "by_band": [{"start": b.start, "up_to": b.up_to, "monthly_fee": b.monthly_fee,
-                         "per_subscriber": b.per_subscriber, "isps": band_counts.get(b.start, 0)}
-                        for b in table],
+            "subscribers_total": sum(r["subscribers"] for r in rows),
+            "monthly_revenue": revenue, "currency": "KES",
+            "by_band": {k: [{"start": b.start, "up_to": b.up_to, "monthly_fee": b.monthly_fee,
+                             "per_subscriber": b.per_subscriber, "isps": band_counts[k].get(b.start, 0)}
+                            for b in tables[k]] for k in tariff.KINDS},
             "signups_30d": [per_day.get(since + timedelta(days=d), 0) for d in range(30)],
             "top_isps": rows[:8]}
 
 
-@platform_router.get("/tariff", response=list[BandOut])
+@platform_router.get("/tariff", response=TariffOut)
 def get_tariff(request):
     require_platform_admin(request)
-    return tariff.bands()
+    return tariff.all_bands()
 
 
-@platform_router.put("/tariff", response=list[BandOut])
+@platform_router.put("/tariff", response=TariffOut)
 def put_tariff(request, data: TariffIn):
+    """Replace one tariff (PPPoE or hotspot); the other is left as it is."""
     require_platform_admin(request)
     before = [{"up_to": b.up_to, "monthly_fee": str(b.monthly_fee), "per_subscriber": str(b.per_subscriber)}
-              for b in tariff.bands()]
+              for b in tariff.bands(data.kind)]
     rows = [b.dict() for b in data.bands]
-    result = tariff.replace(rows)
+    tariff.replace(data.kind, rows)
     audit.record("tariff.updated", request=request,
-                 payload={"from": before, "to": [{"up_to": r["up_to"], "monthly_fee": str(r["monthly_fee"]),
-                                                  "per_subscriber": str(r["per_subscriber"])} for r in rows]})
-    return result
+                 payload={"kind": data.kind, "from": before,
+                          "to": [{"up_to": r["up_to"], "monthly_fee": str(r["monthly_fee"]),
+                                  "per_subscriber": str(r["per_subscriber"])} for r in rows]})
+    return tariff.all_bands()
 
 
 @platform_router.get("/tiers", response=list[TierOut])

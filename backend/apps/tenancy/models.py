@@ -133,7 +133,13 @@ class TariffBand(models.Model):
     (previous band's up_to + 1) .. up_to. The last band may have up_to = NULL ("and above").
     """
 
-    up_to = models.PositiveIntegerField(null=True, blank=True, unique=True,
+    class Kind(models.TextChoices):
+        PPPOE = "pppoe", "PPPoE customers"
+        HOTSPOT = "hotspot", "Hotspot users"
+
+    kind = models.CharField(max_length=8, choices=Kind.choices, default=Kind.PPPOE,
+                            help_text="Each customer type has its own tariff; an ISP pays both.")
+    up_to = models.PositiveIntegerField(null=True, blank=True,
                                         help_text="Highest subscriber count in this band; empty = and above.")
     monthly_fee = models.DecimalField(max_digits=12, decimal_places=2,
                                       help_text="Flat base fee for the month.")
@@ -143,11 +149,12 @@ class TariffBand(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = [models.F("up_to").asc(nulls_last=True)]
+        ordering = ["kind", models.F("up_to").asc(nulls_last=True)]
         constraints = [
-            models.UniqueConstraint(fields=["currency"], condition=Q(up_to__isnull=True),
-                                    name="tariff_single_open_band"),
+            models.UniqueConstraint(fields=["kind", "up_to"], name="tariff_unique_band_end_per_kind"),
+            models.UniqueConstraint(fields=["kind", "currency"], condition=Q(up_to__isnull=True),
+                                    name="tariff_single_open_band_per_kind"),
         ]
 
     def __str__(self) -> str:
-        return f"<= {self.up_to or 'inf'}: {self.currency} {self.monthly_fee}"
+        return f"{self.kind} <= {self.up_to or 'inf'}: {self.currency} {self.monthly_fee}"

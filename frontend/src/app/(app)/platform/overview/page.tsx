@@ -37,7 +37,7 @@ function Inner() {
   if (!s) return error ? <Alert>{error}</Alert> : <Spinner label="Loading platform statistics" />;
 
   const signups = s.signups_30d.reduce((a, b) => a + b, 0);
-  const maxBand = Math.max(1, ...s.by_band.map((b) => b.isps));
+  const maxBand = Math.max(1, ...s.by_band.pppoe.map((b) => b.isps), ...s.by_band.hotspot.map((b) => b.isps));
 
   return (
     <>
@@ -81,23 +81,28 @@ function Inner() {
         </section>
         <section className="panel px-5 py-5">
           <TileHead title="ISPs by tariff band" note={<Link href="/platform/tariff" className="hover:text-white">edit tariff →</Link>} />
-          {s.by_band.length === 0 ? (
-            <p className="mt-4 text-sm text-muted">No tariff yet. <Link href="/platform/tariff" className="text-white underline">Set one up</Link>.</p>
-          ) : (
-            <ul className="mt-4 flex flex-col gap-3">
-              {s.by_band.map((b) => (
-                <li key={b.start}>
-                  <div className="flex items-baseline justify-between gap-3 text-sm">
-                    <span className="font-mono text-white">{bandLabel(b)} subscribers</span>
-                    <span className="font-mono text-ink-2">{feeText(b, s.currency)} · {b.isps} ISP{b.isps === 1 ? "" : "s"}</span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 rounded-full bg-line">
-                    <div className="h-full rounded-full bg-white" style={{ width: `${(b.isps / maxBand) * 100}%` }} />
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
+          {(["pppoe", "hotspot"] as const).map((k) => (
+            <div key={k} className="mt-4">
+              <p className="label-mono">{k === "pppoe" ? "PPPoE customers" : "Hotspot users"}</p>
+              {s.by_band[k].length === 0 ? (
+                <p className="mt-2 text-sm text-muted">No tariff yet. <Link href="/platform/tariff" className="text-white underline">Set one up</Link>.</p>
+              ) : (
+                <ul className="mt-2 flex flex-col gap-3">
+                  {s.by_band[k].map((b) => (
+                    <li key={b.start}>
+                      <div className="flex items-baseline justify-between gap-3 text-sm">
+                        <span className="font-mono text-white">{bandLabel(b)}</span>
+                        <span className="font-mono text-ink-2">{feeText(b, s.currency)} · {b.isps} ISP{b.isps === 1 ? "" : "s"}</span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 rounded-full bg-line">
+                        <div className="h-full rounded-full bg-white" style={{ width: `${(b.isps / maxBand) * 100}%` }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
         </section>
       </div>
 

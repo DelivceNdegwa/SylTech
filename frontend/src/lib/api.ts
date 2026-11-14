@@ -124,7 +124,10 @@ export type Tier = {
 export type Usage = { used: number; limit: number | null };
 /** One tariff band: monthly fee for `start`..`up_to` subscribers (`up_to` null = and above). */
 export type Band = { start: number; up_to: number | null; monthly_fee: string; per_subscriber: string; currency: string };
-export type Billing = { subscribers: number; band: Band | null; monthly_fee: string | null; currency: string };
+export type Tariff = { pppoe: Band[]; hotspot: Band[] };
+export type BillPart = { subscribers: number; band: Band | null; fee: string };
+/** An ISP pays the PPPoE tariff (for its PPPoE customers) plus the hotspot tariff (for its hotspot users). */
+export type Billing = { subscribers: number; pppoe: BillPart; hotspot: BillPart; monthly_fee: string; currency: string };
 export type PlatformStats = {
   isps_total: number;
   isps_active: number;
@@ -137,9 +140,9 @@ export type PlatformStats = {
   subscribers_total: number;
   monthly_revenue: string;
   currency: string;
-  by_band: { start: number; up_to: number | null; monthly_fee: string; per_subscriber: string; isps: number }[];
+  by_band: Record<"pppoe" | "hotspot", { start: number; up_to: number | null; monthly_fee: string; per_subscriber: string; isps: number }[]>;
   signups_30d: number[];
-  top_isps: { id: string; name: string; subscribers: number; routers: number; monthly_fee: string }[];
+  top_isps: { id: string; name: string; subscribers: number; pppoe: number; hotspot: number; routers: number; monthly_fee: string }[];
 };
 export const money = (amount: string | number, currency = "KES") =>
   `${currency} ${Number(amount).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
