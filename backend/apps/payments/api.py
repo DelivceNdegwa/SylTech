@@ -1,7 +1,8 @@
-"""M-Pesa settings for Syltech (platform) and for each ISP, test tools, and the Safaricom callback.
+"""Payment settings for Syltech (platform) and for each ISP: choose a gateway (M-Pesa direct or
+Kopo Kopo), set it up, test it. Plus the gateways' callbacks.
 
 Secrets are write-only: they go in, they never come out. Responses only say whether each one is set,
-when, and by whom.
+when, and by whom. The same routes are mounted for ISPs (/isp/payments) and Syltech (/platform/payments).
 """
 
 from datetime import datetime
@@ -16,9 +17,10 @@ from pydantic import field_validator, model_validator
 from apps.accounts.auth import get_tenant, jwt_auth, platform_auth
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit
+from apps.security import mode
 
 from . import services
-from .models import SECRET_FIELDS, MpesaConfig, MpesaTransaction, normalize_phone
+from .models import Gateway, KopoKopoConfig, MpesaConfig, MpesaTransaction, normalize_phone
 
 isp_router = NinjaRouter(tags=["payments"], auth=jwt_auth)
 platform_router = NinjaRouter(tags=["platform payments"], auth=platform_auth)
@@ -26,7 +28,16 @@ public_router = NinjaRouter(tags=["payments callbacks"])
 
 EDIT_ROLES = ("owner", "admin")
 DIGITS = r"^\d{4,10}$"
-SECRET = Field(default=None, min_length=8, max_length=200)
+SECRET = Field(default=None, min_length=8, max_length=300)
+LABELS = {"consumer_key": "consumer key", "consumer_secret": "consumer secret", "passkey": "passkey",
+          "client_id": "client ID", "client_secret": "client secret", "api_key": "API key"}
+
+
+def _blank_is_keep(v):
+    if isinstance(v, str):
+        v = v.strip()
+        return v or None
+    return v
 
 
 class MpesaIn(Schema):
@@ -35,15 +46,12 @@ class MpesaIn(Schema):
     shortcode: str = Field(pattern=DIGITS)
     till_number: str = Field(default="", pattern=r"^(\d{4,10})?$")
     account_label: str = Field(default="", max_length=12, pattern=r"^[A-Za-z0-9 _-]*$")
-    # Write-only. Omit (or null) to keep the stored value.
-    consumer_key: str | None = SECRET
+    consumer_key: str | None = SECRET  # write-only; omit/null/blank keeps the stored value
     consumer_secret: str | None = SECRET
     passkey: str | None = SECRET
 
-    @field_validator("consumer_key", "consumer_secret", "passkey", mode="before")
-    @classmethod
-    def _blank_is_keep(cls, v):
-        return None if isinstance(v, str) and not v.strip() else (v.strip() if isinstance(v, str) else v)
+    _keep = field_validator("consumer_key", "consumer_secret", "passkey", mode="before")(
+        classmethod(lambda cls, v: _blank_is_keep(v)))
 
     @model_validator(mode="after")
     def _till(self):
@@ -52,21 +60,28 @@ class MpesaIn(Schema):
         return self
 
 
-class SecretState(Schema):
-    consumer_key: bool
-    consumer_secret: bool
-    passkey: bool
+class KopoKopoIn(Schema):
+    environment: KopoKopoConfig.Environment = KopoKopoConfig.Environment.SANDBOX
+    till_number: str = Field(pattern=r"^[Kk]?\d{4,12}$")
+    client_id: str | None = SECRET
+    client_secret: str | None = SECRET
+    api_key: str | None = SECRET
+
+    _keep = field_validator("client_id", "client_secret", "api_key", mode="before")(
+        classmethod(lambda cls, v: _blank_is_keep(v)))
+
+    @field_validator("till_number")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.upper()
 
 
-class MpesaOut(Schema):
+class ConfigOut(Schema):
     configured: bool
     ready: bool = False
     environment: str = "sandbox"
-    kind: str = "paybill"
-    shortcode: str = ""
-    till_number: str = ""
-    account_label: str = ""
-    secrets: SecretState = SecretState(consumer_key=False, consumer_secret=False, passkey=False)
+    fields: dict = {}
+    secrets: dict[str, bool] = {}
     secrets_set_at: datetime | None = None
     secrets_set_by: str = ""
     last_test_at: datetime | None = None
@@ -75,37 +90,57 @@ class MpesaOut(Schema):
     callback_ready: bool = False
 
 
-def _out(cfg: MpesaConfig | None) -> dict:
+PUBLIC_FIELDS = {Gateway.MPESA: ("kind", "shortcode", "till_number", "account_label"),
+                 Gateway.KOPOKOPO: ("till_number",)}
+
+
+def _callback_ready() -> bool:
     from django.conf import settings
 
-    callback_ready = settings.PUBLIC_BASE_URL.startswith("https://") and \
-        not settings.PUBLIC_BASE_URL.endswith(".invalid")
+    return settings.PUBLIC_BASE_URL.startswith("https://") and not settings.PUBLIC_BASE_URL.endswith(".invalid")
+
+
+def _out(cfg, gateway: str) -> dict:
+    model = services.MODELS[gateway]
     if cfg is None:
-        return {"configured": False, "callback_ready": callback_ready}
+        return {"configured": False, "callback_ready": _callback_ready(),
+                "secrets": dict.fromkeys(model.SECRETS, False)}
     by = cfg.secrets_set_by
     return {
-        "configured": True, "ready": cfg.ready, "environment": cfg.environment, "kind": cfg.kind,
-        "shortcode": cfg.shortcode, "till_number": cfg.till_number, "account_label": cfg.account_label,
-        "secrets": {n: cfg.has_secret(n) for n in SECRET_FIELDS},
+        "configured": True, "ready": cfg.ready, "environment": cfg.environment,
+        "fields": {f: getattr(cfg, f) for f in PUBLIC_FIELDS[gateway]},
+        "secrets": {n: cfg.has_secret(n) for n in model.SECRETS},
         "secrets_set_at": cfg.secrets_set_at, "secrets_set_by": (by.full_name or by.email) if by else "",
         "last_test_at": cfg.last_test_at, "last_test_ok": cfg.last_test_ok,
-        "last_test_message": cfg.last_test_message, "callback_ready": callback_ready,
+        "last_test_message": cfg.last_test_message, "callback_ready": _callback_ready(),
     }
 
 
-def _save(isp, data: MpesaIn, request):
-    current = services.get_config(isp)
-    secrets = {n: getattr(data, n) for n in SECRET_FIELDS if getattr(data, n)}
+def _save(isp, gateway: str, data, request) -> dict:
+    model = services.MODELS[gateway]
+    current = services.get_config(isp, gateway)
+    secrets = {n: getattr(data, n) for n in model.SECRETS if getattr(data, n)}
     env_changed = current is not None and current.environment != data.environment
-    missing = [n for n in SECRET_FIELDS if n not in secrets and (
+    missing = [n for n in model.SECRETS if n not in secrets and (
         current is None or env_changed or not current.has_secret(n))]
     if missing:
-        label = {"consumer_key": "consumer key", "consumer_secret": "consumer secret", "passkey": "passkey"}
         prefix = "Switching between sandbox and live needs that environment's keys. " if env_changed else ""
-        msg = prefix + "Enter the " + ", ".join(label[m] for m in missing) + "."
+        msg = prefix + "Enter the " + ", ".join(LABELS[m] for m in missing) + "."
         raise ApiError(msg, code="validation_error", details={"fields": {m: "Required." for m in missing}})
-    fields = data.dict(include={"environment", "kind", "shortcode", "till_number", "account_label"})
-    return _out(services.save_config(isp=isp, data=fields, secrets=secrets, request=request))
+    fields = data.dict(exclude=set(model.SECRETS))
+    return _out(services.save_config(isp=isp, data=fields, secrets=secrets, request=request, gateway=gateway),
+                gateway)
+
+
+class OverviewOut(Schema):
+    gateway: str
+    modes: dict[str, dict]  # {"mpesa": {"mode": "dev", "charge": 1}, ...}
+    mpesa: ConfigOut
+    kopokopo: ConfigOut
+
+
+class GatewayIn(Schema):
+    gateway: Gateway
 
 
 class TestPaymentIn(Schema):
@@ -123,9 +158,12 @@ class TestPaymentIn(Schema):
 
 class TxOut(Schema):
     id: UUID
+    gateway: str
     purpose: str
     phone: str
     amount: Decimal
+    charged_amount: Decimal | None
+    test_mode: bool
     status: Literal["queued", "prompted", "paid", "failed"]
     receipt: str | None
     failure_reason: str
@@ -133,105 +171,111 @@ class TxOut(Schema):
     paid_at: datetime | None
 
 
-def _ready_config(isp) -> MpesaConfig:
-    cfg = services.get_config(isp)
-    if cfg is None or not cfg.ready:
-        raise ApiError("Finish the M-Pesa settings first.", code="mpesa_not_configured")
-    return cfg
+def mount(router: NinjaRouter, owner, edit_owner) -> None:
+    """Register the settings routes. `owner(request)` -> ISP or None (Syltech); `edit_owner` checks roles."""
+
+    @router.get("", response=OverviewOut)
+    def overview(request):
+        isp = owner(request)
+        return {"gateway": services.profile(isp).gateway, "modes": mode.current(),
+                "mpesa": _out(services.get_config(isp, Gateway.MPESA), Gateway.MPESA),
+                "kopokopo": _out(services.get_config(isp, Gateway.KOPOKOPO), Gateway.KOPOKOPO)}
+
+    @router.put("/gateway", response=OverviewOut)
+    def choose_gateway(request, data: GatewayIn):
+        isp = edit_owner(request)
+        cfg = services.get_config(isp, data.gateway)
+        if cfg is None or not cfg.ready:
+            raise ApiError("Set this gateway up before using it for payments.", code="gateway_not_ready")
+        services.set_gateway(isp, data.gateway, request=request)
+        return overview(request)
+
+    @router.get("/mpesa", response=ConfigOut)
+    def mpesa_get(request):
+        return _out(services.get_config(owner(request), Gateway.MPESA), Gateway.MPESA)
+
+    @router.put("/mpesa", response=ConfigOut)
+    def mpesa_put(request, data: MpesaIn):
+        return _save(edit_owner(request), Gateway.MPESA, data, request)
+
+    @router.get("/kopokopo", response=ConfigOut)
+    def k2_get(request):
+        return _out(services.get_config(owner(request), Gateway.KOPOKOPO), Gateway.KOPOKOPO)
+
+    @router.put("/kopokopo", response=ConfigOut)
+    def k2_put(request, data: KopoKopoIn):
+        return _save(edit_owner(request), Gateway.KOPOKOPO, data, request)
+
+    def _ready(isp, gateway):
+        cfg = services.get_config(isp, gateway)
+        if cfg is None or not cfg.ready:
+            raise ApiError("Finish this gateway's settings first.", code="payments_not_configured")
+        return cfg
+
+    @router.post("/{gateway}/test-connection", response=ConfigOut)
+    def test_connection(request, gateway: Gateway):
+        isp = edit_owner(request)
+        check_rate_limit("pay-conn", str(isp.pk if isp else "platform"), limit=10, window_seconds=600)
+        return _out(services.test_connection(_ready(isp, gateway), request=request), gateway)
+
+    @router.post("/{gateway}/test-payment", response={202: TxOut})
+    def test_payment(request, gateway: Gateway, data: TestPaymentIn):
+        isp = edit_owner(request)
+        check_rate_limit("pay-test", str(request.auth.pk), limit=5, window_seconds=600)
+        tx = services.request_payment(isp=isp, purpose=MpesaTransaction.Purpose.TEST, phone=data.phone,
+                                      amount=data.amount, reference="TEST", user=request.auth,
+                                      cfg=_ready(isp, gateway))
+        return 202, tx
+
+    @router.get("/transactions/{tx_id}", response=TxOut)
+    def transaction(request, tx_id: UUID):
+        isp = owner(request)
+        tx = (MpesaTransaction.objects.filter(pk=tx_id, isp=isp) if isp else
+              MpesaTransaction.objects.filter(pk=tx_id, isp__isnull=True)).first()
+        if tx is None:
+            raise NotFound("Payment not found.")
+        return tx
 
 
-def _test_payment(isp, data: TestPaymentIn, request):
-    check_rate_limit("mpesa-test", str(request.auth.pk), limit=5, window_seconds=600)
-    cfg = _ready_config(isp)
-    tx = services.request_payment(cfg=cfg, purpose=MpesaTransaction.Purpose.TEST, phone=data.phone,
-                                  amount=data.amount, reference="TEST", isp=isp, user=request.auth)
-    return 202, tx
+mount(isp_router, owner=lambda r: get_tenant(r).isp, edit_owner=lambda r: get_tenant(r, roles=EDIT_ROLES).isp)
+mount(platform_router, owner=lambda r: None, edit_owner=lambda r: None)
 
 
-def _get_tx(isp, tx_id: UUID):
-    tx = MpesaTransaction.objects.filter(pk=tx_id, isp=isp).first() if isp else \
-        MpesaTransaction.objects.filter(pk=tx_id, isp__isnull=True).first()
-    if tx is None:
-        raise NotFound("Payment not found.")
-    return tx
-
-
-# ---- ISP: their own account ---------------------------------------------------------------------
-
-@isp_router.get("/mpesa", response=MpesaOut)
-def isp_get(request):
-    return _out(services.get_config(get_tenant(request).isp))
-
-
-@isp_router.put("/mpesa", response=MpesaOut)
-def isp_put(request, data: MpesaIn):
-    return _save(get_tenant(request, roles=EDIT_ROLES).isp, data, request)
-
-
-@isp_router.post("/mpesa/test-connection", response=MpesaOut)
-def isp_test_connection(request):
-    ctx = get_tenant(request, roles=EDIT_ROLES)
-    check_rate_limit("mpesa-conn", str(ctx.isp.pk), limit=10, window_seconds=600)
-    return _out(services.test_connection(_ready_config(ctx.isp), request=request))
-
-
-@isp_router.post("/mpesa/test-payment", response={202: TxOut})
-def isp_test_payment(request, data: TestPaymentIn):
-    return _test_payment(get_tenant(request, roles=EDIT_ROLES).isp, data, request)
-
-
-@isp_router.get("/mpesa/payments/{tx_id}", response=TxOut)
-def isp_tx(request, tx_id: UUID):
-    return _get_tx(get_tenant(request).isp, tx_id)
-
-
-# ---- Platform: Syltech's own account (ISPs pay Syltech) -------------------------------------------
-
-@platform_router.get("/mpesa", response=MpesaOut)
-def platform_get(request):
-    return _out(services.get_config(None))
-
-
-@platform_router.put("/mpesa", response=MpesaOut)
-def platform_put(request, data: MpesaIn):
-    return _save(None, data, request)
-
-
-@platform_router.post("/mpesa/test-connection", response=MpesaOut)
-def platform_test_connection(request):
-    check_rate_limit("mpesa-conn", "platform", limit=10, window_seconds=600)
-    return _out(services.test_connection(_ready_config(None), request=request))
-
-
-@platform_router.post("/mpesa/test-payment", response={202: TxOut})
-def platform_test_payment(request, data: TestPaymentIn):
-    return _test_payment(None, data, request)
-
-
-@platform_router.get("/mpesa/payments/{tx_id}", response=TxOut)
-def platform_tx(request, tx_id: UUID):
-    return _get_tx(None, tx_id)
-
-
-# ---- Safaricom callback -------------------------------------------------------------------------
+# ---- gateway callbacks --------------------------------------------------------------------------
 
 class Ack(Schema):
     ResultCode: int = 0
     ResultDesc: str = "Accepted"
 
 
+def _json(request) -> dict:
+    import orjson
+
+    try:
+        body = orjson.loads(request.body or b"{}")
+    except orjson.JSONDecodeError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 @public_router.post("/mpesa/callback/{token}", response=Ack, auth=None)
 def mpesa_callback(request, token: str):
     """Safaricom posts the result here. The URL carries a per-payment unguessable token, the
     CheckoutRequestID must match, and recording is idempotent. Always acknowledge quickly."""
-    import orjson
-
-    if len(token) > 40:
-        return {"ResultCode": 0, "ResultDesc": "Accepted"}
-    try:
-        body = orjson.loads(request.body or b"{}")
-    except orjson.JSONDecodeError:
-        body = {}
-    if isinstance(body, dict):
-        services.handle_callback(token, body)
+    if len(token) <= 40:
+        services.handle_mpesa_callback(token, _json(request))
     return {"ResultCode": 0, "ResultDesc": "Accepted"}
+
+
+class Ok(Schema):
+    ok: bool
+
+
+@public_router.post("/kopokopo/callback/{token}", response={200: Ok, 401: Ok}, auth=None)
+def kopokopo_callback(request, token: str):
+    """Kopo Kopo posts the result here, signed (X-KopoKopo-Signature, HMAC-SHA256 of the body)."""
+    if len(token) > 40:
+        return 401, {"ok": False}
+    ok = services.handle_kopokopo_callback(token, request.body or b"",
+                                           request.headers.get("X-KopoKopo-Signature", ""), _json(request))
+    return (200, {"ok": True}) if ok else (401, {"ok": False})

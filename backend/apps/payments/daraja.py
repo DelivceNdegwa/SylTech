@@ -145,6 +145,7 @@ RESULT_TEXT = {
     "1019": "The prompt expired before it was completed.",
     "1025": "M-Pesa couldn't send the prompt. Try again.",
     "1001": "The customer already has a payment in progress. Try again in a minute.",
+    "timeout": "No answer from the payment provider.",
 }
 
 

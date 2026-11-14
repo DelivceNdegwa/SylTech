@@ -8,6 +8,7 @@ class PaymentsConfig(AppConfig):
     def ready(self) -> None:
         from apps.security import keyring
 
-        from .models import MpesaConfig
+        from .models import KopoKopoConfig, MpesaConfig
 
-        keyring.register(MpesaConfig, ["consumer_key_enc", "consumer_secret_enc", "passkey_enc"])
+        for model in (MpesaConfig, KopoKopoConfig):
+            keyring.register(model, [f"{n}_enc" for n in model.SECRETS])

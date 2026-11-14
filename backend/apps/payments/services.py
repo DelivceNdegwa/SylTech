@@ -5,32 +5,58 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.audit import services as audit
+from apps.security import mode
 
-from . import daraja, vault
-from .models import SECRET_FIELDS, MpesaConfig, MpesaTransaction
+from . import daraja, kopokopo, vault
+from .models import Gateway, KopoKopoConfig, MpesaConfig, MpesaTransaction, PaymentProfile
+
+MODELS = {Gateway.MPESA: MpesaConfig, Gateway.KOPOKOPO: KopoKopoConfig}
+CLIENTS = {Gateway.MPESA: daraja, Gateway.KOPOKOPO: kopokopo}
 
 
-def get_config(isp=None) -> MpesaConfig | None:
-    return MpesaConfig.objects.filter(isp=isp).first() if isp else \
-        MpesaConfig.objects.filter(isp__isnull=True).first()
+def _owner(qs, isp):
+    return qs.filter(isp=isp) if isp else qs.filter(isp__isnull=True)
 
 
-def save_config(*, isp, data: dict, secrets: dict, request=None) -> MpesaConfig:
-    """Create or update settings. `secrets` holds only the secrets being set or replaced; the others
-    keep their stored (encrypted) value. Secret values are never logged or audited."""
+def get_config(isp=None, gateway: str = Gateway.MPESA):
+    return _owner(MODELS[gateway].objects.all(), isp).first()
+
+
+def profile(isp=None) -> PaymentProfile:
+    p = _owner(PaymentProfile.objects.all(), isp).first()
+    return p or PaymentProfile.objects.create(isp=isp)
+
+
+def set_gateway(isp, gateway: str, request=None) -> PaymentProfile:
+    p = profile(isp)
+    p.gateway = gateway
+    p.save(update_fields=["gateway", "updated_at"])
+    audit.record("payments.gateway_selected", request=request, isp=isp, target=p, payload={"gateway": gateway})
+    return p
+
+
+def active_config(isp=None):
+    """The ready config of the owner's chosen gateway, or None."""
+    cfg = get_config(isp, profile(isp).gateway)
+    return cfg if cfg is not None and cfg.ready else None
+
+
+def save_config(*, isp, data: dict, secrets: dict, request=None, gateway: str = Gateway.MPESA):
+    """Create or update a gateway's settings. `secrets` holds only the secrets being set or replaced;
+    the others keep their stored (encrypted) value. Secret values are never logged or audited."""
+    model = MODELS[gateway]
     with transaction.atomic():
-        cfg = (MpesaConfig.objects.select_for_update().filter(isp=isp).first() if isp else
-               MpesaConfig.objects.select_for_update().filter(isp__isnull=True).first())
+        cfg = _owner(model.objects.select_for_update(), isp).first()
         creating = cfg is None
-        cfg = cfg or MpesaConfig(isp=isp)
-        env_changed = not creating and data["environment"] != cfg.environment
+        cfg = cfg or model(isp=isp)
+        env_changed = not creating and data.get("environment", cfg.environment) != cfg.environment
         for k, v in data.items():
             setattr(cfg, k, v)
-        if cfg.kind == MpesaConfig.Kind.PAYBILL:
+        if gateway == Gateway.MPESA and cfg.kind == MpesaConfig.Kind.PAYBILL:
             cfg.till_number = ""
         if env_changed and not secrets:
             # Sandbox keys don't work live (and vice versa): never keep them across a switch.
-            for name in SECRET_FIELDS:
+            for name in model.SECRETS:
                 setattr(cfg, f"{name}_enc", "")
         if secrets or env_changed:
             for name, value in secrets.items():
@@ -40,50 +66,68 @@ def save_config(*, isp, data: dict, secrets: dict, request=None) -> MpesaConfig:
             cfg.secrets_set_by = getattr(request, "user", None) if request else None
             cfg.last_test_at, cfg.last_test_ok, cfg.last_test_message = None, None, ""
         cfg.save()
-        audit.record("mpesa.settings_saved", request=request, isp=isp, target=cfg, payload={
-            "environment": cfg.environment, "kind": cfg.kind, "shortcode": cfg.shortcode,
-            "till_number": cfg.till_number, "secrets_changed": sorted(secrets),
-        })
-    vault.forget(cfg.pk)
+        safe = {k: v for k, v in data.items()}
+        audit.record(f"{gateway}.settings_saved", request=request, isp=isp, target=cfg,
+                     payload={**safe, "secrets_changed": sorted(secrets)})
+    vault.forget(cfg)
+    if creating and not _owner(MpesaConfig.objects.all(), isp).exclude(pk=cfg.pk).exists() and \
+            not _owner(KopoKopoConfig.objects.all(), isp).exclude(pk=cfg.pk).exists():
+        set_gateway(isp, gateway, request=request)  # first gateway set up becomes the default
     return cfg
 
 
-def test_connection(cfg: MpesaConfig, request=None) -> MpesaConfig:
-    """Log in to Safaricom with the stored keys (admin action, short timeout)."""
+def test_connection(cfg, request=None):
+    gateway = Gateway.KOPOKOPO if isinstance(cfg, KopoKopoConfig) else Gateway.MPESA
     try:
-        daraja.check_credentials(cfg)
-        ok, msg = True, "Safaricom accepted the keys."
+        CLIENTS[gateway].check_credentials(cfg)
+        ok, msg = True, f"{'Kopo Kopo' if gateway == Gateway.KOPOKOPO else 'Safaricom'} accepted the keys."
     except daraja.DarajaError as exc:
         ok, msg = False, exc.message
-    MpesaConfig.objects.filter(pk=cfg.pk).update(last_test_at=timezone.now(), last_test_ok=ok,
-                                                 last_test_message=msg[:255])
+    type(cfg).objects.filter(pk=cfg.pk).update(last_test_at=timezone.now(), last_test_ok=ok,
+                                               last_test_message=msg[:255])
     cfg.refresh_from_db()
-    audit.record("mpesa.connection_tested", request=request, isp=cfg.isp, target=cfg, payload={"ok": ok})
+    audit.record(f"{gateway}.connection_tested", request=request, isp=cfg.isp, target=cfg, payload={"ok": ok})
     return cfg
 
 
 def callback_url(tx: MpesaTransaction) -> str:
-    return f"{settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/payments/mpesa/callback/{tx.callback_token}"
+    base = settings.PUBLIC_BASE_URL.rstrip("/")
+    return f"{base}/api/v1/payments/{tx.gateway}/callback/{tx.callback_token}"
 
 
-def request_payment(*, cfg: MpesaConfig, purpose: str, phone: str, amount: Decimal, reference: str = "",
-                    isp=None, user=None) -> MpesaTransaction:
-    """Record the payment and queue the prompt. Returns at once; the phone rings a moment later."""
+def request_payment(*, isp, purpose: str, phone: str, amount: Decimal, reference: str = "", user=None,
+                    cfg=None) -> MpesaTransaction:
+    """Record the payment and queue the prompt (returns at once; the phone rings a moment later).
+
+    Uses `cfg` if given (e.g. a test of one gateway), else the owner's chosen, ready gateway. In the
+    platform's dev mode the prompt asks for a token amount; `amount` stays the real one.
+    """
     from . import tasks
 
-    tx = MpesaTransaction.objects.create(config=cfg, isp=isp, purpose=purpose, reference=reference,
-                                         phone=phone, amount=amount, initiated_by=user)
+    cfg = cfg or active_config(isp)
+    if cfg is None or not cfg.ready:
+        from apps.core.errors import ApiError
+
+        raise ApiError("Payments aren't set up yet.", code="payments_not_configured")
+    gateway = Gateway.KOPOKOPO if isinstance(cfg, KopoKopoConfig) else Gateway.MPESA
+    charge, test_mode = mode.charge_for(gateway, Decimal(amount))
+    tx = MpesaTransaction.objects.create(
+        gateway=gateway, config=cfg if gateway == Gateway.MPESA else None,
+        k2_config=cfg if gateway == Gateway.KOPOKOPO else None, isp=isp, purpose=purpose,
+        reference=reference, phone=phone, amount=amount, charged_amount=charge, test_mode=test_mode,
+        initiated_by=user)
     transaction.on_commit(lambda: tasks.send_prompt.delay(str(tx.pk)))
     return tx
 
 
+def kes(v) -> str:
+    """1 -> "1", 600.00 -> "600", 99.50 -> "99.50" (with thousands separators)."""
+    d = Decimal(str(v))
+    return f"{d:,.0f}" if d == d.to_integral_value() else f"{d:,.2f}"
+
+
 def _final(tx) -> bool:
     return tx.status in (MpesaTransaction.Status.PAID, MpesaTransaction.Status.FAILED)
-
-
-def _items(callback: dict) -> dict:
-    items = (callback.get("CallbackMetadata") or {}).get("Item") or []
-    return {i.get("Name"): i.get("Value") for i in items if isinstance(i, dict)}
 
 
 def apply_result(tx_id, *, code: str, desc: str, meta: dict | None = None, raw=None) -> MpesaTransaction:
@@ -92,7 +136,7 @@ def apply_result(tx_id, *, code: str, desc: str, meta: dict | None = None, raw=N
         tx = MpesaTransaction.objects.select_for_update().get(pk=tx_id)
         if _final(tx):
             return tx
-        tx.result_code = str(code)
+        tx.result_code = str(code)[:10]
         if raw is not None:
             tx.raw_callback = raw
         if str(code) == "0":
@@ -103,9 +147,13 @@ def apply_result(tx_id, *, code: str, desc: str, meta: dict | None = None, raw=N
             else:
                 tx.status, tx.receipt, tx.paid_at = MpesaTransaction.Status.PAID, receipt, timezone.now()
                 paid = meta.get("Amount")
-                if paid is not None and Decimal(str(paid)) != tx.amount:
-                    tx.failure_reason = f"Paid KES {paid}, expected KES {tx.amount}."
-                    tx.amount = Decimal(str(paid))  # record what actually arrived
+                if paid is not None and Decimal(str(paid)) != tx.charge:
+                    tx.failure_reason = f"Paid KES {kes(paid)}, expected KES {kes(tx.charge)}."
+                    if not tx.test_mode:
+                        tx.amount = Decimal(str(paid))  # record what actually arrived
+                if tx.test_mode:
+                    tx.failure_reason = (tx.failure_reason + " " if tx.failure_reason else "") + \
+                        f"Test mode: KES {kes(tx.charge)} charged for KES {kes(tx.amount)}."
         else:
             tx.status = MpesaTransaction.Status.FAILED
             tx.failure_reason = daraja.result_text(str(code), desc)[:255]
@@ -113,10 +161,35 @@ def apply_result(tx_id, *, code: str, desc: str, meta: dict | None = None, raw=N
     return tx
 
 
-def handle_callback(token: str, body: dict) -> None:
+def _items(callback: dict) -> dict:
+    items = (callback.get("CallbackMetadata") or {}).get("Item") or []
+    return {i.get("Name"): i.get("Value") for i in items if isinstance(i, dict)}
+
+
+def handle_mpesa_callback(token: str, body: dict) -> None:
     cb = (body or {}).get("Body", {}).get("stkCallback", {})
-    tx = MpesaTransaction.objects.filter(callback_token=token).only("id", "checkout_request_id").first()
+    tx = MpesaTransaction.objects.filter(callback_token=token, gateway=Gateway.MPESA).only(
+        "id", "checkout_request_id").first()
     if tx is None or not cb or cb.get("CheckoutRequestID") != tx.checkout_request_id:
         return  # unknown or mismatched: ignore (the token is unguessable; nothing to act on)
     apply_result(tx.pk, code=str(cb.get("ResultCode", "")), desc=str(cb.get("ResultDesc", "")),
                  meta=_items(cb), raw=body)
+
+
+def handle_kopokopo_callback(token: str, raw: bytes, signature: str, body: dict) -> bool:
+    tx = MpesaTransaction.objects.select_related("k2_config").filter(
+        callback_token=token, gateway=Gateway.KOPOKOPO).first()
+    if tx is None or tx.k2_config is None or not kopokopo.signature_ok(tx.k2_config, raw, signature):
+        return False
+    attrs = ((body or {}).get("data") or {}).get("attributes") or {}
+    self_link = ((attrs.get("_links") or {}).get("self")) or ""
+    if tx.checkout_request_id and self_link and self_link != tx.checkout_request_id:
+        return False
+    code, desc, meta = kopokopo.outcome(attrs)
+    if code:
+        apply_result(tx.pk, code=code, desc=desc, meta=meta, raw=body)
+    return True
+
+
+# Backwards-compatible name used by the M-Pesa callback route
+handle_callback = handle_mpesa_callback

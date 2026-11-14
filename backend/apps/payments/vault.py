@@ -1,4 +1,4 @@
-"""Decrypted M-Pesa credentials, held only in this process's memory while payments are flowing.
+"""Decrypted payment-gateway credentials, held only in this process's memory while payments are flowing.
 
 - The database holds only ciphertext. Nothing decrypted is ever written to the database, Redis or logs.
 - The first payment for a config decrypts its secrets once; following payments reuse them. If
@@ -17,11 +17,22 @@ from apps.security import keyring
 SESSION_IDLE = 15 * 60  # seconds without a payment before decrypted secrets are forgotten
 
 
-@dataclass(frozen=True, repr=False)
 class Credentials:
-    consumer_key: str
-    consumer_secret: str
-    passkey: str
+    """Decrypted secrets of one gateway config, read as attributes (creds.passkey, creds.api_key)."""
+
+    __slots__ = ("_values",)
+
+    def __init__(self, values: dict[str, str]):
+        object.__setattr__(self, "_values", dict(values))
+
+    def __getattr__(self, name: str) -> str:
+        try:
+            return self._values[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Credentials are read-only")
 
     def __repr__(self) -> str:  # never leak into logs, tracebacks or error pages
         return "Credentials(<sealed>)"
@@ -43,17 +54,19 @@ _entries: dict[str, _Entry] = {}
 _lock = threading.Lock()
 
 
+def _key(config) -> str:
+    return f"{type(config).__name__}:{config.pk}"
+
+
 def _entry(config) -> _Entry:
-    key = str(config.pk)
+    key = _key(config)
     now = time.monotonic()
     with _lock:
         _sweep(now)
         e = _entries.get(key)
         if e is None or e.version != config.secrets_version:
-            e = _Entry(version=config.secrets_version, last_used=now, creds=Credentials(
-                consumer_key=keyring.decrypt(config.consumer_key_enc),
-                consumer_secret=keyring.decrypt(config.consumer_secret_enc),
-                passkey=keyring.decrypt(config.passkey_enc)))
+            values = {name: keyring.decrypt(getattr(config, f"{name}_enc")) for name in config.SECRETS}
+            e = _Entry(version=config.secrets_version, last_used=now, creds=Credentials(values))
             _entries[key] = e
         e.last_used = now
         return e
@@ -79,17 +92,17 @@ def access_token(config, fetch) -> str:
 
 
 def drop_token(config) -> None:
-    e = _entries.get(str(config.pk))
+    e = _entries.get(_key(config))
     if e:
         e.token, e.token_expires = "", 0.0
 
 
-def forget(config_id=None) -> None:
+def forget(config=None) -> None:
     with _lock:
-        if config_id is None:
+        if config is None:
             _entries.clear()
         else:
-            _entries.pop(str(config_id), None)
+            _entries.pop(_key(config), None)
 
 
 def held() -> int:

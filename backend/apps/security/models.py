@@ -35,6 +35,11 @@ class DataKey(models.Model):
         return f"key {self.pk} ({self.status})"
 
 
+def default_payment_mode() -> str:
+    """Safe default: real charges everywhere except a local debug machine."""
+    return "dev" if settings.DEBUG else "prod"
+
+
 class SecuritySettings(models.Model):
     """Platform-wide security settings (a single row)."""
 
@@ -49,6 +54,24 @@ class SecuritySettings(models.Model):
     rotation_time = models.TimeField(default=time(3, 0), help_text="Local time (Africa/Nairobi).")
     last_rotation_at = models.DateTimeField(null=True, blank=True)
     next_rotation_at = models.DateTimeField(null=True, blank=True)
+
+    # Danger zone: in "dev" (test) mode every payment prompt charges a token amount, while bills and
+    # receipts keep the real amount. For end-to-end testing with real phones and real gateways.
+    class Mode(models.TextChoices):
+        DEV = "dev", "Development (token charges)"
+        PROD = "prod", "Production (real charges)"
+
+    # Each gateway has its own mode, so e.g. M-Pesa can be live while Kopo Kopo is still being tested.
+    mode_mpesa = models.CharField(max_length=4, choices=Mode.choices, default=default_payment_mode)
+    mode_kopokopo = models.CharField(max_length=4, choices=Mode.choices, default=default_payment_mode)
+    test_charge_mpesa = models.PositiveIntegerField(default=1, help_text="KES per prompt in dev mode (M-Pesa).")
+    test_charge_kopokopo = models.PositiveIntegerField(default=1, help_text="KES per prompt in dev mode (Kopo Kopo).")
+    mode_mpesa_changed_at = models.DateTimeField(null=True, blank=True)
+    mode_mpesa_changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                              on_delete=models.SET_NULL, related_name="+")
+    mode_kopokopo_changed_at = models.DateTimeField(null=True, blank=True)
+    mode_kopokopo_changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                                 on_delete=models.SET_NULL, related_name="+")
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")

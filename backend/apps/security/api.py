@@ -1,13 +1,14 @@
 from datetime import datetime, time
+from typing import Literal
 from uuid import UUID
 
 from django.utils import timezone
+from ninja import Field, Schema
 from ninja import Router as NinjaRouter
-from ninja import Schema
 
 from apps.accounts.auth import platform_auth
 from apps.audit import services as audit
-from apps.core.errors import NotFound
+from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit
 
 from . import services, tasks
@@ -93,3 +94,63 @@ def rotate_isp(request, isp_id: UUID):
     check_rate_limit("rotate-isp", str(request.auth.pk), limit=20, window_seconds=600)
     tasks.rotate_now.delay(isp_id=str(isp_id), actor_id=str(request.auth.pk))
     return 202, {"queued": True}
+
+
+# ---- danger zone: payment mode ------------------------------------------------------------------
+
+class GatewayModeOut(Schema):
+    mode: str
+    test_charge: int
+    changed_at: datetime | None
+    changed_by: str
+
+
+class ModeOut(Schema):
+    mpesa: GatewayModeOut
+    kopokopo: GatewayModeOut
+
+
+class ModeIn(Schema):
+    gateway: Literal["mpesa", "kopokopo"]
+    mode: SecuritySettings.Mode
+    confirm: str = ""
+    test_charge: int = Field(default=1, ge=1, le=100)
+
+
+def _mode_out() -> dict:
+    s = services.settings_row()
+    out = {}
+    for g in ("mpesa", "kopokopo"):
+        by = getattr(s, f"mode_{g}_changed_by")
+        out[g] = {"mode": getattr(s, f"mode_{g}"), "test_charge": getattr(s, f"test_charge_{g}"),
+                  "changed_at": getattr(s, f"mode_{g}_changed_at"),
+                  "changed_by": (by.full_name or by.email) if by else ""}
+    return out
+
+
+@router.get("/payment-mode", response=ModeOut)
+def get_mode(request):
+    return _mode_out()
+
+
+@router.put("/payment-mode", response=ModeOut)
+def put_mode(request, data: ModeIn):
+    """Switch one gateway between dev (token charges) and prod (real charges). Switching requires
+    typing the target mode's word ("dev" or "prod")."""
+    from apps.security import mode as payment_mode
+
+    s = services.settings_row()
+    old = getattr(s, f"mode_{data.gateway}")
+    switching = data.mode != old
+    if switching and data.confirm.strip().lower() != data.mode:
+        raise ApiError(f'Type "{data.mode}" to confirm.', code="confirmation_required", details={"field": "confirm"})
+    setattr(s, f"mode_{data.gateway}", data.mode)
+    setattr(s, f"test_charge_{data.gateway}", data.test_charge)
+    if switching:
+        setattr(s, f"mode_{data.gateway}_changed_at", timezone.now())
+        setattr(s, f"mode_{data.gateway}_changed_by", request.auth)
+    s.save()
+    payment_mode.forget()
+    audit.record("security.payment_mode_changed" if switching else "security.test_charge_changed", request=request,
+                 payload={"gateway": data.gateway, "from": old, "to": data.mode, "test_charge": data.test_charge})
+    return _mode_out()

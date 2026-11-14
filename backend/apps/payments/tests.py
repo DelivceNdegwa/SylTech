@@ -222,9 +222,9 @@ def test_test_payment_flow_and_idempotent_callback(monkeypatch, client, owner):
         assert post_callback(client, tx.callback_token, success_callback("ws_CO_1")).status_code == 200
     tx.refresh_from_db()
     assert tx.status == "paid" and tx.receipt == "TKA1B2C3D4" and tx.paid_at
-    assert call(client, "get", f"/isp/payments/mpesa/payments/{tx.pk}", user).json()["status"] == "paid"
+    assert call(client, "get", f"/isp/payments/transactions/{tx.pk}", user).json()["status"] == "paid"
     other, _ = make_isp(isp.tier, email="o@b.co.ke", name="Other Net")
-    assert call(client, "get", f"/isp/payments/mpesa/payments/{tx.pk}", other).status_code == 404
+    assert call(client, "get", f"/isp/payments/transactions/{tx.pk}", other).status_code == 404
 
 
 @pytest.mark.django_db
@@ -264,3 +264,127 @@ def test_duplicate_receipt_counts_once(owner):
     a.refresh_from_db()
     assert a.amount == Decimal("3") and "expected KES 5" in a.failure_reason  # partial payment recorded
     assert services.apply_result(b.pk, code="0", desc="", meta=meta).status == "failed"
+
+
+# ---- gateways: choice, Kopo Kopo, dev mode ------------------------------------------------------
+
+K2 = {"environment": "sandbox", "till_number": "k123456", "client_id": "k2-client-id-001",
+      "client_secret": "k2-client-secret-002", "api_key": "k2-api-key-0003"}
+
+
+def k2_handler(seen, location="https://sandbox.kopokopo.com/api/v2/incoming_payments/abc-123"):
+    def handler(req: httpx.Request):
+        if req.url.path == "/oauth/token":
+            assert b"client_id=k2-client-id-001" in req.content
+            return httpx.Response(200, json={"access_token": "k2tok", "expires_in": 3600})
+        if req.url.path == "/api/v2/incoming_payments":
+            seen.append(json.loads(req.content))
+            assert req.headers["authorization"] == "Bearer k2tok"
+            return httpx.Response(201, headers={"Location": location})
+        return httpx.Response(200, json={"data": {"attributes": {"status": "Success", "event": {"resource": {
+            "reference": "K2RCPT1", "amount": "1.0"}}}}})
+    return handler
+
+
+def signed(body: dict, key: str) -> tuple[bytes, str]:
+    import hashlib
+    import hmac
+
+    raw = json.dumps(body).encode()
+    return raw, hmac.new(key.encode(), raw, hashlib.sha256).hexdigest()
+
+
+@pytest.mark.django_db
+def test_gateway_choice_and_overview(client, owner):
+    user, isp = owner
+    body = call(client, "get", "/isp/payments", user).json()
+    assert body["gateway"] == "mpesa" and body["kopokopo"]["configured"] is False
+    # can't pick a gateway that isn't set up
+    assert call(client, "put", "/isp/payments/gateway", user, {"gateway": "kopokopo"}).status_code == 400
+    res = call(client, "put", "/isp/payments/kopokopo", user, K2)
+    assert res.status_code == 200 and res.json()["fields"] == {"till_number": "K123456"} and not leaks(res.json())
+    assert "k2-client-secret" not in res.content.decode()
+    # first gateway set up becomes the one used
+    assert call(client, "get", "/isp/payments", user).json()["gateway"] == "kopokopo"
+    call(client, "put", "/isp/payments/mpesa", user, FULL)
+    assert call(client, "put", "/isp/payments/gateway", user, {"gateway": "mpesa"}).json()["gateway"] == "mpesa"
+
+
+@pytest.mark.django_db
+def test_kopokopo_prompt_signed_callback_and_reconcile(monkeypatch, client, owner):
+    from apps.payments import kopokopo
+
+    user, isp = owner
+    call(client, "put", "/isp/payments/kopokopo", user, K2)
+    seen = []
+    monkeypatch.setattr(kopokopo, "_client", httpx.Client(transport=httpx.MockTransport(k2_handler(seen))))
+    res = call(client, "post", "/isp/payments/kopokopo/test-payment", user, {"phone": "0712345678"})
+    assert res.status_code == 202
+    tx = MpesaTransaction.objects.get(pk=res.json()["id"])
+    assert tasks.send_prompt.run(str(tx.pk)) == "prompted"
+    tx.refresh_from_db()
+    assert tx.gateway == "kopokopo" and tx.checkout_request_id.endswith("/abc-123")
+    sent = seen[0]
+    assert sent["till_number"] == "K123456" and sent["subscriber"]["phone_number"] == "+254712345678"
+    assert sent["amount"] == {"currency": "KES", "value": "1"} and sent["_links"]["callback_url"].startswith(
+        "https://staging.syltech.test/api/v1/payments/kopokopo/callback/")
+
+    body = {"data": {"type": "incoming_payment", "attributes": {
+        "status": "Success", "_links": {"self": tx.checkout_request_id},
+        "event": {"type": "Incoming Payment Request", "resource": {"reference": "K2RCPT9", "amount": "1.0"},
+                  "errors": None}}}}
+    url = f"/api/v1/payments/kopokopo/callback/{tx.callback_token}"
+    raw, _ = signed(body, "wrong-key")
+    bad = client.post(url, data=raw, content_type="application/json", HTTP_X_KOPOKOPO_SIGNATURE="00ff")
+    assert bad.status_code == 401
+    tx.refresh_from_db()
+    assert tx.status == "prompted"  # unsigned/forged callbacks change nothing
+    raw, sig = signed(body, K2["client_secret"])
+    ok = client.post(url, data=raw, content_type="application/json", HTTP_X_KOPOKOPO_SIGNATURE=sig)
+    assert ok.status_code == 200
+    tx.refresh_from_db()
+    assert tx.status == "paid" and tx.receipt == "K2RCPT9"
+
+    # a lost callback is recovered by asking Kopo Kopo
+    lost = MpesaTransaction.objects.create(gateway="kopokopo", k2_config=tx.k2_config, isp=isp, purpose="test",
+                                           phone="254712345678", amount=1, status="prompted",
+                                           checkout_request_id="https://sandbox.kopokopo.com/api/v2/incoming_payments/zz")
+    MpesaTransaction.objects.filter(pk=lost.pk).update(created_at=lost.created_at - tasks.QUERY_AFTER * 2)
+    assert tasks.reconcile_prompts.run() == 1
+    lost.refresh_from_db()
+    assert lost.status == "paid" and lost.receipt == "K2RCPT1"
+
+
+@pytest.mark.django_db
+def test_dev_mode_charges_a_token_amount_but_keeps_the_real_one(client, owner, platform_admin):
+    from apps.security import mode
+
+    user, isp = owner
+    call(client, "put", "/isp/payments/mpesa", user, FULL)
+    # switching needs the exact word
+    res = call(client, "put", "/platform/security/payment-mode", platform_admin,
+               {"gateway": "mpesa", "mode": "dev", "confirm": "yes"})
+    assert res.status_code == 400 and res.json()["error"]["details"]["field"] == "confirm"
+    res = call(client, "put", "/platform/security/payment-mode", platform_admin,
+               {"gateway": "mpesa", "mode": "dev", "confirm": "dev", "test_charge": 1})
+    body = res.json()
+    assert res.status_code == 200 and body["mpesa"]["mode"] == "dev" and body["mpesa"]["changed_by"]
+    assert body["kopokopo"]["mode"] == "prod"  # each gateway has its own mode
+    assert call(client, "put", "/platform/security/payment-mode", user,
+                {"gateway": "mpesa", "mode": "prod"}).status_code == 401
+
+    cfg = MpesaConfig.objects.get(isp=isp)
+    tx = services.request_payment(isp=isp, purpose="isp_invoice", phone="254712345678", amount=Decimal("600"),
+                                  cfg=cfg)
+    assert tx.amount == Decimal("600") and tx.charged_amount == Decimal("1") and tx.test_mode
+    MpesaTransaction.objects.filter(pk=tx.pk).update(status="prompted", checkout_request_id="ws_T")
+    done = services.apply_result(tx.pk, code="0", desc="", meta={"MpesaReceiptNumber": "TTEST1", "Amount": 1})
+    assert done.status == "paid" and done.amount == Decimal("600")  # the bill shows the real amount
+    assert "Test mode: KES 1 charged for KES 600" in done.failure_reason
+
+    call(client, "put", "/platform/security/payment-mode", platform_admin,
+         {"gateway": "mpesa", "mode": "prod", "confirm": "prod"})
+    mode.forget()
+    tx2 = services.request_payment(isp=isp, purpose="isp_invoice", phone="254712345678", amount=Decimal("600"),
+                                   cfg=cfg)
+    assert tx2.charged_amount == Decimal("600") and not tx2.test_mode
