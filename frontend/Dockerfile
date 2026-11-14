@@ -16,9 +16,12 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-FROM node:20-alpine AS prod
+# Runtime: plain Alpine + the Node.js runtime only (no npm/yarn/corepack). The standalone server is
+# `node server.js`, so package managers would be dead weight.
+FROM alpine:3.21 AS prod
+RUN apk add --no-cache nodejs && addgroup -S node && adduser -S -G node node
 WORKDIR /app
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public

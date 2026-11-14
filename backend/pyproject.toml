@@ -10,13 +10,13 @@ dependencies = [
     "celery[redis]>=5.5,<6",
     "redis>=5.2,<7",
     "gunicorn>=23,<24",
-    "uvicorn[standard]>=0.34,<1",
-    "uvicorn-worker>=0.3",
     "librouteros>=3.4,<4",
     "cryptography>=44",
     "argon2-cffi>=23.1",
     "pyjwt>=2.10,<3",
     "email-validator>=2.2",
+    "orjson>=3.10",
+    "hiredis>=3.0",
 ]
 
 [dependency-groups]

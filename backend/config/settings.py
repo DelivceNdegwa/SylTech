@@ -95,9 +95,11 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 REDIS_URL = env("REDIS_URL", "redis://redis:6379/0")
 CACHES = {
     "default": {
-        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "BACKEND": "apps.core.cache.FastRedisCache",  # reuses one client; see apps/core/cache.py
         "LOCATION": env("REDIS_CACHE_URL", "redis://redis:6379/1"),
         "TIMEOUT": 300,
+        "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2, "health_check_interval": 30,
+                    "max_connections": 64},
     }
 }
 
@@ -132,6 +134,12 @@ CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_TIME_LIMIT = 120
 CELERY_TASK_SOFT_TIME_LIMIT = 90
 CELERY_TASK_DEFAULT_QUEUE = "default"
+# Redis is the broker (no RabbitMQ needed at this scale). With late acks, a task whose worker dies
+# mid-run goes back on the queue instead of being lost; tasks are written to be safe to repeat.
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_BROKER_TRANSPORT_OPTIONS = {"visibility_timeout": 3600, "socket_timeout": 10}
+CELERY_WORKER_MAX_TASKS_PER_CHILD = 2000
+CELERY_RESULT_EXPIRES = 3600
 # Separate queues so a slow/offline router never delays payment processing.
 CELERY_TASK_ROUTES = {
     # Anything that talks to routers runs only in the router-gateway container (inside the tunnel).

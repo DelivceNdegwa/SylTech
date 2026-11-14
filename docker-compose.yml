@@ -10,6 +10,7 @@ name: syltech
 x-backend: &backend
   build:
     context: ./backend
+    target: runtime
     args:
       UV_GROUPS: ""            # include dev deps (pytest, ruff) locally
   env_file: .env
@@ -82,6 +83,7 @@ services:
   migrate:
     build:
       context: ./backend
+      target: runtime
       args:
         UV_GROUPS: ""
     env_file: .env
@@ -99,8 +101,8 @@ services:
 
   api:
     <<: *backend
-    # Dev: auto-reload. The image's default CMD is the production Gunicorn command.
-    command: uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --reload --reload-dir /app
+    # Dev runs the same server as production (gunicorn gthread), plus auto-reload on code changes.
+    command: gunicorn config.wsgi:application -k gthread --workers 2 --threads 8 -b 0.0.0.0:8000 --reload --timeout 60 --keep-alive 75
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
       interval: 10s
@@ -115,6 +117,11 @@ services:
   # can reach every router at its 10.66.x.x address. Routers dial it at 10.231.0.10:51820 (dev).
   router-gateway:
     <<: *backend
+    build:
+      context: ./backend
+      target: gateway             # the only image with WireGuard tools
+      args:
+        UV_GROUPS: ""
     user: "0:0"                  # needs root + NET_ADMIN to manage the wg0 interface
     cap_add:
       - NET_ADMIN

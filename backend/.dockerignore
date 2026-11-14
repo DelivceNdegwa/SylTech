@@ -5,3 +5,6 @@ __pycache__
 .ruff_cache
 staticfiles
 .env
+**/tests.py
+conftest.py
+**/__pycache__

@@ -5,6 +5,7 @@ from apps.accounts.api import platform_auth_router
 from apps.accounts.api import router as auth_router
 from apps.core.api import router as core_router
 from apps.core.errors import ApiError
+from apps.core.renderers import ORJSONRenderer
 from apps.packages.api import router as packages_router
 from apps.routers.api import router as routers_router
 from apps.tenancy.api import isp_router, platform_router, public_router
@@ -13,6 +14,7 @@ api = NinjaAPI(
     title="Syltech Telecom API",
     version="1.0.0",
     urls_namespace="api-v1",
+    renderer=ORJSONRenderer(),
 )
 
 api.add_router("/", core_router)
