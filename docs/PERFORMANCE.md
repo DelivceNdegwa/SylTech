@@ -107,3 +107,66 @@ Hotspot customers are the high-volume path, so it is designed to never touch the
 
 Redis is both cache and Celery broker, so no RabbitMQ is needed. Separate queues (`router`,
 `payments`, `notify`) mean a slow router never delays a payment.
+
+## Checklist
+
+Tick items as they land. Measured numbers go in the Results table above.
+
+### Done
+- [x] gunicorn threaded WSGI workers in dev and production (3.3x throughput vs ASGI workers)
+- [x] `--preload`, `MALLOC_ARENA_MAX=2`, worker recycling (`--max-requests`)
+- [x] orjson (Rust) JSON renderer; Decimal kept exact
+- [x] hiredis (C) Redis parser; Redis cache client reused per pool (2.8x faster reads)
+- [x] Redis as Celery broker (no RabbitMQ); separate `router` / `payments` / `notify` queues
+- [x] Celery: late acks, reject-on-worker-lost, visibility timeout, task recycling
+- [x] PgBouncer transaction pooling; persistent app connections (600 s) with health checks
+- [x] Database role timeouts: statement 15 s, lock 5 s, idle-in-transaction 30 s
+- [x] Auth + tenant lookup: 2 queries -> 1 joined, precompiled query (`apps/core/prepared.py`)
+- [x] Server-side prepared statements for precompiled queries (PgBouncer `MAX_PREPARED_STATEMENTS`)
+- [x] Constant-query list endpoints with query-count tests (packages, routers)
+- [x] Router work never on the request path (Celery `router` queue, per-router locks)
+- [x] Package sync is a full, idempotent reconcile, debounced per router
+- [x] Caddy: upstream keep-alive pool (no handshake per request, no 502 race), compression only > 1 KB
+- [x] Caddy: security headers, 2 MB API body cap; production config with HTTP/2 + HTTP/3 + HSTS
+- [x] Backend image multi-stage: API 353 -> 212 MB, gateway 221 MB; only en/sw locales; no uv/tests
+- [x] Frontend production image on Alpine + Node only: 153 MB
+- [x] Dashboard: in-memory stale-while-revalidate cache (revisited pages paint instantly)
+- [x] CI: tests, migration check, frontend build, production image builds
+
+### Benchmarks (after the weeks 3-4 features)
+- [ ] Seed command that generates a realistic dataset locally: ~200 ISPs, ~2,000 routers,
+      ~500k subscribers (PPPoE + hotspot), ~5M purchases/payments over 12 months, vouchers, samples
+- [ ] Load test (k6 or Locust) of the real flows: dashboard reads, hotspot portal, buy -> M-Pesa
+      callback -> activation, expiry sweep; target 60 req/s peak with 5x headroom
+- [ ] `EXPLAIN (ANALYZE, BUFFERS)` on every list/report query at that data size; fix seq scans
+- [ ] Record results in the table above (laptop and staging VPS)
+
+### Staging / production
+- [ ] Run the production compose (prod images, `Caddyfile.prod`, no dev servers) on the VPS
+- [ ] Measure baseline on the VPS (same load test)
+- [ ] `pg_stat_statements` on; slow-query log reviewed weekly
+- [ ] Error and latency monitoring (Sentry or similar; Prometheus/Grafana later)
+- [ ] Postgres memory settings sized to the VPS (shared_buffers ~25% RAM, effective_cache_size,
+      work_mem); gunicorn workers ~ vCPUs, threads 8
+- [ ] Backups (and a restore test) before real ISPs use it
+
+### Dashboard
+- [ ] Conditional requests (ETag / 304) for polled endpoints: unchanged data costs no body
+- [ ] Push live router status with server-sent events instead of 2-10 s polling
+- [ ] Load the 3D library only when the 3D view is on screen (~275 KB off first load)
+- [ ] Lighthouse pass on the production build (target 90+ performance on mobile)
+
+### Weeks 3-4 features (build them fast from day one)
+- [ ] Hotspot portal package list pre-rendered to JSON bytes in Redis, invalidated on package change
+- [ ] Precompiled queries for portal, subscriber lookup by MAC/phone, M-Pesa callback lookups
+- [ ] Unique constraint on M-Pesa receipt / checkout ID (duplicate callbacks harmless)
+- [ ] Partial index on subscription expiry (active only); indexes on MAC and phone
+- [ ] Expiry sweep: Redis sorted set, batched per router (one connection removes many users)
+- [ ] Rate limits on portal, STK push and callback endpoints
+- [ ] Active-user counts (tariff) computed from indexed columns and cached, not per page view
+- [ ] Payments table partitioned by month once it grows
+
+### Routers at scale
+- [ ] Keep RouterOS API connections open in the gateway instead of a new login per health check
+- [ ] Partition or move `RouterSample` to TimescaleDB past ~1,000 routers
+- [ ] If the gateway or portal becomes CPU-bound: rewrite that one service in Go (escape hatch)
