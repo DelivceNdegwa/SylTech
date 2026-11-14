@@ -1,19 +1,150 @@
 "use client";
 
-import { CreditCard } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, CreditCard, Search } from "lucide-react";
 
-import { Button, EmptyState, PageHeader } from "@/components/ui";
+import { Alert, cx, EmptyState, Led, PageHeader, Spinner } from "@/components/ui";
+import { api, ApiError, money } from "@/lib/api";
+import { usePoll } from "@/lib/routers";
+import { fmtDate, phoneLocal } from "@/lib/subscribers";
+
+type Row = {
+  id: string; gateway: string; purpose: string; phone: string; amount: string; charged_amount: string | null; test_mode: boolean;
+  status: "queued" | "prompted" | "paid" | "failed"; receipt: string | null; failure_reason: string; created_at: string;
+  paid_at: string | null; reference: string; customer: { id: string; name: string; kind: string } | null; package: string; fulfil_error: string;
+};
+type Page = {
+  items: Row[]; total: number; page: number; page_size: number;
+  summary: { today_amount: string | null; today_count: number; month_amount: string | null; month_count: number; failed_today: number; waiting: number; undelivered: number };
+};
+
+const STATUS = {
+  paid: { led: "green", label: "Paid" },
+  failed: { led: "red", label: "Failed" },
+  prompted: { led: "amber", label: "Waiting for PIN" },
+  queued: { led: "amber", label: "Sending" },
+} as const;
+const FILTERS = [{ v: "", l: "All" }, { v: "paid", l: "Paid" }, { v: "failed", l: "Failed" }, { v: "prompted", l: "Waiting" }];
 
 export default function PaymentsPage() {
+  const [status, setStatus] = useState("");
+  const [typed, setTyped] = useState("");
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(1);
+  useEffect(() => { const t = setTimeout(() => { setQ(typed.trim()); setPage(1); }, 250); return () => clearTimeout(t); }, [typed]);
+  const params = new URLSearchParams({ page: String(page), page_size: "50" });
+  if (status) params.set("status", status);
+  if (q) params.set("q", q);
+  const path = `/isp/payments/transactions?${params}`;
+  const { data, error } = usePoll(() => api<Page>(path), 10000, [path], `tx:${path}`);
+  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+  const s = data?.summary;
+
   return (
     <>
-      <PageHeader title="Payments" description="M-Pesa payments from your subscribers, matched to their accounts." />
-      <EmptyState
-        icon={<CreditCard size={22} />}
-        title="No payments yet"
-        body="Connect your Paybill or Till number and payments will appear here as they arrive."
-        action={<Button disabled>Connect M-Pesa (coming soon)</Button>}
-      />
+      <PageHeader title="Payments" description="Every M-Pesa payment from your customers, as it happens. Paid packages switch on by themselves." />
+      {error instanceof ApiError && <div className="mb-4"><Alert>{error.message}</Alert></div>}
+      {s && (
+        <section className="mb-4 grid gap-1.5 sm:grid-cols-4">
+          <Tile label="Collected today" value={money(s.today_amount ?? 0)} sub={`${s.today_count} payment${s.today_count === 1 ? "" : "s"}`} />
+          <Tile label="This month" value={money(s.month_amount ?? 0)} sub={`${s.month_count} payment${s.month_count === 1 ? "" : "s"}`} />
+          <Tile label="Failed today" value={String(s.failed_today)} sub="wrong PIN, cancelled, no funds" tone={s.failed_today ? "amber" : undefined} />
+          <Tile label="In progress" value={String(s.waiting)} sub="waiting for the customer" />
+        </section>
+      )}
+      {s && s.undelivered > 0 && (
+        <div className="mb-4"><Alert tone="amber">{s.undelivered} paid payment{s.undelivered === 1 ? "" : "s"} couldn&rsquo;t switch the package on automatically. Syltech keeps retrying; check the rows marked below.</Alert></div>
+      )}
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <div className="inline-flex rounded-lg border border-line-strong bg-black p-1" role="tablist" aria-label="Status">
+          {FILTERS.map((f) => (
+            <button key={f.v} role="tab" aria-selected={status === f.v} onClick={() => { setStatus(f.v); setPage(1); }}
+              className={cx("h-8 rounded-md px-3.5 text-sm", status === f.v ? "bg-white font-medium text-black" : "text-ink-2 hover:text-white")}>{f.l}</button>
+          ))}
+        </div>
+        <label className="relative min-w-60 flex-1 sm:max-w-sm">
+          <span className="sr-only">Search payments</span>
+          <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Phone, M-Pesa receipt or reference"
+            className="h-10 w-full rounded-lg border border-line-strong bg-black pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
+        </label>
+      </div>
+
+      {!data ? <Spinner label="Loading payments" /> : data.total === 0 && !q && !status ? (
+        <EmptyState icon={<CreditCard size={22} />} title="No payments yet"
+          body="When customers pay by M-Pesa (on the hotspot page, or from a prompt you send), they show up here instantly."
+          action={<Link href="/settings/payments" className="inline-flex h-10 items-center rounded-lg bg-teal px-4 text-[0.9rem] font-semibold text-teal-ink hover:bg-teal-hover">Set up payments</Link>} />
+      ) : data.items.length === 0 ? (
+        <section className="panel px-6 py-10 text-center text-ink-2">No payments match.</section>
+      ) : (
+        <>
+          <ul className="flex flex-col gap-2 sm:hidden">
+            {data.items.map((r) => (
+              <li key={r.id} className="panel px-4 py-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-white">{money(r.amount)}</span>
+                  <Led color={STATUS[r.status].led}>{STATUS[r.status].label}</Led>
+                </div>
+                <p className="mt-1 truncate text-sm text-muted">{r.customer?.name ?? phoneLocal(r.phone)}{r.package ? ` · ${r.package}` : ""} · {fmtDate(r.created_at)}</p>
+              </li>
+            ))}
+          </ul>
+          <section className="panel hidden overflow-x-auto sm:block">
+            <table className="w-full min-w-[960px] text-left text-sm">
+              <thead className="text-muted"><tr className="border-b border-line">
+                <th scope="col" className="px-5 py-3 font-medium">When</th>
+                <th scope="col" className="px-5 py-3 font-medium">Customer</th>
+                <th scope="col" className="px-5 py-3 font-medium">For</th>
+                <th scope="col" className="px-5 py-3 font-medium">Amount</th>
+                <th scope="col" className="px-5 py-3 font-medium">Status</th>
+                <th scope="col" className="px-5 py-3 font-medium">Receipt</th>
+              </tr></thead>
+              <tbody className="divide-y divide-line">
+                {data.items.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-5 py-3.5 text-ink-2">{fmtDate(r.created_at)}</td>
+                    <td className="px-5 py-3.5">
+                      {r.customer ? <Link href={`/subscribers/${r.customer.id}`} className="text-white hover:text-teal">{r.customer.name}</Link> : <span className="text-ink-2">{r.purpose === "test" ? "Test" : "–"}</span>}
+                      <div className="font-mono text-xs text-muted">{phoneLocal(r.phone)}</div>
+                    </td>
+                    <td className="px-5 py-3.5 text-ink-2">{r.package || (r.purpose === "test" ? "Test prompt" : r.reference)}</td>
+                    <td className="px-5 py-3.5 font-mono text-white">
+                      {money(r.amount)}
+                      {r.test_mode && <div className="font-sans text-xs text-led-amber">test · charged {money(r.charged_amount ?? 0)}</div>}
+                    </td>
+                    <td className="px-5 py-3.5">
+                      <Led color={STATUS[r.status].led} blink={r.status === "prompted"}>{STATUS[r.status].label}</Led>
+                      {r.status === "failed" && <div className="mt-0.5 max-w-56 text-xs text-muted">{r.failure_reason}</div>}
+                      {r.fulfil_error && <div className="mt-0.5 max-w-56 text-xs text-led-amber">Not switched on yet: {r.fulfil_error}</div>}
+                    </td>
+                    <td className="px-5 py-3.5 font-mono text-ink-2">{r.receipt ?? "–"}<div className="font-sans text-xs text-muted">{r.gateway === "kopokopo" ? "Kopo Kopo" : "M-Pesa"}</div></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+          {pages > 1 && (
+            <nav className="mt-4 flex items-center justify-between text-sm text-ink-2" aria-label="Pages">
+              <span>{data.total.toLocaleString()} payments · page {page} of {pages}</span>
+              <span className="flex gap-1">
+                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page"><ChevronLeft size={16} /></button>
+                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page >= pages} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={16} /></button>
+              </span>
+            </nav>
+          )}
+        </>
+      )}
     </>
+  );
+}
+
+function Tile({ label, value, sub, tone }: { label: string; value: string; sub: string; tone?: "amber" }) {
+  return (
+    <div className="panel px-5 py-4">
+      <p className="label-mono">{label}</p>
+      <p className={cx("readout mt-2 text-2xl", tone === "amber" ? "text-led-amber" : "text-white")}>{value}</p>
+      <p className="mt-1 text-xs text-muted">{sub}</p>
+    </div>
   );
 }

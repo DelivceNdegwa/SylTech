@@ -15,6 +15,7 @@ import {
   Package,
   Router as RouterIcon,
   Settings,
+  Ticket,
   Users,
   X,
 } from "lucide-react";
@@ -30,6 +31,7 @@ const ISP_NAV = [
   { href: "/packages", label: "Packages", icon: Package },
   { href: "/subscribers", label: "Subscribers", icon: Users },
   { href: "/payments", label: "Payments", icon: CreditCard },
+  { href: "/vouchers", label: "Vouchers", icon: Ticket, addon: "vouchers" as const },
 ];
 const ISP_BOTTOM = [{ href: "/settings", label: "Settings", icon: Settings }];
 const PLATFORM_NAV = [
@@ -83,7 +85,9 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
 
   const nav = (
     <nav className="flex flex-1 flex-col gap-6 px-3" aria-label="Main">
-      {scope === "isp" && isp && <NavGroup items={ISP_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />}
+      {scope === "isp" && isp && (
+        <NavGroup items={ISP_NAV.filter((i) => !("addon" in i && i.addon) || isp.addons[i.addon])} pathname={pathname} onNavigate={() => setOpen(false)} />
+      )}
       {scope === "platform" && user.is_platform_admin && (
         <div>
           <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60">Syltech platform</p>

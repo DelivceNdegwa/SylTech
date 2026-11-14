@@ -336,3 +336,19 @@ def test_hotspot_portal_buy_and_voucher(client, paying):
     statuses = [client.post(f"/api/v1/portal/{isp.slug}/voucher", data={"mac": "a4:5e:60:00:00:11", "code": "ZZZZZZZZ"},
                             content_type="application/json").status_code for _ in range(8)]
     assert statuses[:6] == [400] * 6 and statuses[-1] == 429
+
+
+@pytest.mark.django_db
+def test_isp_payments_list(client, paying):
+    user, isp, r, home, hour = paying
+    sid = call(client, "post", "/subscribers", user, pppoe(r, home, package_id=None)).json()["id"]
+    tx = call(client, "post", f"/subscribers/{sid}/pay", user, {"package_id": str(home.pk)}).json()
+    _pay(tx["id"], receipt="RCPTLIST1")
+    body = call(client, "get", "/isp/payments/transactions", user).json()
+    row = body["items"][0]
+    assert row["customer"]["name"] == "Jane Wanjiku" and row["package"] == "Home 5M" and row["receipt"] == "RCPTLIST1"
+    assert body["summary"]["month_count"] == 1 and body["summary"]["today_amount"] == "1500.00"
+    assert call(client, "get", "/isp/payments/transactions?q=RCPTLIST1", user).json()["total"] == 1
+    assert call(client, "get", "/isp/payments/transactions?status=failed", user).json()["total"] == 0
+    rival, _ = make_isp(isp.tier, email="z@z.co.ke", name="Zed Net")
+    assert call(client, "get", "/isp/payments/transactions", rival).json()["total"] == 0

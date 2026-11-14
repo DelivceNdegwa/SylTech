@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from ninja import Field, Schema
+from ninja import Field, Query, Schema
 from ninja import Router as NinjaRouter
 from pydantic import field_validator, model_validator
 
@@ -171,6 +171,77 @@ class TxOut(Schema):
     paid_at: datetime | None
 
 
+class TxRow(TxOut):
+    reference: str
+    customer: dict | None = None
+    package: str = ""
+    fulfil_error: str = ""
+
+
+class TxPage(Schema):
+    items: list[TxRow]
+    total: int
+    page: int
+    page_size: int
+    summary: dict
+
+
+class TxQuery(Schema):
+    status: Literal["queued", "prompted", "paid", "failed"] | None = None
+    purpose: MpesaTransaction.Purpose | None = None
+    q: str | None = Field(default=None, max_length=40)
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=1, le=100)
+
+
+def _tx_page(isp, f: TxQuery) -> dict:
+    from django.db.models import Count, Q, Sum
+    from django.utils import timezone
+
+    base = MpesaTransaction.objects.filter(isp=isp) if isp else MpesaTransaction.objects.filter(isp__isnull=True)
+    now = timezone.localtime()
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month = today.replace(day=1)
+    paid = Q(status=MpesaTransaction.Status.PAID)
+    summary = base.filter(created_at__gte=month).aggregate(
+        today_amount=Sum("amount", filter=paid & Q(paid_at__gte=today)),
+        today_count=Count("id", filter=paid & Q(paid_at__gte=today)),
+        month_amount=Sum("amount", filter=paid), month_count=Count("id", filter=paid),
+        failed_today=Count("id", filter=Q(status=MpesaTransaction.Status.FAILED, created_at__gte=today)),
+        waiting=Count("id", filter=Q(status__in=["queued", "prompted"])),
+        undelivered=Count("id", filter=paid & Q(fulfilled_at__isnull=True) & ~Q(fulfil_error="")))
+    qs = base
+    if f.status:
+        qs = qs.filter(status=f.status)
+    if f.purpose:
+        qs = qs.filter(purpose=f.purpose)
+    if f.q:
+        term = f.q.strip()
+        phone = normalize_phone(term)
+        qs = qs.filter(Q(receipt__iexact=term) | Q(phone=phone or term) | Q(reference__icontains=term))
+    total = qs.count()
+    start = (f.page - 1) * f.page_size
+    rows = list(qs.order_by("-created_at")[start:start + f.page_size])
+    # Customers and packages for this page in two queries (no per-row lookups)
+    from apps.packages.models import Package
+    from apps.subscribers.models import Subscriber
+
+    sub_ids = {r.meta.get("subscriber_id") for r in rows if r.meta.get("subscriber_id")}
+    pkg_ids = {r.meta.get("package_id") for r in rows if r.meta.get("package_id")}
+    subs = {str(s.pk): s for s in Subscriber.objects.filter(pk__in=sub_ids).only(
+        "id", "full_name", "username", "mac_address", "kind")} if sub_ids else {}
+    pkgs = dict(Package.objects.filter(pk__in=pkg_ids).values_list("id", "name")) if pkg_ids else {}
+    items = []
+    for r in rows:
+        s = subs.get(r.meta.get("subscriber_id") or "")
+        items.append({**TxOut.from_orm(r).dict(), "reference": r.reference, "fulfil_error": r.fulfil_error,
+                      "customer": {"id": str(s.pk), "name": s.full_name or s.username or s.mac_address,
+                                   "kind": s.kind} if s else None,
+                      "package": pkgs.get(UUID(r.meta["package_id"]), "") if r.meta.get("package_id") else ""})
+    return {"items": items, "total": total, "page": f.page, "page_size": f.page_size,
+            "summary": {k: (str(v) if v is not None and "amount" in k else (v or 0)) for k, v in summary.items()}}
+
+
 def mount(router: NinjaRouter, owner, edit_owner) -> None:
     """Register the settings routes. `owner(request)` -> ISP or None (Syltech); `edit_owner` checks roles."""
 
@@ -226,6 +297,10 @@ def mount(router: NinjaRouter, owner, edit_owner) -> None:
                                       amount=data.amount, reference="TEST", user=request.auth,
                                       cfg=_ready(isp, gateway))
         return 202, tx
+
+    @router.get("/transactions", response=TxPage)
+    def transactions(request, f: Query[TxQuery]):
+        return _tx_page(owner(request), f)
 
     @router.get("/transactions/{tx_id}", response=TxOut)
     def transaction(request, tx_id: UUID):

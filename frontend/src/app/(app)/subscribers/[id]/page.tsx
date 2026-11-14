@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, Eye, KeyRound, Power, RefreshCw } from "lucide-react";
+import { ArrowLeft, Check, Copy, Eye, KeyRound, Power, RefreshCw, Smartphone, Ticket } from "lucide-react";
 
 import { Alert, Button, cx, Led, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
@@ -116,9 +116,101 @@ function Service({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
           <p className="text-sm text-muted">
             {renewing ? `Adds ${chosen ? validity(chosen) : ""} after the current period ends, so no days are lost.` : "Starts now."} Recorded as added by staff (e.g. paid in cash).
           </p>
+          <PayOrVoucher s={s} packageId={pkg} onDone={onChange} />
         </div>
       )}
     </section>
+  );
+}
+
+type Tx = { id: string; status: "queued" | "prompted" | "paid" | "failed"; failure_reason: string; amount: string };
+
+/** Other ways to give a package: an M-Pesa prompt to the customer's phone, or a voucher code. */
+function PayOrVoucher({ s, packageId, onDone }: { s: SubscriberDetail; packageId: string; onDone: (d: SubscriberDetail) => void }) {
+  const { isp } = useSession();
+  const [mode, setMode] = useState<"" | "pay" | "voucher">("");
+  const [phone, setPhone] = useState(s.phone ? phoneLocal(s.phone) : "");
+  const [code, setCode] = useState("");
+  const [tx, setTx] = useState<Tx | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  function follow(id: string, n = 0) {
+    setTimeout(async () => {
+      try {
+        const t = await api<Tx>(`/isp/payments/transactions/${id}`);
+        setTx(t);
+        if (t.status === "paid") {
+          setTimeout(async () => onDone(await api<SubscriberDetail>(`/subscribers/${s.id}`)), 1200);
+          return;
+        }
+        if (t.status === "failed") return;
+      } catch { /* keep trying */ }
+      if (n < 60) follow(id, n + 1);
+    }, n < 20 ? 2000 : 4000);
+  }
+
+  async function sendPrompt() {
+    setBusy(true);
+    setErr("");
+    try {
+      const t = await api<Tx>(`/subscribers/${s.id}/pay`, { method: "POST", body: { package_id: packageId, phone } });
+      setTx(t);
+      follow(t.id);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function redeem() {
+    setBusy(true);
+    setErr("");
+    try {
+      await api("/vouchers/redeem", { method: "POST", body: { code, subscriber_id: s.id } });
+      onDone(await api<SubscriberDetail>(`/subscribers/${s.id}`));
+      setCode("");
+      setMode("");
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3 border-t border-line pt-4">
+      <div className="flex flex-wrap gap-2">
+        <Button variant={mode === "pay" ? "primary" : "secondary"} className="h-9" onClick={() => setMode(mode === "pay" ? "" : "pay")} disabled={!packageId}>
+          <Smartphone size={15} /> Send M-Pesa prompt
+        </Button>
+        {isp?.addons.vouchers && (
+          <Button variant={mode === "voucher" ? "primary" : "secondary"} className="h-9" onClick={() => setMode(mode === "voucher" ? "" : "voucher")}>
+            <Ticket size={15} /> Use a voucher
+          </Button>
+        )}
+      </div>
+      {err && <Alert>{err}</Alert>}
+      {mode === "pay" && (tx ? (
+        <p className="text-sm" aria-live="polite">
+          {tx.status === "paid" ? <span className="text-led-green">Paid. The package is on.</span>
+            : tx.status === "failed" ? <span className="text-[#ffb9ae]">{tx.failure_reason || "Payment failed."} <button className="underline" onClick={() => setTx(null)}>Try again</button></span>
+            : <span className="text-ink-2">{tx.status === "prompted" ? "Waiting for the customer to enter their PIN…" : "Sending the prompt…"}</span>}
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-end gap-3">
+          <TextField label="Customer's M-Pesa number" type="tel" className="w-60" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          <Button loading={busy} disabled={!packageId || phone.replace(/\D/g, "").length < 9} onClick={sendPrompt}>Send prompt</Button>
+        </div>
+      ))}
+      {mode === "voucher" && (
+        <div className="flex flex-wrap items-end gap-3">
+          <TextField label="Voucher code" className="w-48" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="ABCD-EFGH" />
+          <Button loading={busy} disabled={code.replace(/[^A-Z0-9]/g, "").length < 6} onClick={redeem}>Use code</Button>
+        </div>
+      )}
+    </div>
   );
 }
 
