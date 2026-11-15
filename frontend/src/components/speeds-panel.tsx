@@ -61,7 +61,7 @@ export function SpeedsPanel({ canEdit, onChanged }: { canEdit: boolean; onChange
               <tbody className="divide-y divide-line">
                 {data.map((b) => (
                   <tr key={b.id}>
-                    <td className="px-5 py-3.5 font-medium text-white">{b.name}
+                    <td className="px-5 py-3.5 font-medium text-ink">{b.name}
                       <div className="font-mono text-xs font-normal text-muted">{b.rate_limit}</div>
                     </td>
                     <td className="px-5 py-3.5 text-ink">{speed(b.download_kbps)}</td>

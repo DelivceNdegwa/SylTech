@@ -5,6 +5,7 @@ import type { GeoJSONSource, Map as MlMap, Marker, StyleSpecification } from "ma
 import "maplibre-gl/dist/maplibre-gl.css";
 
 import { MapLoader } from "@/components/map-loader";
+import { currentTheme, useTheme } from "@/components/site-theme";
 
 /**
  * "Clay streets": the visitor's real neighbourhood (OpenStreetMap via MapLibre) rendered as soft clay
@@ -19,15 +20,34 @@ import { MapLoader } from "@/components/map-loader";
 export type Site = { id: string; lat: number; lng: number; reachKm: number; label: string; sub?: string; online?: boolean };
 type LngLat = [number, number];
 
-const C = { paper: "#f1e8da", clay: "#fbf4ea", clayTop: "#fffdf8", road: "#ffffff", roadEdge: "#d8c9b2",
-  park: "#bfe2c3", water: "#8fcbe4", label: "#4a4560", coral: "#ef5b3a", signal: "#0e9f9a", sun: "#f5b83d", violet: "#6b4cf0" };
+const LIGHT = { paper: "#f1e8da", clay: "#fbf4ea", clayTop: "#fffdf8", road: "#ffffff", roadEdge: "#d8c9b2",
+  park: "#bfe2c3", water: "#8fcbe4", label: "#4a4560", coral: "#ef5b3a", signal: "#0e9f9a", sun: "#f5b83d", violet: "#6b4cf0", reach: 0.045 };
+// The same clay town after dark: buildings catch a little light, signal glows a touch brighter.
+const DARK: typeof LIGHT = { paper: "#1a1722", clay: "#2a2637", clayTop: "#433c58", road: "#4a4459", roadEdge: "#100e16",
+  park: "#1d3a2e", water: "#1a3b50", label: "#c0b8cb", coral: "#ef5b3a", signal: "#19c2bb", sun: "#f5b83d", violet: "#7458f5", reach: 0.07 };
+type Palette = typeof LIGHT;
+const C = LIGHT; // marker colours, the same in both themes
+
+/** Paint values that change with the theme, as [layer, property, value]. */
+function themed(P: Palette): [string, string, unknown][] {
+  return [
+    ["bg", "background-color", P.paper],
+    ["park", "fill-color", P.park], ["park2", "fill-color", P.park],
+    ["water", "fill-color", P.water], ["river", "line-color", P.water],
+    ["road-edge", "line-color", P.roadEdge], ["road", "line-color", P.road],
+    ["reach-fill", "fill-color", P.signal], ["reach-fill", "fill-opacity", P.reach], ["reach-edge", "line-color", P.signal], ["signal", "line-color", P.signal],
+    ["buildings", "fill-extrusion-color", ["interpolate", ["linear"], ["coalesce", ["get", "render_height"], 6], 0, P.clay, 30, P.clayTop]],
+    ["homes", "circle-stroke-color", P === DARK ? P.paper : "#ffffff"],
+    ["places", "text-color", P.label], ["places", "text-halo-color", P.paper],
+  ];
+}
 
 const TILES = "https://tiles.openfreemap.org/planet";
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 const GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";
 
-function clayStyle(): StyleSpecification {
-  return {
+function clayStyle(P: Palette): StyleSpecification {
+  const style: StyleSpecification = {
     version: 8,
     glyphs: GLYPHS,
     sources: {
@@ -71,6 +91,12 @@ function clayStyle(): StyleSpecification {
         paint: { "text-color": C.label, "text-halo-color": C.paper, "text-halo-width": 1.6 } },
     ],
   };
+  // apply the palette over the light defaults written above
+  for (const [id, prop, v] of themed(P)) {
+    const l = style.layers.find((x) => x.id === id) as { paint?: Record<string, unknown> } | undefined;
+    if (l) l.paint = { ...l.paint, [prop]: v };
+  }
+  return style;
 }
 
 // --- geometry helpers ------------------------------------------------------------------------------
@@ -136,7 +162,7 @@ function towerEl(site: Site, onClick?: (s: Site) => void) {
   const pulse = node("span", { position: "absolute", left: "50%", top: "13px", width: "40px", height: "40px", marginLeft: "-20px", marginTop: "-20px", borderRadius: "999px", background: C.coral, pointerEvents: "none" }, "site-pulse");
   const dot = node("span", { position: "relative", display: "flex", alignItems: "center", justifyContent: "center", width: "26px", height: "26px", borderRadius: "999px", border: "2px solid #fff", background: C.coral, boxShadow: "0 6px 14px -4px rgb(239 91 58 / 0.6)" }, "transition-transform group-hover:scale-110");
   dot.innerHTML = WIFI_SVG; // static markup, no user data
-  const name = node("span", { marginTop: "4px", whiteSpace: "nowrap", borderRadius: "6px", background: "rgb(255 255 255 / 0.95)", padding: "2px 6px", fontSize: "11px", fontWeight: "500", color: "#1e1a2b", boxShadow: "0 2px 6px rgb(30 26 43 / 0.12)" });
+  const name = node("span", { marginTop: "4px", whiteSpace: "nowrap", borderRadius: "6px", background: "var(--surface)", padding: "2px 6px", fontSize: "11px", fontWeight: "500", color: "var(--ink)", boxShadow: "0 2px 6px rgb(30 26 43 / 0.12)" });
   name.textContent = site.label;
   el.append(pulse, dot, name);
   if (onClick) el.addEventListener("click", () => onClick(site));
@@ -165,7 +191,7 @@ export function RegionMap({
   className?: string;
   label: string;
   /** Share of the box covered by page content (e.g. a headline), so the map centres in what is left. */
-  inset?: { bottom?: number; left?: number; narrowBottom?: number };
+  inset?: { bottom?: number; left?: number };
   /** Slowly orbit while nobody is touching it. */
   spin?: boolean;
   /** Fly here when it changes (e.g. after "use my location"). */
@@ -178,6 +204,7 @@ export function RegionMap({
   const [ready, setReady] = useState(false);
   const [drawn, setDrawn] = useState(false); // first frame with tiles on screen
   const [loaderGone, setLoaderGone] = useState(false);
+  const [theme] = useTheme();
   const live = useRef({ sites, onSiteClick });
   live.current = { sites, onSiteClick };
 
@@ -197,7 +224,7 @@ export function RegionMap({
       let map: MlMap;
       try {
         map = new ml.Map({
-          container: box.current, style: clayStyle(), center, zoom, pitch: 58, bearing: -18, maxPitch: 70,
+          container: box.current, style: clayStyle(currentTheme() === "dark" ? DARK : LIGHT), center, zoom, pitch: 58, bearing: -18, maxPitch: 70,
           attributionControl: { compact: true }, pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
           cooperativeGestures: false, dragRotate: true, touchPitch: false,
         });
@@ -210,8 +237,7 @@ export function RegionMap({
         const el = box.current;
         if (!el || !inset) return;
         const wide = el.clientWidth >= 1024;
-        const b = wide ? inset.bottom ?? 0 : inset.narrowBottom ?? (inset.bottom ?? 0) + 0.25;
-        map.setPadding({ top: 0, right: 0, bottom: el.clientHeight * Math.min(0.75, b), left: wide ? el.clientWidth * (inset.left ?? 0) : 0 });
+        map.setPadding({ top: 0, right: 0, bottom: el.clientHeight * Math.min(0.7, (inset.bottom ?? 0) + (wide ? 0 : 0.25)), left: wide ? el.clientWidth * (inset.left ?? 0) : 0 });
       };
       fit();
       map.on("resize", fit);
@@ -282,6 +308,13 @@ export function RegionMap({
     return () => { alive = false; };
   }, [sites, you, ready]);
 
+  // follow light/dark without rebuilding the map
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    for (const [id, prop, v] of themed(theme === "dark" ? DARK : LIGHT)) if (map.getLayer(id)) map.setPaintProperty(id, prop as Parameters<MlMap["setPaintProperty"]>[1], v as never);
+  }, [theme, ready]);
+
   useEffect(() => {
     if (focus && mapRef.current) mapRef.current.flyTo({ center: focus.center, zoom: focus.zoom ?? 13.6, pitch: 58, speed: 0.9, essential: true });
   }, [focus]);
@@ -289,7 +322,7 @@ export function RegionMap({
   if (failed) {
     return (
       <div className={className} role="img" aria-label={label}>
-        <div className="grid h-full place-items-center bg-[#f3ece2] p-6 text-center text-sm text-[#4a4560]">The map needs graphics acceleration, which is off on this device.</div>
+        <div className="grid h-full place-items-center bg-surface-2 p-6 text-center text-sm text-ink-2">The map needs graphics acceleration, which is off on this device.</div>
       </div>
     );
   }

@@ -50,11 +50,11 @@ export default function GuideEditor({ params }: { params: Promise<{ id: string }
 
   return (
     <div className="max-w-6xl">
-      <Link href="/platform/content" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white"><ArrowLeft size={15} /> Site content</Link>
+      <Link href="/platform/content" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink"><ArrowLeft size={15} /> Site content</Link>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold text-white">{isNew ? "New guide" : post.title}</h1>
+        <h1 className="text-2xl font-semibold text-ink">{isNew ? "New guide" : post.title}</h1>
         <div className="flex gap-2">
-          {!isNew && post.is_published && <a href={`/guides/${post.slug}`} target="_blank" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-3.5 text-sm text-white"><ExternalLink size={15} /> Open</a>}
+          {!isNew && post.is_published && <a href={`/guides/${post.slug}`} target="_blank" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-3.5 text-sm text-ink"><ExternalLink size={15} /> Open</a>}
           <Button variant="secondary" loading={busy} onClick={() => save(false)}>{post.is_published ? "Unpublish" : "Save draft"}</Button>
           <Button loading={busy} onClick={() => save(true)} disabled={post.title.length < 5 || post.summary.length < 10}>{post.is_published ? "Save" : "Publish"}</Button>
         </div>
@@ -65,7 +65,7 @@ export default function GuideEditor({ params }: { params: Promise<{ id: string }
           <div className="flex items-center gap-1 border-b border-line px-3 pt-2" role="tablist">
             {(["write", "preview"] as const).map((v) => (
               <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)}
-                className={cx("-mb-px border-b-2 px-3 py-2 text-sm", view === v ? "border-white text-white" : "border-transparent text-ink-2")}>{v === "write" ? "Write" : "Preview"}</button>
+                className={cx("-mb-px border-b-2 px-3 py-2 text-sm", view === v ? "border-ink text-ink" : "border-transparent text-ink-2")}>{v === "write" ? "Write" : "Preview"}</button>
             ))}
             <span className="ml-auto pb-2 text-xs text-muted">## heading · - list · 1. steps · **bold** · `code` · ``` block</span>
           </div>
@@ -73,7 +73,7 @@ export default function GuideEditor({ params }: { params: Promise<{ id: string }
             <textarea value={post.body} onChange={(e) => set("body")(e.target.value)} spellCheck
               className="min-h-[560px] flex-1 resize-y bg-transparent px-5 py-4 font-mono text-sm leading-relaxed text-ink focus:outline-none" aria-label="Guide text (Markdown)" />
           ) : (
-            <div className="min-h-[560px] px-6 py-4"><h2 className="text-2xl font-semibold text-white">{post.title || "Untitled"}</h2><p className="mt-2 text-ink-2">{post.summary}</p><Markdown source={post.body} /></div>
+            <div className="min-h-[560px] px-6 py-4"><h2 className="text-2xl font-semibold text-ink">{post.title || "Untitled"}</h2><p className="mt-2 text-ink-2">{post.summary}</p><Markdown source={post.body} /></div>
           )}
           {errors.body && <p className="px-5 pb-3 text-sm text-led-red">{errors.body}</p>}
         </section>
@@ -82,7 +82,7 @@ export default function GuideEditor({ params }: { params: Promise<{ id: string }
             <TextField label="Title" value={post.title} onChange={(e) => set("title")(e.target.value)} error={errors.title} />
             <label className="flex flex-col gap-1.5">
               <span className="text-sm font-medium text-ink">Summary</span>
-              <textarea rows={3} value={post.summary} onChange={(e) => set("summary")(e.target.value)} className="rounded-lg border border-line-strong bg-black px-3 py-2 text-sm text-ink focus:border-teal focus:outline-none" />
+              <textarea rows={3} value={post.summary} onChange={(e) => set("summary")(e.target.value)} className="rounded-lg border border-line-strong bg-page px-3 py-2 text-sm text-ink focus:border-teal focus:outline-none" />
               {errors.summary && <span className="text-sm text-led-red">{errors.summary}</span>}
             </label>
             <SelectField label="Type" value={post.category} onChange={(e) => set("category")(e.target.value)}>
@@ -92,7 +92,7 @@ export default function GuideEditor({ params }: { params: Promise<{ id: string }
             <TextField label="Web address" value={post.slug} onChange={(e) => set("slug")(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))}
               error={errors.slug} hint="Leave empty to make one from the title" placeholder="auto" />
           </section>
-          {!isNew && <button onClick={remove} className="self-start text-sm text-[#ffb9ae] hover:text-led-red">Delete guide</button>}
+          {!isNew && <button onClick={remove} className="self-start text-sm text-danger-ink hover:text-led-red">Delete guide</button>}
         </aside>
       </div>
     </div>

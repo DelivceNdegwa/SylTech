@@ -34,6 +34,45 @@
   --sidebar-active: #ffffff;
 
   --focus: #ffffff;
+  --danger-ink: #ffb9ae;
+  --warn-ink: #ffd9a0;
+}
+
+/*
+  Light mode for the dashboard: the same instrument, printed on paper. Greyscale stays greyscale;
+  the action colour flips to black. The 3D scenes stay dark screens (.dark-island) in both modes.
+*/
+html[data-theme="light"] {
+  --page: #f6f6f4;
+  --surface: #ffffff;
+  --surface-solid: #ffffff;
+  --surface-2: #efefec;
+  --ink: #0d0d0d;
+  --ink-2: #4f4f4f;
+  --muted: #747474;
+  --line: #e6e6e3;
+  --line-strong: #d3d3cf;
+  --teal: #0d0d0d;
+  --teal-hover: #2b2b2b;
+  --teal-ink: #ffffff;
+  --teal-soft: rgb(0 0 0 / 0.05);
+  --led-off: #cfcfcf;
+  --amber-soft: rgb(245 165 36 / 0.14);
+  --red-soft: rgb(240 68 56 / 0.1);
+  --sidebar: #fbfbfa;
+  --sidebar-ink: #5c5c5c;
+  --sidebar-active: #0d0d0d;
+  --focus: #0d0d0d;
+  --danger-ink: #b42318;
+  --warn-ink: #9a5b00;
+  color-scheme: light;
+}
+html[data-theme="light"] .crop { border-color: #b5b5b0; }
+html[data-theme="light"] ::selection { background: #0d0d0d; color: #fff; }
+.dark-island {
+  --page: #000000; --surface: #0d0d0d; --surface-2: #161616; --ink: #ffffff; --ink-2: #a6a6a6; --muted: #727272;
+  --line: #1e1e1e; --line-strong: #2e2e2e; --teal: #ffffff; --teal-ink: #000000; --led-off: #333333;
+  color: var(--ink);
 }
 
 /*
@@ -41,6 +80,7 @@
   re-valued for a light, lively world, plus colours that each mean one thing on the map.
 */
 .site {
+  --ml-paper: #f1e8da; --ml-road: #fbf4ea; --ml-road-edge: #d8c9b2; --ml-reach: #0e9f9a; --ml-road-main: #ffffff;
   --page: #fbf6ee;
   --surface: #ffffff;
   --surface-solid: #ffffff;
@@ -54,7 +94,7 @@
   --teal-hover: #35304a;
   --teal-ink: #fbf6ee;
   --teal-soft: rgb(30 26 43 / 0.05);
-  --focus: #17151f;
+  --focus: #6b4cf0;
   --coral: #ef5b3a;
   --signal: #0e9f9a;
   --sun: #f5b83d;
@@ -66,15 +106,41 @@
   color-scheme: light;
 }
 .site ::selection {
-  background: #f5b83d;
-  color: #17151f;
+  background: #6b4cf0;
+  color: #fff;
 }
 .site :focus-visible {
-  outline-color: #17151f;
+  outline-color: #6b4cf0;
 }
 html:has(.site) {
   background: #fbf6ee;
   color-scheme: light;
+}
+/* Public site after dark: the clay world at night. Same meanings, warm dark ground. */
+html[data-theme="dark"] .site {
+  --page: #15131c;
+  --surface: #1d1a26;
+  --surface-solid: #1d1a26;
+  --surface-2: #262230;
+  --ink: #f3ece2;
+  --ink-2: #c0b8cb;
+  --muted: #8f88a2;
+  --line: #2c2838;
+  --line-strong: #3b364a;
+  --teal: #f3ece2;
+  --teal-hover: #ffffff;
+  --teal-ink: #15131c;
+  --teal-soft: rgb(243 236 226 / 0.06);
+  --focus: #9b85ff;
+  --violet: #7458f5;
+  --violet-hover: #876ff7;
+  --clay: #1d1a26;
+  --ml-paper: #1a1722; --ml-road: #3a3548; --ml-road-edge: #100e16; --ml-reach: #19c2bb; --ml-road-main: #4a4459;
+  color-scheme: dark;
+}
+html[data-theme="dark"]:has(.site) {
+  background: #15131c;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -106,6 +172,8 @@ html:has(.site) {
   --color-sidebar: var(--sidebar);
   --color-sidebar-ink: var(--sidebar-ink);
   --color-sidebar-active: var(--sidebar-active);
+  --color-danger-ink: var(--danger-ink);
+  --color-warn-ink: var(--warn-ink);
   --font-sans: var(--font-instrument);
   --font-display: var(--font-instrument);
   --font-mono: var(--font-jetbrains);
@@ -123,6 +191,7 @@ html {
   background: var(--page);
   color: var(--ink);
   color-scheme: dark;
+  transition: background-color 0.25s ease;
 }
 
 body {
@@ -298,50 +367,11 @@ h2,
   .ml-ring { animation: none; }
 }
 
-/* ---- public site: "Estate gate" (DESIGN.md) --------------------------------------------------- */
-.site {
-  --limewash: #f2eadc;
-  --gate-green: #0f4d3a;
-  --gate-green-2: #0b3d2e;
-  --cobalt: #1f3fae;
-  --cobalt-2: #18338f;
-  --oxide: #7a2318;
-  --oxide-2: #631b12;
-  --stencil-white: #fbf7ee;
-  --rail: #17151f;
-}
-@theme inline {
-  --color-limewash: var(--limewash);
-  --color-gate-green: var(--gate-green);
-  --color-cobalt: var(--cobalt);
-  --color-oxide: var(--oxide);
-  --color-stencil-white: var(--stencil-white);
-  --color-rail: var(--rail);
-  --font-stencil: var(--font-stencil);
-}
-/* stencilled caps: the gate's painted lettering */
-.stencil { font-family: var(--font-stencil), var(--font-instrument), sans-serif; font-weight: 800; text-transform: uppercase; letter-spacing: 0.005em; line-height: 0.88; text-wrap: balance; }
-/* a painted steel leaf: flat enamel, nothing faked */
-.sheet { background-color: var(--field); }
-.sheet-green { --field: var(--gate-green); --frame: var(--gate-green-2); }
-.sheet-cobalt { --field: var(--cobalt); --frame: var(--cobalt-2); }
-.sheet-oxide { --field: var(--oxide); --frame: var(--oxide-2); }
-/* the welded frame around a leaf */
-.leaf-frame { box-shadow: inset 0 0 0 10px var(--frame), inset 0 0 0 11px rgb(255 255 255 / 0.08); }
-/* painted plates: the page's buttons */
-.plate { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; white-space: nowrap; height: 3.25rem; padding: 0 1.4rem; border-radius: 6px;
-  font-family: var(--font-stencil), sans-serif; font-weight: 800; font-size: 1.3rem; letter-spacing: 0.04em; text-transform: uppercase;
-  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s; }
-.plate:hover { transform: translateY(-2px); box-shadow: 0 10px 18px -10px rgb(23 21 31 / 0.55); }
-.plate:active { transform: translateY(0); box-shadow: none; }
-.plate:disabled { opacity: 0.6; transform: none; box-shadow: none; }
-.plate-sun { background: var(--sun); color: var(--rail); }
-.plate-sun:hover { background: #f7c45c; }
-.plate-white { background: var(--stencil-white); color: var(--rail); }
-.plate-ink { background: var(--rail); color: var(--stencil-white); }
-.site input[type="range"] { accent-color: var(--rail); }
-.site .tabular { font-variant-numeric: tabular-nums; }
-html:has(.site) { scrollbar-color: #8f846f var(--limewash); }
-/* the floating nav sits over the hero map: keep the map's zoom buttons clear of it */
-.hero-map .maplibregl-ctrl-top-right { top: 4.25rem; }
-@media (max-width: 1023px) { .hero-map .maplibregl-ctrl-top-right { top: 0; } }
+/* Map controls: clear of the floating nav on the hero, and in the page's colours. */
+.hero-map .maplibregl-ctrl-top-right { top: 4.5rem; }
+.site .maplibregl-ctrl-group { background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
+.site .maplibregl-ctrl-group button + button { border-top-color: var(--line); }
+.site .maplibregl-ctrl-attrib.maplibregl-compact { background: var(--surface); color: var(--ink-2); }
+.site .maplibregl-ctrl-attrib a { color: var(--ink-2); }
+html[data-theme="dark"] .site .maplibregl-ctrl-icon,
+html[data-theme="dark"] .site .maplibregl-ctrl-attrib-button { filter: invert(1) hue-rotate(180deg); }

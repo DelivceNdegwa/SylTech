@@ -19,8 +19,8 @@ export default function PlatformInvoicePage({ params }: { params: Promise<{ id: 
   if (!data) return <Spinner label="Loading invoice" />;
   return (
     <div className="max-w-5xl">
-      <Link href="/platform/billing" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white"><ArrowLeft size={15} /> Billing</Link>
-      <h1 className="mb-5 text-2xl font-semibold text-white">{data.isp.name} · {monthName(data.period_start)}</h1>
+      <Link href="/platform/billing" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink"><ArrowLeft size={15} /> Billing</Link>
+      <h1 className="mb-5 text-2xl font-semibold text-ink">{data.isp.name} · {monthName(data.period_start)}</h1>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex flex-col gap-4">
           {reversing !== null && <ReverseForm entryId={reversing} onDone={(d) => { setReversing(null); changed(d); }} onCancel={() => setReversing(null)} />}
@@ -106,7 +106,7 @@ function ReverseForm({ entryId, onDone, onCancel }: { entryId: number; onDone: (
   }
   return (
     <section className="panel flex flex-col gap-3 border-led-amber/50! px-5 py-4">
-      <h3 className="font-medium text-white">Reverse this payment</h3>
+      <h3 className="font-medium text-ink">Reverse this payment</h3>
       <p className="text-sm text-ink-2">The amount comes off what&rsquo;s been paid and the invoice goes back to owing it. Use when money bounced or was refunded.</p>
       {err && <Alert>{err}</Alert>}
       <TextField label="Reason (required)" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. M-Pesa reversal ref QK12…" autoFocus />

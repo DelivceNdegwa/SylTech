@@ -47,7 +47,7 @@ export default function NewRouterPage() {
 
   return (
     <div className="max-w-2xl">
-      <Link href="/routers" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white">
+      <Link href="/routers" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink">
         <ArrowLeft size={15} /> Routers
       </Link>
       <PageHeader title="Add a router" description="Name it the way your team talks about it. Next, you'll get a script to paste into the router." />
@@ -72,7 +72,7 @@ export default function NewRouterPage() {
                 )}>
                 <input type="radio" name="mode" value={m.value} checked={mode === m.value}
                   onChange={() => setMode(m.value)} className="sr-only" />
-                <span className="block font-medium text-white">{m.title}</span>
+                <span className="block font-medium text-ink">{m.title}</span>
                 <span className="mt-1 block text-sm text-ink-2">{m.body}</span>
               </label>
             ))}

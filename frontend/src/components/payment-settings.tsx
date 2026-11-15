@@ -88,15 +88,15 @@ export function PaymentSettings({ base, who, canEdit }: { base: string; who: "is
           return (
             <button key={g} role="tab" aria-selected={shown === g} onClick={() => setOpen(g)}
               className={cx("panel flex flex-col items-start gap-2 px-5 py-4 text-left transition-colors",
-                shown === g ? "border-white/60!" : "hover:border-white/25")}>
+                shown === g ? "border-ink/60!" : "hover:border-ink/25")}>
               <span className="flex w-full items-center justify-between gap-3">
-                <span className="font-medium text-white">{GATEWAYS[g].name}</span>
+                <span className="font-medium text-ink">{GATEWAYS[g].name}</span>
                 <span className={cx("label-mono", inUse ? "text-led-green" : c.ready ? "text-ink-2" : "text-muted")}>
                   {inUse ? "in use" : c.ready ? "ready" : c.configured ? "incomplete" : "not set up"}
                 </span>
               </span>
               <span className="text-sm text-muted">{GATEWAYS[g].blurb}</span>
-              {dev && <span className="rounded border border-led-amber/40 bg-amber-soft px-1.5 py-0.5 font-mono text-[11px] text-led-amber">TEST MODE · prompts charge KES {data.modes[g].charge}</span>}
+              {dev && <span className="rounded border border-led-amber/40 bg-amber-soft px-1.5 py-0.5 font-mono text-[11px] text-warn-ink">TEST MODE · prompts charge KES {data.modes[g].charge}</span>}
             </button>
           );
         })}
@@ -181,7 +181,7 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
             )}
           </div>
           {gateway === "mpesa" && env === "sandbox" && canEdit && (
-            <button type="button" className="self-start text-sm text-ink-2 underline decoration-dotted underline-offset-4 hover:text-white"
+            <button type="button" className="self-start text-sm text-ink-2 underline decoration-dotted underline-offset-4 hover:text-ink"
               onClick={() => { setShortcode(SANDBOX.shortcode); setKind("paybill"); setKeys((k) => ({ ...k, passkey: SANDBOX.passkey })); setReplacing(true); }}>
               Fill in Safaricom&rsquo;s public sandbox shortcode and passkey
             </button>
@@ -225,7 +225,7 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
                 ))}
               </div>
               {sealed && !envChanged && (
-                <button type="button" className="self-start text-sm text-ink-2 hover:text-white" onClick={() => { setReplacing(false); setKeys(emptyKeys(gateway)); }}>
+                <button type="button" className="self-start text-sm text-ink-2 hover:text-ink" onClick={() => { setReplacing(false); setKeys(emptyKeys(gateway)); }}>
                   Keep the sealed keys
                 </button>
               )}
@@ -251,7 +251,7 @@ function Step({ n, title, body, children }: { n: number; title: string; body: st
     <section className="flex flex-col gap-4 border-b border-line px-6 py-6 last:border-b-0 sm:flex-row sm:gap-8">
       <div className="sm:w-60 sm:shrink-0">
         <p className="label-mono">Step {n}</p>
-        <h3 className="mt-1 font-medium text-white">{title}</h3>
+        <h3 className="mt-1 font-medium text-ink">{title}</h3>
         <p className="mt-1 text-sm text-muted">{body}</p>
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-4">{children}</div>
@@ -296,7 +296,7 @@ function SealedVault({ cfg, names, canEdit, onReplace }: { cfg: Config; names: s
               <Lock size={15} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block text-sm text-white">{SECRET_LABEL[k]}</span>
+              <span className="block text-sm text-ink">{SECRET_LABEL[k]}</span>
               <span className="sealed-dots block font-mono text-xs tracking-[0.3em] text-muted" style={{ animationDelay: `${i * 180}ms` }} aria-hidden>
                 ••••••••••••••••
               </span>
@@ -335,15 +335,15 @@ function RevealOnce({ values, onDone }: { values: Record<string, string>; onDone
       <div className="flex items-start gap-3">
         <TriangleAlert size={20} className="mt-0.5 shrink-0 text-led-amber" />
         <div className="min-w-0 flex-1">
-          <h3 id="reveal-title" className="font-medium text-white">Save these keys somewhere secure now</h3>
+          <h3 id="reveal-title" className="font-medium text-ink">Save these keys somewhere secure now</h3>
           <p className="mt-1 text-sm text-ink-2">
             They are sealed and won&rsquo;t be shown again, by Syltech or anyone else. Keep them in a password manager. If they&rsquo;re lost, create new ones on the Safaricom portal and replace them here.
           </p>
           <ul className="mt-4 flex flex-col gap-2">
             {entries.map(([k, v]) => (
-              <li key={k} className="flex items-center gap-3 rounded-md border border-line bg-black px-3 py-2">
+              <li key={k} className="flex items-center gap-3 rounded-md border border-line bg-page px-3 py-2">
                 <span className="w-32 shrink-0 text-sm text-muted">{SECRET_LABEL[k]}</span>
-                <code className="min-w-0 flex-1 truncate font-mono text-sm text-white select-all">{v}</code>
+                <code className="min-w-0 flex-1 truncate font-mono text-sm text-ink select-all">{v}</code>
                 <Button type="button" variant="ghost" className="h-8 px-2" onClick={() => copy(k, v)} aria-label={`Copy ${SECRET_LABEL[k]}`}>
                   {copied === k ? <Check size={15} className="text-led-green" /> : <Copy size={15} />}
                 </Button>
@@ -422,7 +422,7 @@ function TestPanel({ cfg, base, gateway, canEdit, onTested, mode }: {
             <RefreshCw size={15} /> Test connection
           </Button>
           {cfg.last_test_at && (
-            <span className={cx("inline-flex items-center gap-1.5 text-sm", cfg.last_test_ok ? "text-led-green" : "text-[#ffb9ae]")}>
+            <span className={cx("inline-flex items-center gap-1.5 text-sm", cfg.last_test_ok ? "text-led-green" : "text-danger-ink")}>
               {cfg.last_test_ok ? <CheckCircle2 size={15} /> : <XCircle size={15} />}
               {cfg.last_test_message} <span className="text-muted">({timeAgo(cfg.last_test_at)})</span>
             </span>
@@ -461,7 +461,7 @@ function PromptProgress({ tx }: { tx: Tx }) {
           const failed = i === 2 && tx.status === "failed";
           const active = i === at && !done && !failed;
           return (
-            <li key={s.key} className={cx("inline-flex items-center gap-2 text-sm", done ? "text-white" : failed ? "text-[#ffb9ae]" : active ? "text-ink" : "text-muted")}>
+            <li key={s.key} className={cx("inline-flex items-center gap-2 text-sm", done ? "text-ink" : failed ? "text-danger-ink" : active ? "text-ink" : "text-muted")}>
               {done ? <CheckCircle2 size={16} className="text-led-green" /> : failed ? <XCircle size={16} /> : active ? (
                 <span className="size-4 animate-spin rounded-full border-2 border-led-amber border-r-transparent" />
               ) : <span className="size-4 rounded-full border border-line-strong" />}
@@ -471,7 +471,7 @@ function PromptProgress({ tx }: { tx: Tx }) {
         })}
       </ol>
       {tx.status === "paid" && <p className="mt-3 text-sm text-led-green">Received KES {Number(tx.charged_amount ?? tx.amount)} · receipt <span className="font-mono">{tx.receipt}</span></p>}
-      {tx.status === "failed" && <p className="mt-3 text-sm text-[#ffb9ae]">{tx.failure_reason}</p>}
+      {tx.status === "failed" && <p className="mt-3 text-sm text-danger-ink">{tx.failure_reason}</p>}
     </div>
   );
 }

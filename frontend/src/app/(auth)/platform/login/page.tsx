@@ -49,7 +49,7 @@ export default function PlatformLoginPage() {
       <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-12">
         <div className="panel px-7 py-8">
           <p className="label-mono flex items-center gap-2"><ShieldCheck size={14} aria-hidden /> Syltech staff only</p>
-          <h1 className="mt-3 text-3xl font-semibold text-white">Platform console</h1>
+          <h1 className="mt-3 text-3xl font-semibold text-ink">Platform console</h1>
           <p className="mt-2 text-ink-2">ISPs, tariff and platform statistics. Sessions end when you close the browser.</p>
           <Suspense>
             <PlatformLoginForm />
@@ -57,7 +57,7 @@ export default function PlatformLoginPage() {
         </div>
         <p className="mt-6 text-center text-sm text-muted">
           Running an ISP?{" "}
-          <Link href="/login" className="text-ink-2 underline-offset-4 hover:text-white hover:underline">Sign in to your dashboard</Link>
+          <Link href="/login" className="text-ink-2 underline-offset-4 hover:text-ink hover:underline">Sign in to your dashboard</Link>
         </p>
       </div>
     </div>

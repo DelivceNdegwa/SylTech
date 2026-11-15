@@ -25,7 +25,7 @@ export default function GuidePage({ params }: { params: Promise<{ slug: string }
   const headings = post ? [...post.body.matchAll(/^#{2,3}\s+(.+)$/gm)].map((m) => ({ text: m[1], id: m[1].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") })) : [];
   return (
     <div className="site min-h-dvh">
-      <div className="fixed inset-x-0 top-0 z-50 h-0.5 bg-white transition-[width]" style={{ width: `${progress * 100}%` }} aria-hidden />
+      <div className="fixed inset-x-0 top-0 z-50 h-0.5 bg-violet transition-[width]" style={{ width: `${progress * 100}%` }} aria-hidden />
       <SiteNav />
       <main className="mx-auto max-w-6xl px-4 py-12">
         <Link href="/guides" className="inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink"><ArrowLeft size={15} /> All guides</Link>

@@ -51,13 +51,13 @@ export function SyncStrip() {
                   : { led: "amber" as const, text: "Updating…" };
           return (
             <li key={r.router_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-              <Link href={`/routers/${r.router_id}`} className="w-full font-medium text-white hover:text-teal sm:w-auto sm:min-w-36">{r.name}</Link>
-              <span className={cx("min-w-0 flex-1", r.state === "error" && "[&_span]:text-[#ffb9ae]")}>
+              <Link href={`/routers/${r.router_id}`} className="w-full font-medium text-ink hover:text-teal sm:w-auto sm:min-w-36">{r.name}</Link>
+              <span className={cx("min-w-0 flex-1", r.state === "error" && "[&_span]:text-danger-ink")}>
                 <Led color={led} blink={led === "amber"}>{text}</Led>
               </span>
               {!offline && r.state !== "pending" && (
                 <button onClick={() => syncNow(r.router_id)} disabled={busy === r.router_id}
-                  className="inline-flex items-center gap-1.5 text-ink-2 hover:text-white disabled:opacity-50">
+                  className="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink disabled:opacity-50">
                   <RefreshCw size={13} className={busy === r.router_id ? "animate-spin" : undefined} /> Check again
                 </button>
               )}

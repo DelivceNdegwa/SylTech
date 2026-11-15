@@ -35,7 +35,7 @@ export default function FindProviderPage() {
         <ul className="mt-3 flex flex-col gap-1.5" aria-live="polite">
           {results?.map((p) => (
             <li key={p.slug}>
-              <Link href={`/portal/${p.slug}`} className="group flex items-center justify-between rounded-xl border border-line bg-surface px-5 py-4 hover:border-white/40">
+              <Link href={`/portal/${p.slug}`} className="group flex items-center justify-between rounded-xl border border-line bg-surface px-5 py-4 hover:border-ink/30">
                 <span className="font-medium text-ink">{p.name}</span>
                 <ArrowRight size={18} className="text-ink-2 transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
               </Link>

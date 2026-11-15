@@ -72,7 +72,7 @@ export default function SignupPage() {
       <section className="flex flex-col px-5 py-8 sm:px-10 lg:px-16">
         <Logo />
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">
-          <h1 className="text-3xl font-semibold leading-[1.1] text-white">Set up your ISP</h1>
+          <h1 className="text-3xl font-semibold leading-[1.1] text-ink">Set up your ISP</h1>
           <p className="mt-3 text-ink-2">
             Create a workspace for your business. You can add your MikroTik routers as soon as you&rsquo;re in.
           </p>
@@ -115,7 +115,7 @@ export default function SignupPage() {
         {tier ? (
           <div className="relative max-w-sm">
             <p className="text-sm text-sidebar-ink/80">Pay for what you serve</p>
-            <h2 className="mt-1 text-3xl font-semibold tracking-tight text-white">
+            <h2 className="mt-1 text-3xl font-semibold tracking-tight text-ink">
               {bands.length && !Number(bands[0].per_subscriber) ? `From ${money(bands[0].monthly_fee, bands[0].currency)} a month` : bands.length ? "Priced per subscriber" : price === "Free" ? "No monthly fee" : price}
             </h2>
             <p className="mt-3">No limit on subscribers. Your monthly fee follows how many active customers you have: PPPoE and hotspot are priced separately, and a type you don&rsquo;t sell costs nothing.</p>
@@ -127,19 +127,19 @@ export default function SignupPage() {
                 </thead>
                 <tbody>
                   {tariff[k].map((b) => (
-                    <tr key={b.start} className="border-t border-white/10">
-                      <td className="py-2 font-mono text-white">{bandLabel(b)}</td>
-                      <td className="py-2 text-right font-mono text-white">{feeText(b, b.currency)}</td>
+                    <tr key={b.start} className="border-t border-ink/10">
+                      <td className="py-2 font-mono text-ink">{bandLabel(b)}</td>
+                      <td className="py-2 text-right font-mono text-ink">{feeText(b, b.currency)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             ))}
             <ul className="mt-6 space-y-3 text-[0.95rem]">
-              <li className="text-white">{limitText(tier.max_routers, "MikroTik router", "MikroTik routers")}</li>
-              <li className="text-white">{limitText(tier.max_staff, "team member", "team members")}</li>
+              <li className="text-ink">{limitText(tier.max_routers, "MikroTik router", "MikroTik routers")}</li>
+              <li className="text-ink">{limitText(tier.max_staff, "team member", "team members")}</li>
             </ul>
-            <ul className="mt-6 space-y-2.5 border-t border-white/10 pt-6 text-sm">
+            <ul className="mt-6 space-y-2.5 border-t border-ink/10 pt-6 text-sm">
               {Object.entries(FEATURE_LABELS).map(([key, label]) => {
                 const on = !!tier.features?.[key];
                 return (
@@ -154,7 +154,7 @@ export default function SignupPage() {
             <p className="mt-8 text-sm text-sidebar-ink/70">Upgrade any time as your network grows.</p>
           </div>
         ) : (
-          <p className="relative max-w-sm text-lg text-white">Routers, subscribers and M-Pesa payments for your ISP, in one place.</p>
+          <p className="relative max-w-sm text-lg text-ink">Routers, subscribers and M-Pesa payments for your ISP, in one place.</p>
         )}
       </aside>
     </div>
@@ -167,7 +167,7 @@ function SignalBackdrop() {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-56 items-end justify-between gap-2 px-8 opacity-[0.06]" aria-hidden>
       {Array.from({ length: cols }, (_, i) => (
-        <span key={i} className="w-full rounded-t-sm bg-white" style={{ height: `${20 + ((i * 37) % 80)}%` }} />
+        <span key={i} className="w-full rounded-t-sm bg-ink" style={{ height: `${20 + ((i * 37) % 80)}%` }} />
       ))}
     </div>
   );

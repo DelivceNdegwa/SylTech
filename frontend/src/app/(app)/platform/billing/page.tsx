@@ -56,7 +56,7 @@ export default function ReceivablesPage() {
         <div className="flex flex-wrap gap-1.5">
           {FILTERS.map((f) => (
             <button key={f.v} onClick={() => { setFilter(f.v); setPage(1); }} aria-pressed={filter === f.v}
-              className={cx("h-8 rounded-full border px-3 text-sm", filter === f.v ? "border-white bg-white text-black" : "border-line-strong text-ink-2 hover:text-white")}>
+              className={cx("h-8 rounded-full border px-3 text-sm", filter === f.v ? "border-ink bg-ink text-page" : "border-line-strong text-ink-2 hover:text-ink")}>
               {f.l}{f.v === "failed" && s?.failed_count ? ` · ${s.failed_count}` : ""}
             </button>
           ))}
@@ -65,7 +65,7 @@ export default function ReceivablesPage() {
           <span className="sr-only">Search</span>
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="ISP or invoice number"
-            className="h-9 w-full rounded-lg border border-line-strong bg-black pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none" />
+            className="h-9 w-full rounded-lg border border-line-strong bg-page pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none" />
         </label>
       </div>
       {!data ? <Spinner label="Loading invoices" /> : data.items.length === 0 ? (
@@ -82,7 +82,7 @@ export default function ReceivablesPage() {
               <tbody className="divide-y divide-line">
                 {data.items.map((i) => (
                   <tr key={i.id} className="hover:bg-teal-soft/40">
-                    <td className="px-5 py-3.5"><Link href={`/platform/billing/${i.id}`} className="font-medium text-white hover:text-teal">{i.isp.name}</Link><div className="font-mono text-xs text-muted">{i.number}</div></td>
+                    <td className="px-5 py-3.5"><Link href={`/platform/billing/${i.id}`} className="font-medium text-ink hover:text-teal">{i.isp.name}</Link><div className="font-mono text-xs text-muted">{i.number}</div></td>
                     <td className="px-5 py-3.5 text-ink-2">{monthName(i.period_start)}<div className="text-xs text-muted">due {day(i.due_date)}</div></td>
                     <td className="px-5 py-3.5 text-ink-2">{i.pppoe_count} PPPoE · {i.hotspot_count} hotspot</td>
                     <td className="px-5 py-3.5 font-mono text-ink">{money(i.amount)}</td>
@@ -113,7 +113,7 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub: 
   return (
     <div className="panel px-5 py-4">
       <p className="label-mono">{label}</p>
-      <p className={cx("readout mt-2 text-2xl", tone === "red" ? "text-led-red" : "text-white")}>{value}</p>
+      <p className={cx("readout mt-2 text-2xl", tone === "red" ? "text-led-red" : "text-ink")}>{value}</p>
       <p className="mt-1 text-xs text-muted">{sub}</p>
     </div>
   );

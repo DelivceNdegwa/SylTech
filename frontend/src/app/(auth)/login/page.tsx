@@ -62,7 +62,7 @@ export default function LoginPage() {
       <Logo />
       <div className="mx-auto flex w-full max-w-sm flex-1 flex-col justify-center py-12">
         <div className="panel px-7 py-8">
-        <h1 className="text-3xl font-semibold text-white">Sign in</h1>
+        <h1 className="text-3xl font-semibold text-ink">Sign in</h1>
         <p className="mt-2 text-ink-2">Manage your routers, subscribers and payments.</p>
         <Suspense>
           <LoginForm />

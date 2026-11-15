@@ -68,7 +68,7 @@ function Overview() {
     <div className="flex flex-col gap-1.5">
       {/* status bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 pb-3">
-        <h1 className="font-mono text-[0.95rem] font-medium tracking-tight text-white">
+        <h1 className="font-mono text-[0.95rem] font-medium tracking-tight text-ink">
           {isp.name.toUpperCase()} <span className="text-muted">/</span> Network overview
         </h1>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs text-muted">
@@ -86,12 +86,12 @@ function Overview() {
             const mode = view ?? (routers.length > 1 ? "fleet" : "router");
             const fs = focus ? statsOf(focus) : null;
             return (
-              <div className="relative min-h-[380px] flex-1 overflow-hidden rounded-t-[6px] bg-[radial-gradient(ellipse_at_50%_62%,#292929_0%,#0b0b0b_62%)] sm:min-h-[440px]">
+              <div className="dark-island relative min-h-[380px] flex-1 overflow-hidden rounded-t-[6px] bg-[radial-gradient(ellipse_at_50%_62%,#292929_0%,#0b0b0b_62%)] sm:min-h-[440px]">
                 {routers.length > 1 && (
                   <div className="absolute bottom-5 right-6 z-10 flex rounded-[5px] border border-line-strong bg-black/70 p-0.5 font-mono text-[0.7rem]" role="tablist" aria-label="View">
                     {(["fleet", "router"] as const).map((m) => (
                       <button key={m} role="tab" aria-selected={mode === m} onClick={() => setView(m)}
-                        className={cx("rounded-[4px] px-3 py-1", mode === m ? "bg-white text-black" : "text-ink-2 hover:text-white")}>
+                        className={cx("rounded-[4px] px-3 py-1", mode === m ? "bg-ink text-page" : "text-ink-2 hover:text-ink")}>
                         {m === "fleet" ? `Fleet · ${routers.length}` : "Router"}
                       </button>
                     ))}
@@ -111,14 +111,14 @@ function Overview() {
                       label={focus ? `${focus.name}: ${STATUS_LABEL[focus.status]}, ${fs?.clients.total ?? 0} clients` : "No router connected yet"}
                     />
                     <Crops />
-                    <div className="pointer-events-none absolute left-11 top-6 font-mono text-[0.7rem] leading-[1.75] text-[#9a9a9a]">
-                      <h2 id="hero-h" className="font-mono text-[0.7rem] font-normal tracking-normal text-[#9a9a9a]">
+                    <div className="pointer-events-none absolute left-11 top-6 font-mono text-[0.7rem] leading-[1.75] text-ink-2">
+                      <h2 id="hero-h" className="font-mono text-[0.7rem] font-normal tracking-normal text-ink-2">
                         UNIT {focus ? (focus.identity || focus.name).toUpperCase() : "—"}
                       </h2>
                       <div>MODEL {focus ? shortModel(focus) || "—" : "—"}</div>
                       <div>ROS {focus?.ros_version.replace(/\s*\(.*\)/, "") || "—"}</div>
                     </div>
-                    <div className="pointer-events-none absolute right-11 top-6 text-right font-mono text-[0.7rem] leading-[1.75] text-[#9a9a9a]">
+                    <div className="pointer-events-none absolute right-11 top-6 text-right font-mono text-[0.7rem] leading-[1.75] text-ink-2">
                       <div>CLIENTS {fs?.clients.total ?? "—"}</div>
                       <div>CONNECTIONS {fs ? fs.connections.toLocaleString() : "—"}</div>
                       <div className={fs?.errorsDelta ? "text-led-red" : undefined}>NEW ERRORS {fs?.errorsDelta ?? "—"}</div>
@@ -128,7 +128,7 @@ function Overview() {
                         {routers.slice(0, 6).map((r) => (
                           <button key={r.id} onClick={() => setFocusId(r.id)} aria-pressed={r.id === focus.id}
                             className={cx("flex items-center gap-2 rounded-[4px] border px-2.5 py-1 font-mono text-[0.7rem] transition-colors",
-                              r.id === focus.id ? "border-white bg-white text-black" : "border-line-strong bg-black/60 text-ink-2 hover:text-white")}>
+                              r.id === focus.id ? "border-ink bg-ink text-page" : "border-line-strong bg-black/60 text-ink-2 hover:text-ink")}>
                             <span className={cx("size-1.5 rounded-full", { green: "bg-led-green", amber: "bg-led-amber", red: "bg-led-red", off: "bg-led-off" }[STATUS_LED[r.status]])} />
                             {r.name}
                           </button>
@@ -137,7 +137,7 @@ function Overview() {
                     ) : (
                       data && (
                         <div className="absolute inset-x-0 bottom-8 flex justify-center">
-                          <Link href="/routers/new" className="rounded-[4px] bg-white px-4 py-2 text-sm font-semibold text-black hover:bg-teal-hover">
+                          <Link href="/routers/new" className="rounded-[4px] bg-ink px-4 py-2 text-sm font-semibold text-page hover:bg-teal-hover">
                             Connect your first router
                           </Link>
                         </div>
@@ -156,7 +156,7 @@ function Overview() {
                 const part = isp.billing[k];
                 return (
                   <div key={k} className="flex items-baseline justify-between gap-3">
-                    <dt className="text-ink-2">{k === "pppoe" ? "PPPoE" : "Hotspot"} <span className="font-mono text-white">{part.subscribers.toLocaleString()}</span>
+                    <dt className="text-ink-2">{k === "pppoe" ? "PPPoE" : "Hotspot"} <span className="font-mono text-ink">{part.subscribers.toLocaleString()}</span>
                       {part.band && <span className="text-muted"> · band {bandLabel(part.band)}</span>}</dt>
                     <dd className="font-mono text-ink-2">{money(part.fee, isp.billing.currency)}</dd>
                   </div>
@@ -165,7 +165,7 @@ function Overview() {
             </dl>
             <div className="mt-4 flex items-baseline justify-between gap-3 border-t border-line pt-3">
               <span className="label-mono">Your Syltech fee</span>
-              <span className="font-mono text-sm text-white">
+              <span className="font-mono text-sm text-ink">
                 {`${money(isp.billing.monthly_fee, isp.billing.currency)} / month`}
               </span>
             </div>
@@ -177,9 +177,9 @@ function Overview() {
           <TileHead id="fleet-h" title="Fleet health" note="live · every minute" />
           <div className="mt-3"><Readout value={`${online}/${total}`} unit="routers online" size="lg" /></div>
           <dl className="mt-5 grid grid-cols-3 gap-3 border-t border-line pt-4">
-            <div><dt className="label-mono">avg CPU</dt><dd className="readout mt-1 text-xl text-white">{avgCpu === null ? "—" : `${avgCpu}%`}</dd></div>
-            <div><dt className="label-mono">avg memory</dt><dd className="readout mt-1 text-xl text-white">{avgMem === null ? "—" : `${avgMem}%`}</dd></div>
-            <div><dt className="label-mono">down</dt><dd className={cx("readout mt-1 text-xl", down ? "text-led-red" : "text-white")}>{down}</dd></div>
+            <div><dt className="label-mono">avg CPU</dt><dd className="readout mt-1 text-xl text-ink">{avgCpu === null ? "—" : `${avgCpu}%`}</dd></div>
+            <div><dt className="label-mono">avg memory</dt><dd className="readout mt-1 text-xl text-ink">{avgMem === null ? "—" : `${avgMem}%`}</dd></div>
+            <div><dt className="label-mono">down</dt><dd className={cx("readout mt-1 text-xl", down ? "text-led-red" : "text-ink")}>{down}</dd></div>
           </dl>
           {live.length > 0 && (
             <div className="mt-5 space-y-2.5">
@@ -204,8 +204,8 @@ function Overview() {
             <ul className="mt-2 divide-y divide-line">
               {routers.slice(0, 6).map((r) => (
                 <li key={r.id}>
-                  <Link href={`/routers/${r.id}`} className="flex items-center justify-between gap-3 py-2.5 font-mono text-[0.8rem] hover:text-white">
-                    <Led color={STATUS_LED[r.status]} blink={r.status === "connecting"}><span className="font-mono text-[0.8rem] text-white">{r.name}</span></Led>
+                  <Link href={`/routers/${r.id}`} className="flex items-center justify-between gap-3 py-2.5 font-mono text-[0.8rem] hover:text-ink">
+                    <Led color={STATUS_LED[r.status]} blink={r.status === "connecting"}><span className="font-mono text-[0.8rem] text-ink">{r.name}</span></Led>
                     <span className="text-muted">{r.vpn_ip} · {r.status === "online" ? timeAgo(r.last_handshake_at) : STATUS_LABEL[r.status].toLowerCase()}</span>
                   </Link>
                 </li>
@@ -233,12 +233,12 @@ function Overview() {
             <li key={s.title}>
               <Link href={s.href}
                 className={cx("block h-full rounded-[6px] border px-4 py-4 transition-colors",
-                  cur ? "border-white bg-white text-black" : "border-line bg-surface hover:border-line-strong")}>
-                <span className={cx("font-mono text-xs", cur ? "text-[#666]" : "text-muted")}>{String(i + 1).padStart(2, "0")}</span>
-                <span className={cx("mt-1.5 block font-medium", s.done ? "text-muted line-through" : cur ? "text-black" : "text-white")}>
+                  cur ? "border-ink bg-ink text-page" : "border-line bg-surface hover:border-line-strong")}>
+                <span className={cx("font-mono text-xs", cur ? "text-muted" : "text-muted")}>{String(i + 1).padStart(2, "0")}</span>
+                <span className={cx("mt-1.5 block font-medium", s.done ? "text-muted line-through" : cur ? "text-page" : "text-ink")}>
                   {s.title}{s.done && <span className="sr-only"> (done)</span>}
                 </span>
-                <span className={cx("mt-0.5 block font-mono text-xs", cur ? "text-[#555]" : "text-muted")}>{s.done ? "Done" : s.body}</span>
+                <span className={cx("mt-0.5 block font-mono text-xs", cur ? "text-muted" : "text-muted")}>{s.done ? "Done" : s.body}</span>
               </Link>
             </li>
           );

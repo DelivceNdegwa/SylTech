@@ -57,17 +57,17 @@ export default function PaymentsPage() {
         <div className="mb-4"><Alert tone="amber">{s.undelivered} paid payment{s.undelivered === 1 ? "" : "s"} couldn&rsquo;t switch the package on automatically. Syltech keeps retrying; check the rows marked below.</Alert></div>
       )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-lg border border-line-strong bg-black p-1" role="tablist" aria-label="Status">
+        <div className="inline-flex rounded-lg border border-line-strong bg-page p-1" role="tablist" aria-label="Status">
           {FILTERS.map((f) => (
             <button key={f.v} role="tab" aria-selected={status === f.v} onClick={() => { setStatus(f.v); setPage(1); }}
-              className={cx("h-8 rounded-md px-3.5 text-sm", status === f.v ? "bg-white font-medium text-black" : "text-ink-2 hover:text-white")}>{f.l}</button>
+              className={cx("h-8 rounded-md px-3.5 text-sm", status === f.v ? "bg-ink font-medium text-page" : "text-ink-2 hover:text-ink")}>{f.l}</button>
           ))}
         </div>
         <label className="relative min-w-60 flex-1 sm:max-w-sm">
           <span className="sr-only">Search payments</span>
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Phone, M-Pesa receipt or reference"
-            className="h-10 w-full rounded-lg border border-line-strong bg-black pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
+            className="h-10 w-full rounded-lg border border-line-strong bg-page pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
         </label>
       </div>
 
@@ -83,7 +83,7 @@ export default function PaymentsPage() {
             {data.items.map((r) => (
               <li key={r.id} className="panel px-4 py-3.5">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="font-mono text-white">{money(r.amount)}</span>
+                  <span className="font-mono text-ink">{money(r.amount)}</span>
                   <Led color={STATUS[r.status].led}>{STATUS[r.status].label}</Led>
                 </div>
                 <p className="mt-1 truncate text-sm text-muted">{r.customer?.name ?? phoneLocal(r.phone)}{r.package ? ` · ${r.package}` : ""} · {fmtDate(r.created_at)}</p>
@@ -105,11 +105,11 @@ export default function PaymentsPage() {
                   <tr key={r.id}>
                     <td className="px-5 py-3.5 text-ink-2">{fmtDate(r.created_at)}</td>
                     <td className="px-5 py-3.5">
-                      {r.customer ? <Link href={`/subscribers/${r.customer.id}`} className="text-white hover:text-teal">{r.customer.name}</Link> : <span className="text-ink-2">{r.purpose === "test" ? "Test" : "–"}</span>}
+                      {r.customer ? <Link href={`/subscribers/${r.customer.id}`} className="text-ink hover:text-teal">{r.customer.name}</Link> : <span className="text-ink-2">{r.purpose === "test" ? "Test" : "–"}</span>}
                       <div className="font-mono text-xs text-muted">{phoneLocal(r.phone)}</div>
                     </td>
                     <td className="px-5 py-3.5 text-ink-2">{r.package || (r.purpose === "test" ? "Test prompt" : r.reference)}</td>
-                    <td className="px-5 py-3.5 font-mono text-white">
+                    <td className="px-5 py-3.5 font-mono text-ink">
                       {money(r.amount)}
                       {r.test_mode && <div className="font-sans text-xs text-led-amber">test · charged {money(r.charged_amount ?? 0)}</div>}
                     </td>
@@ -143,7 +143,7 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub: 
   return (
     <div className="panel px-5 py-4">
       <p className="label-mono">{label}</p>
-      <p className={cx("readout mt-2 text-2xl", tone === "amber" ? "text-led-amber" : "text-white")}>{value}</p>
+      <p className={cx("readout mt-2 text-2xl", tone === "amber" ? "text-led-amber" : "text-ink")}>{value}</p>
       <p className="mt-1 text-xs text-muted">{sub}</p>
     </div>
   );

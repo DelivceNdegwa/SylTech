@@ -40,7 +40,7 @@ export default function RouterDetailPage() {
     return (
       <div className="max-w-xl">
         <Alert>This router doesn&rsquo;t exist or was removed.</Alert>
-        <Link href="/routers" className="mt-4 inline-block text-white underline">Back to routers</Link>
+        <Link href="/routers" className="mt-4 inline-block text-ink underline">Back to routers</Link>
       </div>
     );
   }
@@ -51,12 +51,12 @@ export default function RouterDetailPage() {
 
   return (
     <>
-      <Link href="/routers" className="mb-4 inline-flex items-center gap-1.5 font-mono text-xs text-ink-2 hover:text-white">
+      <Link href="/routers" className="mb-4 inline-flex items-center gap-1.5 font-mono text-xs text-ink-2 hover:text-ink">
         <ArrowLeft size={14} /> ROUTERS
       </Link>
       <header className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-white">{r.name}</h1>
+          <h1 className="text-2xl font-semibold text-ink">{r.name}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs text-ink-2">
             <Led color={STATUS_LED[r.status]} blink={r.status === "connecting"}><span className="font-mono text-xs">{STATUS_LABEL[r.status]}</span></Led>
             {r.site && <span>{r.site}</span>}
@@ -94,18 +94,18 @@ function Connected({ r }: { r: RouterDetail }) {
       <div className="grid gap-1.5 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         {/* the router */}
         <section className="panel overflow-hidden" aria-label="Router in 3D">
-          <div className="relative h-[460px] bg-[radial-gradient(ellipse_at_50%_58%,#262626_0%,#090909_64%)]">
+          <div className="dark-island relative h-[460px] bg-[radial-gradient(ellipse_at_50%_58%,#262626_0%,#090909_64%)]">
             <RouterScene className="absolute inset-0" status={r.status} ports={s.ports}
               clients={s.clients} connections={s.connections} throughputBps={s.rxBps + s.txBps}
               hoveredPort={shown} onPortHover={setHoverPort} onPortSelect={(i) => setPinned((p) => (p === i ? null : i))}
               label={`${r.name}: ${STATUS_LABEL[r.status]}, ${s.clients.total} clients, ${s.connections} connections`} />
             <Crops />
-            <div className="pointer-events-none absolute left-11 top-6 font-mono text-[0.7rem] leading-[1.75] text-[#9a9a9a]">
+            <div className="pointer-events-none absolute left-11 top-6 font-mono text-[0.7rem] leading-[1.75] text-ink-2">
               <div>UNIT {(r.identity || r.name).toUpperCase()}</div>
               <div>MODEL {shortModel(r) || "—"}</div>
               <div>ROS {r.ros_version.replace(/\s*\(.*\)/, "") || "—"}</div>
             </div>
-            <div className="pointer-events-none absolute right-11 top-6 text-right font-mono text-[0.7rem] leading-[1.75] text-[#9a9a9a]">
+            <div className="pointer-events-none absolute right-11 top-6 text-right font-mono text-[0.7rem] leading-[1.75] text-ink-2">
               <div>CLIENTS {s.clients.total}</div>
               <div>CONNECTIONS {s.connections.toLocaleString()}</div>
               <div className={s.errorsDelta ? "text-led-red" : undefined}>NEW ERRORS {s.errorsDelta}</div>
@@ -115,21 +115,21 @@ function Connected({ r }: { r: RouterDetail }) {
             {port ? (
               <div className="absolute bottom-16 right-6 w-60 rounded-[6px] border border-line-strong bg-black/85 px-4 py-3 font-mono text-[0.72rem] backdrop-blur" aria-live="polite">
                 <div className="flex items-center justify-between">
-                  <span className="text-[0.85rem] text-white">{port.name}</span>
+                  <span className="text-[0.85rem] text-ink">{port.name}</span>
                   <span className={!port.running || r.status !== "online" ? "text-muted" : (port.errors_delta ?? 0) > 0 ? "text-led-red" : "text-led-green"}>
                     {!port.running ? "No link" : (port.errors_delta ?? 0) > 0 ? "Errors" : "Link up"}
                   </span>
                 </div>
-                <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[#9a9a9a]">
-                  <dt>Download</dt><dd className="text-right text-white">{(() => { const b = fmtBps(port.rx_bps); return `${b.value} ${b.unit}`; })()}</dd>
-                  <dt>Upload</dt><dd className="text-right text-white">{(() => { const b = fmtBps(port.tx_bps); return `${b.value} ${b.unit}`; })()}</dd>
-                  <dt>New errors</dt><dd className={cx("text-right", (port.errors_delta ?? 0) > 0 ? "text-led-red" : "text-white")}>{port.errors_delta ?? 0}</dd>
-                  <dt>Errors total</dt><dd className="text-right text-white">{port.errors ?? 0}</dd>
+                <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink-2">
+                  <dt>Download</dt><dd className="text-right text-ink">{(() => { const b = fmtBps(port.rx_bps); return `${b.value} ${b.unit}`; })()}</dd>
+                  <dt>Upload</dt><dd className="text-right text-ink">{(() => { const b = fmtBps(port.tx_bps); return `${b.value} ${b.unit}`; })()}</dd>
+                  <dt>New errors</dt><dd className={cx("text-right", (port.errors_delta ?? 0) > 0 ? "text-led-red" : "text-ink")}>{port.errors_delta ?? 0}</dd>
+                  <dt>Errors total</dt><dd className="text-right text-ink">{port.errors ?? 0}</dd>
                 </dl>
                 {pinned === shown && <p className="mt-2 text-[0.65rem] text-muted">Pinned. Click the port again to release.</p>}
               </div>
             ) : (
-              <p className="pointer-events-none absolute bottom-16 right-6 font-mono text-[0.68rem] text-[#7a7a7a]">Hover or click a port for details</p>
+              <p className="pointer-events-none absolute bottom-16 right-6 font-mono text-[0.68rem] text-muted">Hover or click a port for details</p>
             )}
 
             {/* port chips */}
@@ -142,7 +142,7 @@ function Connected({ r }: { r: RouterDetail }) {
                     onFocus={() => setHoverPort(i)} onBlur={() => setHoverPort(null)}
                     onClick={() => setPinned((x) => (x === i ? null : i))} aria-pressed={pinned === i}
                     className={cx("flex items-center gap-1.5 rounded-[4px] border px-2 py-1 font-mono text-[0.68rem]",
-                      shown === i ? "border-white bg-white text-black" : "border-line-strong bg-black/60 text-ink-2 hover:text-white")}>
+                      shown === i ? "border-ink bg-ink text-page" : "border-line-strong bg-black/60 text-ink-2 hover:text-ink")}>
                     <span className={cx("size-1.5 rounded-full", err ? "bg-led-red" : up ? "bg-led-green" : "bg-led-off")} />
                     {p.name}
                   </button>
@@ -162,7 +162,7 @@ function Connected({ r }: { r: RouterDetail }) {
                 <li key={k.key} className="grid grid-cols-[auto_1fr_auto] items-center gap-3 font-mono text-[0.72rem]">
                   <span className="size-2 rounded-full" style={{ background: k.css }} aria-hidden />
                   <span className="text-ink-2">{k.label}</span>
-                  <span className="text-white">{s.clients[k.key]}</span>
+                  <span className="text-ink">{s.clients[k.key]}</span>
                 </li>
               ))}
             </ul>
@@ -181,7 +181,7 @@ function Connected({ r }: { r: RouterDetail }) {
               ] as const).map(([k, v]) => (
                 <div key={k} className="contents">
                   <dt className="text-muted">{k}</dt>
-                  <dd className="text-right text-white">{v}</dd>
+                  <dd className="text-right text-ink">{v}</dd>
                 </div>
               ))}
             </dl>
@@ -200,7 +200,7 @@ function Connected({ r }: { r: RouterDetail }) {
       <div className="grid gap-1.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Timeline r={r} />
         <details className="panel group px-5 py-4">
-          <summary className="cursor-pointer list-none font-mono text-xs text-ink-2 hover:text-white">SHOW THE SETUP SCRIPT AGAIN</summary>
+          <summary className="cursor-pointer list-none font-mono text-xs text-ink-2 hover:text-ink">SHOW THE SETUP SCRIPT AGAIN</summary>
           <div className="mt-4"><ScriptBox routerId={r.id} /></div>
         </details>
       </div>
@@ -245,13 +245,13 @@ function ConnectFlow({ r }: { r: RouterDetail }) {
             const active = i === current;
             return (
               <li key={s.key} className="relative flex gap-4 pb-6 last:pb-0">
-                {i < steps.length - 1 && <span aria-hidden className={cx("absolute left-[13px] top-8 h-[calc(100%-26px)] w-px", s.done ? "bg-white" : "bg-line-strong")} />}
+                {i < steps.length - 1 && <span aria-hidden className={cx("absolute left-[13px] top-8 h-[calc(100%-26px)] w-px", s.done ? "bg-ink" : "bg-line-strong")} />}
                 <span aria-hidden className={cx("relative z-10 flex size-[27px] shrink-0 items-center justify-center rounded-full border font-mono text-[0.7rem]",
-                  s.done ? "border-white bg-white text-black" : s.failed ? "border-led-red text-led-red" : active ? (s.auto ? "border-led-amber text-led-amber" : "border-white text-white") : "border-line-strong text-muted")}>
+                  s.done ? "border-ink bg-ink text-page" : s.failed ? "border-led-red text-led-red" : active ? (s.auto ? "border-led-amber text-led-amber" : "border-ink text-ink") : "border-line-strong text-muted")}>
                   {s.done ? <Check size={14} strokeWidth={3} /> : active && s.auto && !s.failed ? <span className="size-2 rounded-full bg-led-amber led-blink" /> : String(i + 1).padStart(2, "0")}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className={cx("font-medium", s.done || active ? "text-white" : "text-muted")}>{s.title}</p>
+                  <p className={cx("font-medium", s.done || active ? "text-ink" : "text-muted")}>{s.title}</p>
                   <p className={cx("mt-0.5 text-sm", s.failed ? "text-led-red" : "text-ink-2")}>{s.body}</p>
                   {s.key === "open" && active && (
                     <Button variant="secondary" className="mt-3 h-8 text-sm" onClick={() => setInTerminal(true)}>I&rsquo;m in the terminal</Button>
@@ -272,17 +272,17 @@ function ConnectFlow({ r }: { r: RouterDetail }) {
       </section>
 
       <section className="panel overflow-hidden" aria-label="Live connection">
-        <div className="relative h-[520px] bg-[radial-gradient(ellipse_at_45%_55%,#242424_0%,#080808_64%)]">
+        <div className="dark-island relative h-[520px] bg-[radial-gradient(ellipse_at_45%_55%,#242424_0%,#080808_64%)]">
           <RouterScene className="absolute inset-0" status={r.status} ports={r.ports} tunnel={stage}
             label={`${r.name}: ${stage === "waiting" ? "waiting for the tunnel" : stage === "up" ? "tunnel up, verifying" : "online"}`} />
           <Crops />
-          <div className="pointer-events-none absolute left-11 top-6 font-mono text-[0.7rem] leading-[1.75] text-[#9a9a9a]">
+          <div className="pointer-events-none absolute left-11 top-6 font-mono text-[0.7rem] leading-[1.75] text-ink-2">
             <div>SYLTECH CORE</div>
             <div>ENDPOINT WIREGUARD · UDP 51820</div>
           </div>
           <div className="pointer-events-none absolute bottom-6 left-11 right-11 flex items-center justify-between font-mono text-[0.72rem]">
-            <span className="text-[#9a9a9a]">YOUR ROUTER · {r.vpn_ip}</span>
-            <span className={stage === "online" ? "text-led-green" : stage === "up" ? "text-led-amber" : "text-[#9a9a9a]"}>
+            <span className="text-ink-2">YOUR ROUTER · {r.vpn_ip}</span>
+            <span className={stage === "online" ? "text-led-green" : stage === "up" ? "text-led-amber" : "text-ink-2"}>
               {stage === "waiting" ? "SEARCHING FOR TUNNEL…" : stage === "up" ? "TUNNEL UP · VERIFYING" : "ONLINE"}
             </span>
           </div>
@@ -312,14 +312,14 @@ function ScriptBox({ routerId, onCopied }: { routerId: string; onCopied?: () => 
 
   if (err) return <Alert>{err}</Alert>;
   return (
-    <div className="overflow-hidden rounded-[6px] border border-line-strong bg-black">
+    <div className="overflow-hidden rounded-[6px] border border-line-strong bg-page">
       <div className="flex items-center justify-between border-b border-line px-3 py-2">
         <span className="font-mono text-[0.68rem] text-muted">ROUTEROS SCRIPT</span>
         <Button variant={copied ? "secondary" : "primary"} className="h-8 px-3 text-sm" onClick={copy} disabled={!script}>
           {copied ? <><Check size={15} /> Copied</> : <><Copy size={15} /> Copy script</>}
         </Button>
       </div>
-      <pre className="max-h-56 overflow-auto px-3 py-3 font-mono text-[0.72rem] leading-relaxed text-[#d6d6d6]">{script ?? "Loading…"}</pre>
+      <pre className="max-h-56 overflow-auto px-3 py-3 font-mono text-[0.72rem] leading-relaxed text-ink-2">{script ?? "Loading…"}</pre>
     </div>
   );
 }
@@ -330,7 +330,7 @@ function ScriptBox({ routerId, onCopied }: { routerId: string; onCopied?: () => 
 
 function Timeline({ r }: { r: RouterDetail }) {
   const color = (k: string) =>
-    k === "online" ? "bg-led-green" : k === "offline" || k === "error" ? "bg-led-red" : k === "connecting" ? "bg-led-amber" : "bg-white";
+    k === "online" ? "bg-led-green" : k === "offline" || k === "error" ? "bg-led-red" : k === "connecting" ? "bg-led-amber" : "bg-ink";
   return (
     <section className="panel px-5 py-5" aria-labelledby="tl-h">
       <TileHead id="tl-h" title="Activity" note="latest first" />

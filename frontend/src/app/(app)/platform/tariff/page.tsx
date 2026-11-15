@@ -47,7 +47,7 @@ function Tabs() {
       <div role="tablist" aria-label="Tariff" className="mb-5 flex gap-1 border-b border-line">
         {(Object.keys(KIND_TEXT) as Kind[]).map((k) => (
           <button key={k} role="tab" aria-selected={kind === k} onClick={() => setKind(k)}
-            className={"-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors " + (kind === k ? "border-white font-medium text-white" : "border-transparent text-ink-2 hover:text-white")}>
+            className={"-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors " + (kind === k ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
             {KIND_TEXT[k].tab}
           </button>
         ))}
@@ -130,11 +130,11 @@ function Inner({ kind, saved, onSaved }: { kind: Kind; saved: Band[]; onSaved: (
               <span className="font-mono text-ink-2">{starts[i].toLocaleString()}</span>
               <div className="flex flex-wrap items-center gap-2">
                 {r.open ? (
-                  <span className="font-mono text-white">and above</span>
+                  <span className="font-mono text-ink">and above</span>
                 ) : (
                   <input type="number" min={starts[i]} inputMode="numeric" aria-label={`Band ${i + 1}: up to how many subscribers`}
                     value={r.up_to} onChange={(e) => update(i, { up_to: e.target.value })}
-                    className="h-10 w-28 rounded-lg border border-line-strong bg-black px-3 font-mono text-ink focus:border-teal focus:outline-none" />
+                    className="h-10 w-28 rounded-lg border border-line-strong bg-page px-3 font-mono text-ink focus:border-teal focus:outline-none" />
                 )}
                 {i === rows.length - 1 && (
                   <label className="flex items-center gap-1.5 text-xs text-muted">
@@ -145,16 +145,16 @@ function Inner({ kind, saved, onSaved }: { kind: Kind; saved: Band[]; onSaved: (
               </div>
               <input type="number" min={0} step="any" inputMode="decimal" aria-label={`Band ${i + 1}: base monthly fee`}
                 value={r.fee} onChange={(e) => update(i, { fee: e.target.value })}
-                className="h-10 w-full rounded-lg border border-line-strong bg-black px-3 font-mono text-ink focus:border-teal focus:outline-none" />
+                className="h-10 w-full rounded-lg border border-line-strong bg-page px-3 font-mono text-ink focus:border-teal focus:outline-none" />
               <input type="number" min={0} step="any" inputMode="decimal" aria-label={`Band ${i + 1}: fee per subscriber`}
                 value={r.rate} onChange={(e) => update(i, { rate: e.target.value })}
-                className="h-10 w-full rounded-lg border border-line-strong bg-black px-3 font-mono text-ink focus:border-teal focus:outline-none" />
+                className="h-10 w-full rounded-lg border border-line-strong bg-page px-3 font-mono text-ink focus:border-teal focus:outline-none" />
               <span className="font-mono text-sm text-ink-2" title="What an ISP at the top of this band pays">
                 {r.open ? "—" : money(feeFor(r, Number(r.up_to || 0)), currency)}
               </span>
               <button type="button" onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} disabled={rows.length === 1}
                 aria-label={`Remove band ${i + 1}`}
-                className="grid size-9 place-items-center rounded-lg text-muted hover:bg-white/5 hover:text-led-red disabled:opacity-30 disabled:hover:bg-transparent">
+                className="grid size-9 place-items-center rounded-lg text-muted hover:bg-ink/5 hover:text-led-red disabled:opacity-30 disabled:hover:bg-transparent">
                 <Trash2 size={16} />
               </button>
             </li>
@@ -164,7 +164,7 @@ function Inner({ kind, saved, onSaved }: { kind: Kind; saved: Band[]; onSaved: (
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-4">
           <button type="button" onClick={addBand}
-            className="inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white">
+            className="inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink">
             <Plus size={16} /> Add a band
           </button>
           <div className="flex items-center gap-3">
@@ -178,7 +178,7 @@ function Inner({ kind, saved, onSaved }: { kind: Kind; saved: Band[]; onSaved: (
         <p className="mt-4 text-sm text-muted">
           Monthly fee = base fee + per-subscriber rate × subscribers. Use a rate of 0 for a flat band.
           Example: an ISP with {starts[rows.length - 1] + 25} subscribers pays{" "}
-          <span className="font-mono text-white">{money(feeFor(last, starts[rows.length - 1] + 25), currency)}</span> a month.
+          <span className="font-mono text-ink">{money(feeFor(last, starts[rows.length - 1] + 25), currency)}</span> a month.
         </p>
       )}
     </div>

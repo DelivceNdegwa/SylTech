@@ -34,7 +34,7 @@ export function AddonPicker({
               {on && <Check size={14} strokeWidth={3} />}
             </span>
             <span>
-              <span className="block font-medium text-white">{a.title}</span>
+              <span className="block font-medium text-ink">{a.title}</span>
               <span className="mt-0.5 block text-sm text-ink-2">{a.body}</span>
             </span>
           </label>

@@ -22,13 +22,13 @@ export default function IspBillingPage() {
       <SectionIntro title="Your Syltech bill" body="Syltech charges monthly by your active customers: the PPPoE tariff for PPPoE customers plus the hotspot tariff for hotspot users. You only pay for what you serve." />
       {owed > 0 && firstOpen && (
         <Link href={`/settings/billing/${firstOpen.id}`} className="panel flex flex-wrap items-center justify-between gap-3 border-led-amber/50! bg-amber-soft/40 px-5 py-4 hover:border-led-amber!">
-          <span><span className="font-medium text-white">{money(owed)} to pay</span><span className="ml-2 text-sm text-ink-2">{firstOpen.overdue ? "Overdue" : `Due ${day(firstOpen.due_date)}`}</span></span>
-          <span className="inline-flex items-center gap-1 text-sm text-white">Pay now <ChevronRight size={16} /></span>
+          <span><span className="font-medium text-ink">{money(owed)} to pay</span><span className="ml-2 text-sm text-ink-2">{firstOpen.overdue ? "Overdue" : `Due ${day(firstOpen.due_date)}`}</span></span>
+          <span className="inline-flex items-center gap-1 text-sm text-ink">Pay now <ChevronRight size={16} /></span>
         </Link>
       )}
       <section className="panel px-6 py-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="font-medium text-white">{monthName(c.period_start)} so far</h3>
+          <h3 className="font-medium text-ink">{monthName(c.period_start)} so far</h3>
           <span className="text-sm text-muted">Final amount fixed on {day(c.period_end)} · due {day(c.due_date)}</span>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
@@ -48,7 +48,7 @@ export default function IspBillingPage() {
             <tbody className="divide-y divide-line">
               {data.invoices.map((i) => (
                 <tr key={i.id} className="hover:bg-teal-soft/40">
-                  <td className="px-5 py-3"><Link href={`/settings/billing/${i.id}`} className="text-white hover:text-teal">{monthName(i.period_start)}</Link><div className="font-mono text-xs text-muted">{i.number}</div></td>
+                  <td className="px-5 py-3"><Link href={`/settings/billing/${i.id}`} className="text-ink hover:text-teal">{monthName(i.period_start)}</Link><div className="font-mono text-xs text-muted">{i.number}</div></td>
                   <td className="px-5 py-3 font-mono text-ink-2">{money(i.amount)}</td>
                   <td className={cx("px-5 py-3 font-mono", Number(i.balance) > 0 && i.status !== "reversed" ? "text-led-amber" : "text-ink-2")}>{i.status === "reversed" ? "–" : money(i.balance)}</td>
                   <td className="px-5 py-3"><Led color={i.overdue ? "red" : INVOICE_STATUS[i.status].led}>{i.overdue ? "Overdue" : INVOICE_STATUS[i.status].label}</Led></td>
@@ -64,9 +64,9 @@ export default function IspBillingPage() {
 
 function Figure({ label, value, sub, strong }: { label: string; value: string; sub: string; strong?: boolean }) {
   return (
-    <div className={cx("rounded-md border px-4 py-3", strong ? "border-white/40" : "border-line")}>
+    <div className={cx("rounded-md border px-4 py-3", strong ? "border-ink/40" : "border-line")}>
       <p className="label-mono">{label}</p>
-      <p className="readout mt-1.5 text-2xl text-white">{value}</p>
+      <p className="readout mt-1.5 text-2xl text-ink">{value}</p>
       <p className="mt-1 text-xs text-muted">{sub}</p>
     </div>
   );

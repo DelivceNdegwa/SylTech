@@ -42,10 +42,10 @@ export default function SubscribersPage() {
         actions={canAdd ? <Link href="/subscribers/new" className={addLink}><Plus size={17} /> Add a subscriber</Link> : undefined} />
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div role="tablist" aria-label="Type" className="inline-flex rounded-lg border border-line-strong bg-black p-1">
+        <div role="tablist" aria-label="Type" className="inline-flex rounded-lg border border-line-strong bg-page p-1">
           {KINDS.map((k) => (
             <button key={k.value} role="tab" aria-selected={kind === k.value} onClick={() => { setKind(k.value); setPage(1); }}
-              className={cx("h-8 rounded-md px-3.5 text-sm", kind === k.value ? "bg-white font-medium text-black" : "text-ink-2 hover:text-white")}>
+              className={cx("h-8 rounded-md px-3.5 text-sm", kind === k.value ? "bg-ink font-medium text-page" : "text-ink-2 hover:text-ink")}>
               {k.label}
             </button>
           ))}
@@ -54,7 +54,7 @@ export default function SubscribersPage() {
           <span className="sr-only">Search</span>
           <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Name, username, phone or MAC"
-            className="h-10 w-full rounded-lg border border-line-strong bg-black pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
+            className="h-10 w-full rounded-lg border border-line-strong bg-page pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
         </label>
       </div>
 
@@ -82,7 +82,7 @@ export default function SubscribersPage() {
               <li key={s.id} className="panel">
                 <Link href={`/subscribers/${s.id}`} className="block px-4 py-3.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="truncate font-medium text-white">{displayName(s)}</span>
+                    <span className="truncate font-medium text-ink">{displayName(s)}</span>
                     <Led color={STATE_LED[s.state]}>{STATE_LABEL[s.state]}</Led>
                   </div>
                   <p className="mt-1 truncate text-sm text-muted">
@@ -107,12 +107,12 @@ export default function SubscribersPage() {
                 {data.items.map((s) => (
                   <tr key={s.id} className="transition-colors hover:bg-teal-soft/40">
                     <td className="px-5 py-3.5">
-                      <Link href={`/subscribers/${s.id}`} className="font-medium text-white hover:text-teal">{displayName(s)}</Link>
+                      <Link href={`/subscribers/${s.id}`} className="font-medium text-ink hover:text-teal">{displayName(s)}</Link>
                       <div className="font-mono text-xs text-muted">{s.kind === "pppoe" ? "PPPoE" : "Hotspot"} · {login(s)}</div>
                     </td>
                     <td className="px-5 py-3.5"><Led color={STATE_LED[s.state]}>{STATE_LABEL[s.state]}</Led></td>
                     <td className="px-5 py-3.5 text-ink-2">{s.package ? <>{s.package.name} <span className="text-muted">· {money(s.package.price)}</span></> : <span className="text-muted">–</span>}</td>
-                    <td className={cx("px-5 py-3.5", s.state === "expiring" ? "text-led-amber" : s.state === "expired" ? "text-[#ffb9ae]" : "text-ink-2")}>{relative(s.expires_at)}</td>
+                    <td className={cx("px-5 py-3.5", s.state === "expiring" ? "text-led-amber" : s.state === "expired" ? "text-danger-ink" : "text-ink-2")}>{relative(s.expires_at)}</td>
                     <td className="px-5 py-3.5 text-ink-2">{s.router?.name ?? (s.kind === "hotspot" ? "All hotspot routers" : "–")}</td>
                   </tr>
                 ))}
@@ -138,10 +138,10 @@ function Chip({ on, onClick, label, count, led }: { on: boolean; onClick: () => 
   return (
     <button onClick={onClick} aria-pressed={on}
       className={cx("inline-flex h-8 items-center gap-2 rounded-full border px-3 text-sm transition-colors",
-        on ? "border-white bg-white text-black" : "border-line-strong text-ink-2 hover:text-white")}>
+        on ? "border-ink bg-ink text-page" : "border-line-strong text-ink-2 hover:text-ink")}>
       {led && <span className={cx("size-1.5 rounded-full", { green: "bg-led-green", amber: "bg-led-amber", red: "bg-led-red", off: "bg-led-off" }[led])} />}
       {label}
-      {count !== undefined && <span className={cx("font-mono text-xs", on ? "text-black/60" : "text-muted")}>{count.toLocaleString()}</span>}
+      {count !== undefined && <span className={cx("font-mono text-xs", on ? "text-page/60" : "text-muted")}>{count.toLocaleString()}</span>}
     </button>
   );
 }

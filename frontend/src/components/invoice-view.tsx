@@ -14,7 +14,7 @@ export function InvoiceView({ inv, onReverse }: { inv: InvoiceDetail; onReverse?
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="label-mono">{inv.number}</p>
-            <h2 className="mt-1 text-xl font-medium text-white">{monthName(inv.period_start)}</h2>
+            <h2 className="mt-1 text-xl font-medium text-ink">{monthName(inv.period_start)}</h2>
             <p className="text-sm text-muted">{inv.isp.name} · {day(inv.period_start)} – {day(inv.period_end)} · due {day(inv.due_date)}</p>
           </div>
           <div className="text-right">
@@ -28,9 +28,9 @@ export function InvoiceView({ inv, onReverse }: { inv: InvoiceDetail; onReverse?
             <Line label="Hotspot users" count={inv.hotspot_count} band={inv.hotspot_band} fee={inv.hotspot_fee} />
           </tbody>
           <tfoot>
-            <tr className="border-t border-line-strong"><td className="pt-3 text-white" colSpan={2}>Total</td><td className="pt-3 text-right font-mono text-white">{money(inv.amount, inv.currency)}</td></tr>
+            <tr className="border-t border-line-strong"><td className="pt-3 text-ink" colSpan={2}>Total</td><td className="pt-3 text-right font-mono text-ink">{money(inv.amount, inv.currency)}</td></tr>
             <tr><td className="pt-1 text-muted" colSpan={2}>Paid</td><td className="pt-1 text-right font-mono text-ink-2">{money(inv.amount_paid, inv.currency)}</td></tr>
-            <tr><td className="pt-1 font-medium text-white" colSpan={2}>Balance</td><td className={cx("pt-1 text-right font-mono font-medium", Number(inv.balance) > 0 && inv.status !== "accruing" ? "text-led-amber" : "text-white")}>{money(inv.balance, inv.currency)}</td></tr>
+            <tr><td className="pt-1 font-medium text-ink" colSpan={2}>Balance</td><td className={cx("pt-1 text-right font-mono font-medium", Number(inv.balance) > 0 && inv.status !== "accruing" ? "text-led-amber" : "text-ink")}>{money(inv.balance, inv.currency)}</td></tr>
           </tfoot>
         </table>
       </section>
@@ -41,7 +41,7 @@ export function InvoiceView({ inv, onReverse }: { inv: InvoiceDetail; onReverse?
             {inv.entries.map((e) => (
               <li key={e.id} className="flex flex-wrap items-start justify-between gap-3 px-5 py-3 text-sm">
                 <div className="min-w-0">
-                  <p className={cx("text-white", e.kind === "payment_failed" && "text-[#ffb9ae]", e.kind === "reversal" && "text-led-amber")}>
+                  <p className={cx("text-ink", e.kind === "payment_failed" && "text-danger-ink", e.kind === "reversal" && "text-led-amber")}>
                     {ENTRY_LABEL[e.kind]}
                     {e.kind === "status" && <span className="text-ink-2"> · {INVOICE_STATUS[e.from_status as keyof typeof INVOICE_STATUS]?.label ?? e.from_status} → {INVOICE_STATUS[e.to_status as keyof typeof INVOICE_STATUS]?.label ?? e.to_status}</span>}
                   </p>
@@ -52,7 +52,7 @@ export function InvoiceView({ inv, onReverse }: { inv: InvoiceDetail; onReverse?
                 </div>
                 <div className="flex items-center gap-3">
                   {Number(e.amount) > 0 && e.kind !== "status" && <span className={cx("font-mono", e.kind === "payment" ? "text-led-green" : "text-ink-2")}>{e.kind === "reversal" ? "−" : ""}{money(e.amount, inv.currency)}</span>}
-                  {onReverse && e.reversible && <button onClick={() => onReverse(e.id)} className="text-xs text-ink-2 underline underline-offset-4 hover:text-white">Reverse</button>}
+                  {onReverse && e.reversible && <button onClick={() => onReverse(e.id)} className="text-xs text-ink-2 underline underline-offset-4 hover:text-ink">Reverse</button>}
                 </div>
               </li>
             ))}

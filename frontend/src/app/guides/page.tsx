@@ -29,14 +29,14 @@ export default function GuidesPage() {
             <span className="sr-only">Search guides</span>
             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search guides, e.g. winbox"
-              className="h-10 w-full rounded-lg border border-line-strong bg-white pl-9 pr-3 text-sm placeholder:text-muted/80 focus:border-violet focus:outline-none" />
+              className="h-10 w-full rounded-lg border border-line-strong bg-surface pl-9 pr-3 text-sm placeholder:text-muted/80 focus:border-violet focus:outline-none" />
           </label>
         </div>
         <div className="mt-8 grid gap-1.5 md:grid-cols-2 lg:grid-cols-3">
           {posts === null ? [0, 1, 2].map((i) => <div key={i} className="h-52 animate-pulse rounded-xl bg-surface" />)
             : shown.length === 0 ? <p className="text-ink-2">No guides match.</p>
             : shown.map((p) => (
-              <Link key={p.slug} href={`/guides/${p.slug}`} className="group flex flex-col rounded-xl border border-line bg-surface px-6 py-6 transition-colors hover:border-white/30">
+              <Link key={p.slug} href={`/guides/${p.slug}`} className="group flex flex-col rounded-xl border border-line bg-surface px-6 py-6 transition-colors hover:border-ink/30">
                 <span className="text-sm font-medium text-coral">{CATEGORY[p.category] ?? p.category} · {p.reading_minutes} min read</span>
                 <h2 className="mt-3 text-lg font-medium text-ink">{p.title}</h2>
                 <p className="mt-2 flex-1 text-sm text-ink-2">{p.summary}</p>

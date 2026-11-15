@@ -51,7 +51,7 @@ function Explainer({ data }: { data: Security }) {
         <div key={t.label} className="panel flex items-center gap-4 px-5 py-4">
           <t.icon size={20} className="text-led-green" />
           <div>
-            <div className="readout text-3xl text-white">{t.value}</div>
+            <div className="readout text-3xl text-ink">{t.value}</div>
             <div className="text-sm text-ink-2">{t.label}</div>
             <div className="text-xs text-muted">{t.sub}</div>
           </div>
@@ -87,9 +87,9 @@ function Schedule({ data, onSaved }: { data: Security; onSaved: (d: Security) =>
   return (
     <section className="panel mb-4 flex flex-col gap-5 px-6 py-6">
       <div className="flex items-start gap-3">
-        <CalendarClock size={20} className="mt-0.5 text-white" />
+        <CalendarClock size={20} className="mt-0.5 text-ink" />
         <div>
-          <h2 className="font-medium text-white">Automatic key rotation</h2>
+          <h2 className="font-medium text-ink">Automatic key rotation</h2>
           <p className="text-sm text-muted">Applies to every ISP automatically. Times are Nairobi time; pick a quiet hour.</p>
         </div>
       </div>
@@ -107,7 +107,7 @@ function Schedule({ data, onSaved }: { data: Security; onSaved: (d: Security) =>
       <dl className="grid gap-3 border-t border-line pt-4 text-sm sm:grid-cols-2">
         <div>
           <dt className="label-mono">Next rotation</dt>
-          <dd className={cx("mt-1", data.next_rotation_at ? "text-white" : "text-muted")}>{data.rotation_period === "off" ? "Not scheduled" : fmt(data.next_rotation_at)}</dd>
+          <dd className={cx("mt-1", data.next_rotation_at ? "text-ink" : "text-muted")}>{data.rotation_period === "off" ? "Not scheduled" : fmt(data.next_rotation_at)}</dd>
         </div>
         <div>
           <dt className="label-mono">Last scheduled rotation</dt>
@@ -139,7 +139,7 @@ function RotateNow({ onQueued }: { onQueued: () => void }) {
   return (
     <section className="panel mb-4 flex flex-wrap items-center justify-between gap-4 px-6 py-5">
       <div>
-        <h2 className="font-medium text-white">Rotate all keys now</h2>
+        <h2 className="font-medium text-ink">Rotate all keys now</h2>
         <p className="text-sm text-muted">Use after a suspected leak, or whenever you like. Safe while payments are running.</p>
         {msg && <p className="mt-2 text-sm text-led-green">{msg}</p>}
       </div>
@@ -174,9 +174,9 @@ function History({ data }: { data: Security }) {
           <tbody className="divide-y divide-line">
             {data.recent.map((r, i) => (
               <tr key={i}>
-                <td className="px-5 py-3 text-white">{r.owner_label}</td>
+                <td className="px-5 py-3 text-ink">{r.owner_label}</td>
                 <td className="px-5 py-3 text-ink-2">{r.trigger === "scheduled" ? "Scheduled" : `Manual${r.actor ? ` · ${r.actor}` : ""}`}</td>
-                <td className={cx("px-5 py-3", r.error ? "text-[#ffb9ae]" : "text-ink-2")}>{r.error ? `Failed: ${r.error}` : r.reencrypted}</td>
+                <td className={cx("px-5 py-3", r.error ? "text-danger-ink" : "text-ink-2")}>{r.error ? `Failed: ${r.error}` : r.reencrypted}</td>
                 <td className="px-5 py-3 text-ink-2">{fmt(r.at)}</td>
               </tr>
             ))}

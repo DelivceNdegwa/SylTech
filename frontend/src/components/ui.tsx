@@ -11,7 +11,7 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 
 /** Wordmark: three rising bars (a signal) + name. */
 export function Logo({ tone = "ink" }: { tone?: "ink" | "light" }) {
-  const color = tone === "light" ? "text-white" : "text-ink";
+  const color = tone === "light" ? "text-ink" : "text-ink";
   return (
     <span className={cx("inline-flex items-center gap-2.5 font-semibold tracking-tight", color)}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
@@ -91,7 +91,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   const styles = {
     primary:
       "bg-teal text-teal-ink font-semibold hover:bg-teal-hover disabled:bg-teal/40 disabled:shadow-none",
-    secondary: "bg-surface-2 text-ink border border-line-strong hover:border-teal/50 hover:text-white disabled:text-muted",
+    secondary: "bg-surface-2 text-ink border border-line-strong hover:border-teal/50 hover:text-ink disabled:text-muted",
     ghost: "text-ink-2 hover:bg-surface-2 hover:text-ink",
     danger: "bg-transparent text-led-red border border-led-red/40 hover:bg-red-soft",
   }[variant];
@@ -139,7 +139,7 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
           {...rest}
           type={isPassword && reveal ? "text" : rest.type}
           className={cx(
-            "h-11 w-full rounded-lg border bg-black px-3.5 text-base text-ink placeholder:text-muted/80 transition-colors",
+            "h-11 w-full rounded-lg border bg-page px-3.5 text-base text-ink placeholder:text-muted/80 transition-colors",
             "focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20",
             isPassword && "pr-12",
             error ? "border-led-red" : "border-line-strong",
@@ -152,7 +152,7 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
             aria-label={reveal ? "Hide password" : "Show password"}
             aria-pressed={reveal}
             aria-controls={inputId}
-            className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-muted transition-colors hover:text-white"
+            className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-muted transition-colors hover:text-ink"
           >
             {reveal ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
           </button>
@@ -173,8 +173,8 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
 
 export function Alert({ tone = "red", children }: { tone?: "red" | "amber" | "teal"; children: ReactNode }) {
   const styles = {
-    red: "bg-red-soft text-[#ffb9ae] border-led-red/35",
-    amber: "bg-amber-soft text-[#ffd9a0] border-led-amber/35",
+    red: "bg-red-soft text-danger-ink border-led-red/35",
+    amber: "bg-amber-soft text-warn-ink border-led-amber/35",
     teal: "bg-teal-soft text-teal-hover border-teal/30",
   }[tone];
   return (
@@ -190,7 +190,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
   return (
     <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div className="max-w-2xl">
-        <h1 className="text-2xl font-semibold text-white">{title}</h1>
+        <h1 className="text-2xl font-semibold text-ink">{title}</h1>
         {description && <p className="mt-1.5 text-ink-2">{description}</p>}
       </div>
       {actions && <div className="flex gap-2">{actions}</div>}
@@ -243,7 +243,7 @@ export function SelectField({ label, hint, error, className, id, children, ...re
         aria-invalid={!!error}
         aria-describedby={error ? `${selectId}-error` : hint ? `${selectId}-hint` : undefined}
         className={cx(
-          "h-11 rounded-lg border bg-black px-3 text-base text-ink transition-colors",
+          "h-11 rounded-lg border bg-page px-3 text-base text-ink transition-colors",
           "focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20",
           error ? "border-led-red" : "border-line-strong",
         )}
@@ -275,7 +275,7 @@ export function Segmented<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg border border-line-strong bg-black p-1">
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-lg border border-line-strong bg-page p-1">
       {options.map((o) => (
         <button
           key={o.value}
@@ -286,7 +286,7 @@ export function Segmented<T extends string>({
           onClick={() => onChange(o.value)}
           className={cx(
             "h-8 rounded-md px-3.5 text-sm transition-colors disabled:cursor-not-allowed",
-            value === o.value ? "bg-white font-medium text-black" : "text-ink-2 hover:text-white",
+            value === o.value ? "bg-ink font-medium text-page" : "text-ink-2 hover:text-ink",
           )}
         >
           {o.label}
@@ -300,7 +300,7 @@ export function Segmented<T extends string>({
 export function SectionIntro({ title, body }: { title: string; body?: string }) {
   return (
     <div className="mb-5 max-w-2xl">
-      <h2 className="text-lg font-medium text-white">{title}</h2>
+      <h2 className="text-lg font-medium text-ink">{title}</h2>
       {body && <p className="mt-1 text-sm text-ink-2">{body}</p>}
     </div>
   );

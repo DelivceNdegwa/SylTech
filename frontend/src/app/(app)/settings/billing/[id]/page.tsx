@@ -53,10 +53,10 @@ export default function IspInvoicePage({ params }: { params: Promise<{ id: strin
   const open = ["due", "partially_paid", "failed"].includes(data.status) && Number(data.balance) > 0;
   return (
     <div className="flex flex-col gap-4">
-      <Link href="/settings/billing" className="inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white"><ArrowLeft size={15} /> Billing</Link>
+      <Link href="/settings/billing" className="inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink"><ArrowLeft size={15} /> Billing</Link>
       {open && canPay && (
         <section className="panel flex flex-col gap-3 px-6 py-5">
-          <h3 className="font-medium text-white">Pay {money(data.balance, data.currency)} by M-Pesa</h3>
+          <h3 className="font-medium text-ink">Pay {money(data.balance, data.currency)} by M-Pesa</h3>
           {err && <Alert>{err}</Alert>}
           {tx && tx.status !== "failed" ? (
             <p className="text-sm" aria-live="polite">
@@ -67,7 +67,7 @@ export default function IspInvoicePage({ params }: { params: Promise<{ id: strin
             <div className="flex flex-wrap items-end gap-3">
               <TextField label="M-Pesa number" type="tel" className="w-60" value={phone} onChange={(e) => setPhone(e.target.value)} />
               <Button loading={busy} disabled={phone.replace(/\D/g, "").length < 9} onClick={pay}><Smartphone size={15} /> Send prompt</Button>
-              {tx?.status === "failed" && <p className="w-full text-sm text-[#ffb9ae]">{tx.failure_reason}</p>}
+              {tx?.status === "failed" && <p className="w-full text-sm text-danger-ink">{tx.failure_reason}</p>}
             </div>
           )}
         </section>

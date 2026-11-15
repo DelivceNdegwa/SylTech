@@ -54,7 +54,7 @@ export default function RoutersPage() {
               <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-teal-soft text-teal">
                 <RouterIcon size={22} />
               </div>
-              <h2 className="text-lg font-semibold text-white">Connect your first router</h2>
+              <h2 className="text-lg font-semibold text-ink">Connect your first router</h2>
               <p className="mx-auto mt-1.5 max-w-md text-ink-2">
                 You&rsquo;ll paste a short script into your MikroTik. It opens a secure tunnel to Syltech, and the
                 router shows up on the map within seconds.
@@ -83,7 +83,7 @@ export default function RoutersPage() {
                   {data.items.map((r) => (
                     <tr key={r.id} className="group transition-colors hover:bg-teal-soft/40">
                       <td className="px-5 py-3.5">
-                        <Link href={`/routers/${r.id}`} className="font-medium text-white after:absolute group-hover:text-teal">
+                        <Link href={`/routers/${r.id}`} className="font-medium text-ink after:absolute group-hover:text-teal">
                           {r.name}
                         </Link>
                         <div className="text-muted">{[r.site, MODE_LABEL[r.mode]].filter(Boolean).join(", ")}</div>

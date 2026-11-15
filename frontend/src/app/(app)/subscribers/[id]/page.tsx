@@ -28,10 +28,10 @@ function Detail({ id }: { id: string }) {
 
   return (
     <div className="max-w-5xl">
-      <Link href="/subscribers" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white"><ArrowLeft size={15} /> Subscribers</Link>
+      <Link href="/subscribers" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink"><ArrowLeft size={15} /> Subscribers</Link>
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-white">{displayName(s)}</h1>
+          <h1 className="text-2xl font-semibold text-ink">{displayName(s)}</h1>
           <p className="mt-1 font-mono text-sm text-muted">{s.kind === "pppoe" ? "PPPoE" : "Hotspot"} · {login(s)}</p>
         </div>
         <Led color={STATE_LED[s.state]}>{STATE_LABEL[s.state]}</Led>
@@ -90,8 +90,8 @@ function Service({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
       {s.package ? (
         <div className="mt-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-xl font-medium text-white">{s.package.name}</span>
-            <span className={cx("text-sm", s.state === "expired" ? "text-[#ffb9ae]" : s.state === "expiring" ? "text-led-amber" : "text-ink-2")}>
+            <span className="text-xl font-medium text-ink">{s.package.name}</span>
+            <span className={cx("text-sm", s.state === "expired" ? "text-danger-ink" : s.state === "expiring" ? "text-led-amber" : "text-ink-2")}>
               {live ? `Ends ${relative(s.expires_at)}` : `Ended ${relative(s.expires_at)}`} · {fmtDate(s.expires_at)}
             </span>
           </div>
@@ -195,7 +195,7 @@ function PayOrVoucher({ s, packageId, onDone }: { s: SubscriberDetail; packageId
       {mode === "pay" && (tx ? (
         <p className="text-sm" aria-live="polite">
           {tx.status === "paid" ? <span className="text-led-green">Paid. The package is on.</span>
-            : tx.status === "failed" ? <span className="text-[#ffb9ae]">{tx.failure_reason || "Payment failed."} <button className="underline" onClick={() => setTx(null)}>Try again</button></span>
+            : tx.status === "failed" ? <span className="text-danger-ink">{tx.failure_reason || "Payment failed."} <button className="underline" onClick={() => setTx(null)}>Try again</button></span>
             : <span className="text-ink-2">{tx.status === "prompted" ? "Waiting for the customer to enter their PIN…" : "Sending the prompt…"}</span>}
         </p>
       ) : (
@@ -229,7 +229,7 @@ function History({ s }: { s: SubscriberDetail }) {
           <tbody className="divide-y divide-line">
             {s.history.map((h, i) => (
               <tr key={i}>
-                <td className="px-5 py-3 text-white">{h.package_name}</td>
+                <td className="px-5 py-3 text-ink">{h.package_name}</td>
                 <td className="px-5 py-3 font-mono text-ink-2">{money(h.price)}</td>
                 <td className="px-5 py-3 text-ink-2">{fmtDate(h.starts_at)} → {fmtDate(h.expires_at)}</td>
                 <td className="px-5 py-3 text-ink-2">{SOURCE_LABEL[h.source] ?? h.source}{h.created_by ? ` · ${h.created_by}` : ""}</td>
@@ -272,24 +272,24 @@ function Credentials({ s, canEdit, autoShow }: { s: SubscriberDetail; canEdit: b
       <dl className="mt-3 flex flex-col gap-2 text-sm">
         <div className="flex items-center justify-between gap-2">
           <dt className="text-muted">Username</dt>
-          <dd className="flex items-center gap-1 font-mono text-white">{s.username}
-            <button onClick={() => copy("u", s.username)} className="p-1 text-muted hover:text-white" aria-label="Copy username">{copied === "u" ? <Check size={13} /> : <Copy size={13} />}</button>
+          <dd className="flex items-center gap-1 font-mono text-ink">{s.username}
+            <button onClick={() => copy("u", s.username)} className="p-1 text-muted hover:text-ink" aria-label="Copy username">{copied === "u" ? <Check size={13} /> : <Copy size={13} />}</button>
           </dd>
         </div>
         <div className="flex items-center justify-between gap-2">
           <dt className="text-muted">Password</dt>
-          <dd className="flex items-center gap-1 font-mono text-white">
+          <dd className="flex items-center gap-1 font-mono text-ink">
             {pw ?? "••••••••"}
             {pw ? (
-              <button onClick={() => copy("p", pw)} className="p-1 text-muted hover:text-white" aria-label="Copy password">{copied === "p" ? <Check size={13} /> : <Copy size={13} />}</button>
+              <button onClick={() => copy("p", pw)} className="p-1 text-muted hover:text-ink" aria-label="Copy password">{copied === "p" ? <Check size={13} /> : <Copy size={13} />}</button>
             ) : canEdit && (
-              <button onClick={() => load()} disabled={busy} className="p-1 text-muted hover:text-white" aria-label="Show password"><Eye size={14} /></button>
+              <button onClick={() => load()} disabled={busy} className="p-1 text-muted hover:text-ink" aria-label="Show password"><Eye size={14} /></button>
             )}
           </dd>
         </div>
       </dl>
       {canEdit && (
-        <button onClick={() => load(true)} disabled={busy} className="mt-3 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white">
+        <button onClick={() => load(true)} disabled={busy} className="mt-3 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink">
           <RefreshCw size={13} /> Reset password
         </button>
       )}
@@ -324,7 +324,7 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
     <section className="panel px-5 py-4">
       <div className="flex items-center justify-between">
         <h2 className="label-mono">Details</h2>
-        {canEdit && !editing && <button onClick={() => setEditing(true)} className="text-sm text-ink-2 hover:text-white">Edit</button>}
+        {canEdit && !editing && <button onClick={() => setEditing(true)} className="text-sm text-ink-2 hover:text-ink">Edit</button>}
       </div>
       {editing ? (
         <div className="mt-3 flex flex-col gap-3">
@@ -354,7 +354,7 @@ function RouterStatus({ s }: { s: SubscriberDetail }) {
   return (
     <section className="panel px-5 py-4">
       <h2 className="label-mono">Router</h2>
-      <p className="mt-2 text-sm text-white">{s.router ? <Link href={`/routers/${s.router.id}`} className="hover:text-teal">{where}</Link> : where}</p>
+      <p className="mt-2 text-sm text-ink">{s.router ? <Link href={`/routers/${s.router.id}`} className="hover:text-teal">{where}</Link> : where}</p>
       <div className="mt-1"><Led color={led} blink={led === "amber"}>{text}</Led></div>
     </section>
   );
@@ -382,7 +382,7 @@ function Danger({ s, onChange, canDelete }: { s: SubscriberDetail; onChange: (d:
       {canDelete && (confirm ? (
         <span className="flex items-center gap-2 text-sm"><Button variant="danger" loading={busy} onClick={remove}>Delete for good</Button><Button variant="ghost" onClick={() => setConfirm(false)}>Keep</Button></span>
       ) : (
-        <button onClick={() => setConfirm(true)} className="self-start text-sm text-[#ffb9ae] hover:text-led-red">Delete subscriber</button>
+        <button onClick={() => setConfirm(true)} className="self-start text-sm text-danger-ink hover:text-led-red">Delete subscriber</button>
       ))}
     </section>
   );

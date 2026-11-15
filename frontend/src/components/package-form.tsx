@@ -112,7 +112,7 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
 
   return (
     <div className="max-w-3xl">
-      <Link href="/packages" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white">
+      <Link href="/packages" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink">
         <ArrowLeft size={15} /> Packages
       </Link>
       <PageHeader
@@ -150,7 +150,7 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
                 <button key={q.label} type="button" disabled={!canEdit} onClick={() => { setVValue(q.value); setVUnit(q.unit); }}
                   aria-pressed={on}
                   className={cx("h-8 rounded-md border px-3 text-sm transition-colors",
-                    on ? "border-white bg-white font-medium text-black" : "border-line-strong text-ink-2 hover:text-white")}>
+                    on ? "border-ink bg-ink font-medium text-page" : "border-line-strong text-ink-2 hover:text-ink")}>
                   {q.label}
                 </button>
               );

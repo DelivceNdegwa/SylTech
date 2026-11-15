@@ -19,11 +19,11 @@ export default function ContentPage() {
   return (
     <>
       <PageHeader title="Site content" description="Guides and FAQs on the public website. Changes show on the site within seconds."
-        actions={<a href="/" target="_blank" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 text-sm text-white hover:border-white/50"><ExternalLink size={15} /> View site</a>} />
+        actions={<a href="/" target="_blank" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 text-sm text-ink hover:border-ink/50"><ExternalLink size={15} /> View site</a>} />
       <div role="tablist" className="mb-5 flex gap-1 border-b border-line">
         {(["guides", "faqs"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-            className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm", tab === t ? "border-white font-medium text-white" : "border-transparent text-ink-2 hover:text-white")}>
+            className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm", tab === t ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
             {t === "guides" ? "Guides" : "FAQs"}
           </button>
         ))}
@@ -49,7 +49,7 @@ function GuidesTab() {
           <tbody className="divide-y divide-line">
             {data.map((p) => (
               <tr key={p.id} className="hover:bg-teal-soft/40">
-                <td className="px-5 py-3.5"><Link href={`/platform/content/guides/${p.id}`} className="font-medium text-white hover:text-teal">{p.title}</Link><div className="font-mono text-xs text-muted">/guides/{p.slug}</div></td>
+                <td className="px-5 py-3.5"><Link href={`/platform/content/guides/${p.id}`} className="font-medium text-ink hover:text-teal">{p.title}</Link><div className="font-mono text-xs text-muted">/guides/{p.slug}</div></td>
                 <td className="px-5 py-3.5 text-ink-2">{CATEGORY[p.category] ?? p.category}</td>
                 <td className="px-5 py-3.5"><Led color={p.is_published ? "green" : "off"}>{p.is_published ? "Published" : "Draft"}</Led></td>
                 <td className="px-5 py-3.5 text-ink-2">{fmtDate(p.updated_at)}</td>
@@ -76,7 +76,7 @@ function FaqsTab() {
         {data.map((f) => (
           <li key={f.id} className="panel flex items-start gap-4 px-5 py-4">
             <div className="min-w-0 flex-1">
-              <p className="font-medium text-white">{f.question}</p>
+              <p className="font-medium text-ink">{f.question}</p>
               <p className="mt-1 line-clamp-2 text-sm text-ink-2">{f.answer}</p>
               <p className="mt-2 text-xs text-muted">{AUDIENCE[f.audience]} · order {f.position}{f.is_published ? "" : " · hidden"}</p>
             </div>
@@ -113,7 +113,7 @@ function FaqForm({ faq, nextPosition, onDone, onCancel }: { faq: Faq | null; nex
       <label className="flex flex-col gap-1.5">
         <span className="text-sm font-medium text-ink">Answer</span>
         <textarea value={answer} onChange={(e) => setAnswer(e.target.value)} rows={4}
-          className="rounded-lg border border-line-strong bg-black px-3.5 py-2.5 text-base text-ink focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
+          className="rounded-lg border border-line-strong bg-page px-3.5 py-2.5 text-base text-ink focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
         <span className="text-sm text-muted">Plain text; **bold**, `code` and [links](https://…) work.</span>
       </label>
       <div className="grid gap-4 sm:grid-cols-3">

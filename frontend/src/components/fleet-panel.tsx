@@ -31,7 +31,7 @@ export function FleetPanel({ routers, height = "h-[420px]" }: { routers: RouterR
   const fs = focus ? statsOf(focus) : null;
 
   return (
-    <div className={cx("relative overflow-hidden rounded-[6px] bg-[radial-gradient(ellipse_at_50%_60%,#1f1f1f_0%,#080808_65%)]", height)}>
+    <div className={cx("dark-island relative overflow-hidden rounded-[6px] bg-[radial-gradient(ellipse_at_50%_60%,#1f1f1f_0%,#080808_65%)]", height)}>
       <FleetScene className="absolute inset-0" units={units} hoveredId={hover} onHover={setHover}
         onSelect={(id) => nav.push(`/routers/${id}`)}
         label={`${routers.length} routers: ${tally.ok} healthy, ${tally.warning} warning, ${tally.problem} with problems, ${tally.idle} waiting`} />
@@ -42,12 +42,12 @@ export function FleetPanel({ routers, height = "h-[420px]" }: { routers: RouterR
         {(Object.keys(HEALTH) as (keyof typeof HEALTH)[]).map((k) => (
           <div key={k} className="flex items-center gap-2">
             <span className={cx("size-1.5 rounded-full", HEALTH[k].dot, k === "problem" && tally.problem > 0 && "led-blink")} />
-            <dt className="text-[#9a9a9a]">{HEALTH[k].label}</dt>
-            <dd className={cx("text-white", k === "problem" && tally.problem > 0 && "text-led-red")}>{tally[k]}</dd>
+            <dt className="text-ink-2">{HEALTH[k].label}</dt>
+            <dd className={cx("text-ink", k === "problem" && tally.problem > 0 && "text-led-red")}>{tally[k]}</dd>
           </div>
         ))}
       </dl>
-      <p className="pointer-events-none absolute bottom-6 left-11 font-mono text-[0.68rem] text-[#7a7a7a]">
+      <p className="pointer-events-none absolute bottom-6 left-11 font-mono text-[0.68rem] text-muted">
         Column height = clients · ring = needs attention · click a unit to open it
       </p>
 
@@ -55,19 +55,19 @@ export function FleetPanel({ routers, height = "h-[420px]" }: { routers: RouterR
       {focus && fs && (
         <div className="pointer-events-none absolute right-6 top-6 w-64 rounded-[6px] border border-line-strong bg-black/85 px-4 py-3 font-mono text-[0.72rem] backdrop-blur">
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[0.8rem] text-white">{focus.name}</span>
+            <span className="truncate text-[0.8rem] text-ink">{focus.name}</span>
             <span className={cx(focus.status === "online" ? "text-led-green" : focus.status === "connecting" ? "text-led-amber" : focus.status === "pending" ? "text-muted" : "text-led-red")}>
               {STATUS_LABEL[focus.status]}
             </span>
           </div>
-          <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[#9a9a9a]">
-            <dt>Clients</dt><dd className="text-right text-white">{fs.clients.total}</dd>
-            <dt>Connections</dt><dd className="text-right text-white">{fs.connections.toLocaleString()}</dd>
-            <dt>Traffic</dt><dd className="text-right text-white">{(() => { const b = fmtBps(fs.rxBps + fs.txBps); return `${b.value} ${b.unit}`; })()}</dd>
-            <dt>New errors</dt><dd className={cx("text-right", fs.errorsDelta ? "text-led-red" : "text-white")}>{fs.errorsDelta}</dd>
-            <dt>CPU</dt><dd className="text-right text-white">{focus.cpu_load ?? "—"}{focus.cpu_load !== null && "%"}</dd>
-            <dt>Device</dt><dd className="truncate text-right text-white">{shortModel(focus) || "—"}</dd>
-            <dt>Last seen</dt><dd className="text-right text-white">{timeAgo(focus.last_seen_at)}</dd>
+          <dl className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-ink-2">
+            <dt>Clients</dt><dd className="text-right text-ink">{fs.clients.total}</dd>
+            <dt>Connections</dt><dd className="text-right text-ink">{fs.connections.toLocaleString()}</dd>
+            <dt>Traffic</dt><dd className="text-right text-ink">{(() => { const b = fmtBps(fs.rxBps + fs.txBps); return `${b.value} ${b.unit}`; })()}</dd>
+            <dt>New errors</dt><dd className={cx("text-right", fs.errorsDelta ? "text-led-red" : "text-ink")}>{fs.errorsDelta}</dd>
+            <dt>CPU</dt><dd className="text-right text-ink">{focus.cpu_load ?? "—"}{focus.cpu_load !== null && "%"}</dd>
+            <dt>Device</dt><dd className="truncate text-right text-ink">{shortModel(focus) || "—"}</dd>
+            <dt>Last seen</dt><dd className="text-right text-ink">{timeAgo(focus.last_seen_at)}</dd>
           </dl>
           {focus.last_error && focus.status !== "online" && <p className="mt-2 text-led-red">{focus.last_error}</p>}
         </div>

@@ -63,7 +63,7 @@ export default function NewSubscriberPage() {
 
   return (
     <div className="max-w-3xl">
-      <Link href="/subscribers" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-white"><ArrowLeft size={15} /> Subscribers</Link>
+      <Link href="/subscribers" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink"><ArrowLeft size={15} /> Subscribers</Link>
       <PageHeader title="Add a subscriber" description="Syltech creates their login on your router. Give them a package now (e.g. paid in cash) or later." />
       <form onSubmit={submit} className="panel flex flex-col gap-6 px-6 py-6" noValidate>
         {formError && <Alert>{formError}</Alert>}

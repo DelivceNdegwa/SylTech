@@ -58,7 +58,7 @@ export default function VouchersPage() {
             <li key={b.id} className="panel">
               <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-4">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-white">
+                  <p className="font-medium text-ink">
                     {b.name}
                     {b.purpose !== "sale" && <span className="ml-2 rounded border border-line-strong px-1.5 py-0.5 align-middle text-[11px] font-normal text-ink-2">{PURPOSE[b.purpose]}</span>}
                   </p>
@@ -130,7 +130,7 @@ function IssueOne({ onDone, onClose }: { onDone: () => void; onClose: () => void
     return (
       <section className="panel mb-4 flex flex-col items-center gap-3 px-6 py-6 text-center" aria-live="polite">
         <p className="label-mono">Voucher for {who || chosen?.name}</p>
-        <p className="readout select-all text-4xl tracking-[0.15em] text-white sm:text-5xl">{pretty}</p>
+        <p className="readout select-all text-4xl tracking-[0.15em] text-ink sm:text-5xl">{pretty}</p>
         <p className="max-w-md text-sm text-ink-2">Give this to the customer (SMS or WhatsApp). They type it on the hotspot sign-in page, or you can use it on their account under Subscribers. It works once.</p>
         <div className="flex flex-wrap justify-center gap-2">
           <Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(message); setCopied(true); } catch { /* blocked */ } }}>{copied ? "Copied" : "Copy message"}</Button>
@@ -144,14 +144,14 @@ function IssueOne({ onDone, onClose }: { onDone: () => void; onClose: () => void
   return (
     <form onSubmit={submit} className="panel mb-4 flex flex-col gap-4 px-6 py-5" noValidate>
       <div>
-        <h2 className="font-medium text-white">Issue one voucher</h2>
+        <h2 className="font-medium text-ink">Issue one voucher</h2>
         <p className="text-sm text-muted">For a customer who paid in cash, whose M-Pesa payment didn&rsquo;t switch on, or as goodwill. They can use it even if they&rsquo;ve never connected before.</p>
       </div>
       {err && <Alert>{err}</Alert>}
       <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Why">
         {(["cash", "mpesa_issue", "goodwill"] as const).map((p) => (
           <button key={p} type="button" role="radio" aria-checked={purpose === p} onClick={() => setPurpose(p)}
-            className={"h-9 rounded-full border px-3.5 text-sm " + (purpose === p ? "border-white bg-white text-black" : "border-line-strong text-ink-2 hover:text-white")}>{PURPOSE[p]}</button>
+            className={"h-9 rounded-full border px-3.5 text-sm " + (purpose === p ? "border-ink bg-ink text-page" : "border-line-strong text-ink-2 hover:text-ink")}>{PURPOSE[p]}</button>
         ))}
       </div>
       <div className="grid gap-4 sm:grid-cols-3">
@@ -230,7 +230,7 @@ function CodeList({ batchId }: { batchId: string }) {
     <div className="border-t border-line px-5 py-4">
       <ul className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
         {data.items.map((c) => (
-          <li key={c.code} className={"rounded-md border px-2.5 py-1.5 text-center font-mono text-sm " + (c.status === "unused" ? "border-line-strong text-white" : "border-line text-muted line-through")}
+          <li key={c.code} className={"rounded-md border px-2.5 py-1.5 text-center font-mono text-sm " + (c.status === "unused" ? "border-line-strong text-ink" : "border-line text-muted line-through")}
             title={c.status === "used" ? `Used ${fmtDate(c.used_at)}${c.used_by ? ` by ${c.used_by}` : ""}` : c.status}>
             {c.code.slice(0, 4)}-{c.code.slice(4)}
           </li>

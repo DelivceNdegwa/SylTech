@@ -22,7 +22,7 @@ export default function AdvancedSettingsPage() {
       <section className="rounded-md border border-led-red/40">
         <header className="flex items-center gap-2.5 border-b border-led-red/40 bg-red-soft/40 px-6 py-3.5">
           <TriangleAlert size={18} className="text-led-red" />
-          <h2 className="font-medium text-white">Danger zone</h2>
+          <h2 className="font-medium text-ink">Danger zone</h2>
         </header>
         <div className="divide-y divide-line">
           {(Object.keys(NAMES) as GatewayId[]).map((g) => (
@@ -62,7 +62,7 @@ function ModeCard({ gateway, m, onSaved }: { gateway: GatewayId; m: GatewayMode;
         <div className="flex items-start gap-3">
           {isDev ? <FlaskConical size={20} className="mt-0.5 text-led-amber" /> : <Radio size={20} className="mt-0.5 text-led-green" />}
           <div>
-            <h3 className="font-medium text-white">{NAMES[gateway]} payment mode</h3>
+            <h3 className="font-medium text-ink">{NAMES[gateway]} payment mode</h3>
             <p className="mt-0.5 text-sm text-ink-2">
               Now: <span className={cx("font-mono", isDev ? "text-led-amber" : "text-led-green")}>{isDev ? "DEV" : "PROD"}</span>
               {" · "}{isDev ? `every prompt charges KES ${m.test_charge}; bills keep the real amount` : "prompts charge the real amount"}
@@ -96,7 +96,7 @@ function ModeCard({ gateway, m, onSaved }: { gateway: GatewayId; m: GatewayMode;
 
       {open && (
         <div className="rounded-md border border-led-red/40 px-4 py-4">
-          <p className="text-sm text-white">Type <span className="font-mono text-led-amber">{target}</span> to switch {NAMES[gateway]} to {target.toUpperCase()}.</p>
+          <p className="text-sm text-ink">Type <span className="font-mono text-led-amber">{target}</span> to switch {NAMES[gateway]} to {target.toUpperCase()}.</p>
           {err && <div className="mt-3"><Alert>{err}</Alert></div>}
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <TextField label="Confirmation" autoComplete="off" spellCheck={false} className="w-48" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={target} autoFocus />

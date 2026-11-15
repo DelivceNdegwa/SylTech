@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Alert, Button, cx, Led, Logo, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
@@ -108,14 +109,17 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
 
   const footer = (
     <div className="border-t border-line px-5 py-4">
-      <p className="truncate text-sm font-medium text-white">{user.full_name}</p>
+      <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
       <p className="truncate text-xs text-sidebar-ink/70">{user.email}</p>
-      <button
-        onClick={signOut}
-        className="mt-3 inline-flex items-center gap-2 rounded-md text-sm text-sidebar-ink hover:text-white"
-      >
-        <LogOut size={15} aria-hidden /> Sign out
-      </button>
+      <div className="mt-3 flex items-center justify-between">
+        <button
+          onClick={signOut}
+          className="inline-flex items-center gap-2 rounded-md text-sm text-sidebar-ink hover:text-ink"
+        >
+          <LogOut size={15} aria-hidden /> Sign out
+        </button>
+        <ThemeToggle className="-mr-2 rounded-md text-sidebar-ink" />
+      </div>
     </div>
   );
 
@@ -134,17 +138,20 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
       {/* Mobile top bar + drawer */}
       <div className="flex items-center justify-between border-b border-line bg-sidebar px-4 py-3 backdrop-blur-xl lg:hidden">
         <Logo />
-        <Button variant="ghost" className="h-9 px-2.5" onClick={() => setOpen(true)} aria-label="Open menu">
-          <Menu size={20} />
-        </Button>
+        <div className="flex items-center gap-1">
+          <ThemeToggle className="rounded-md" />
+          <Button variant="ghost" className="h-9 px-2.5" onClick={() => setOpen(true)} aria-label="Open menu">
+            <Menu size={20} />
+          </Button>
+        </div>
       </div>
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="absolute inset-0 bg-black/60" onClick={() => setOpen(false)} />
-          <aside className="absolute inset-y-0 left-0 flex w-72 flex-col border-r border-line bg-[#06131a] text-sidebar-ink">
+          <aside className="absolute inset-y-0 left-0 flex w-72 flex-col border-r border-line bg-sidebar text-sidebar-ink">
             <div className="flex items-center justify-between px-5 py-5">
               <Logo tone="light" />
-              <button onClick={() => setOpen(false)} aria-label="Close menu" className="text-sidebar-ink hover:text-white">
+              <button onClick={() => setOpen(false)} aria-label="Close menu" className="text-sidebar-ink hover:text-ink">
                 <X size={20} />
               </button>
             </div>
@@ -189,10 +196,10 @@ function TestModeBanner({ scope }: { scope: "isp" | "platform" }) {
         .filter(([, m]) => m.mode === "dev").map(([gateway, m]) => ({ gateway, charge: m.test_charge })) : [];
   if (!list.length) return null;
   return (
-    <div role="status" className="mx-auto mb-4 flex max-w-[1520px] items-center gap-2.5 rounded-md border border-led-amber/40 bg-amber-soft px-4 py-2.5 text-sm text-[#ffd9a0]">
-      <span className="font-mono text-xs text-led-amber">TEST MODE</span>
+    <div role="status" className="mx-auto mb-4 flex max-w-[1520px] items-center gap-2.5 rounded-md border border-led-amber/40 bg-amber-soft px-4 py-2.5 text-sm text-warn-ink">
+      <span className="font-mono text-xs text-warn-ink">TEST MODE</span>
       <span>{list.map((t) => `${GATEWAY_NAME[t.gateway]} prompts charge KES ${t.charge}`).join(" · ")}. Bills show the real amounts.</span>
-      {scope === "platform" && <Link href="/platform/settings/advanced" className="ml-auto underline underline-offset-4 hover:text-white">Change</Link>}
+      {scope === "platform" && <Link href="/platform/settings/advanced" className="ml-auto underline underline-offset-4 hover:text-ink">Change</Link>}
     </div>
   );
 }
@@ -203,7 +210,7 @@ function WorkspaceBadge() {
   const led = isp.status === "active" ? "green" : isp.status === "expired" ? "amber" : "red";
   return (
     <div className="mx-3 mb-6 rounded-xl border border-line bg-surface px-3.5 py-3">
-      <p className="truncate font-medium text-white">{isp.name}</p>
+      <p className="truncate font-medium text-ink">{isp.name}</p>
       <div className="mt-1 flex items-center justify-between text-sm">
         <span className="[&_span]:text-sidebar-ink">
           <Led color={led}>{isp.status === "active" ? "Active" : isp.status === "expired" ? "Renewal needed" : "Suspended"}</Led>
@@ -234,11 +241,11 @@ function NavGroup({
               aria-current={active ? "page" : undefined}
               className={cx(
                 "relative flex items-center gap-3 rounded-[5px] px-3 py-2 text-[0.92rem] transition-colors",
-                active ? "bg-sidebar-active font-medium text-black" : "text-sidebar-ink hover:bg-white/[0.04] hover:text-white",
+                active ? "bg-sidebar-active font-medium text-page" : "text-sidebar-ink hover:bg-ink/[0.04] hover:text-ink",
               )}
             >
               
-              <Icon size={17} className={active ? "text-black" : undefined} />
+              <Icon size={17} className={active ? "text-page" : undefined} />
               {label}
             </Link>
           </li>

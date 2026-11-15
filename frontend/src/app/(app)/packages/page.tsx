@@ -51,7 +51,7 @@ export default function PackagesPage() {
           return (
             <button key={t.value} role="tab" aria-selected={tab === t.value} onClick={() => setTab(t.value)}
               className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors",
-                tab === t.value ? "border-white font-medium text-white" : "border-transparent text-ink-2 hover:text-white")}>
+                tab === t.value ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
               {t.label}
               {count != null && <span className="ml-2 font-mono text-xs text-muted">{count}</span>}
             </button>
@@ -112,7 +112,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
           <li key={p.id} className={cx("panel", !p.is_active && "opacity-60")}>
             <Link href={`/packages/${p.id}`} className="block px-4 pb-2 pt-4">
               <div className="flex items-baseline justify-between gap-3">
-                <span className="font-medium text-white">{p.name}</span>
+                <span className="font-medium text-ink">{p.name}</span>
                 <span className="font-mono tabular-nums text-ink">{money(p.price, p.currency)}</span>
               </div>
               <p className="mt-1 text-sm text-ink-2">
@@ -156,7 +156,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
             {items.map((p) => (
               <tr key={p.id} className={cx("transition-colors hover:bg-teal-soft/40", !p.is_active && "opacity-60")}>
                 <td className="px-5 py-3.5">
-                  <Link href={`/packages/${p.id}`} className="font-medium text-white hover:text-teal">{p.name}</Link>
+                  <Link href={`/packages/${p.id}`} className="font-medium text-ink hover:text-teal">{p.name}</Link>
                   {p.description && <div className="max-w-xs truncate text-muted">{p.description}</div>}
                 </td>
                 <td className="px-5 py-3.5 font-mono tabular-nums text-ink">{money(p.price, p.currency)}</td>

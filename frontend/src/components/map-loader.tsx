@@ -6,7 +6,7 @@
  * so it shows on the very first paint, even before the map code has downloaded.
  */
 
-type Inset = { bottom?: number; left?: number; narrowBottom?: number };
+type Inset = { bottom?: number; left?: number };
 
 // Deterministic "neighbourhood": the same streets every visit.
 function rng(seed: number) {
@@ -33,19 +33,19 @@ export function MapLoader({ inset, className = "", onFaded }: { inset?: Inset; c
   // Matches RegionMap's padding so the loader's tower sits where the real one will.
   const style = {
     "--fx": `calc(var(--wide, 0) * ${(inset?.left ?? 0) / 2} * 100% + 50%)`,
-    "--fy": `calc((1 - var(--wide, 0) * ${inset?.bottom ?? 0} - (1 - var(--wide, 0)) * ${Math.min(0.75, inset?.narrowBottom ?? (inset?.bottom ? inset.bottom + 0.25 : 0))}) * 50%)`,
+    "--fy": `calc((1 - min(0.7, ${inset?.bottom ?? 0} + (1 - var(--wide, 0)) * ${inset?.bottom ? 0.25 : 0})) * 50%)`,
   } as React.CSSProperties;
   return (
-    <div className={`map-loader absolute inset-0 overflow-hidden bg-[#f1e8da] ${className}`} style={style} aria-hidden="true"
+    <div className={`map-loader absolute inset-0 overflow-hidden bg-[var(--ml-paper)] ${className}`} style={style} aria-hidden="true"
       onTransitionEnd={(e) => e.target === e.currentTarget && onFaded?.()}>
       <div className="map-loader-plane">
         <svg viewBox="0 0 1000 1000" width="100%" height="100%">
-          <g fill="none" stroke="#fbf4ea" strokeLinecap="round">
+          <g fill="none" style={{ stroke: "var(--ml-road)" }} strokeLinecap="round">
             {MINOR.map((d, i) => <path key={d} d={d} pathLength={1} strokeWidth={6} className="ml-draw" style={{ animationDelay: `${(i % 13) * 45 + 250}ms` }} />)}
           </g>
           <g fill="none" strokeLinecap="round">
-            {MAIN.map((d, i) => <path key={d} d={d} pathLength={1} stroke="#d8c9b2" strokeWidth={20} className="ml-draw" style={{ animationDelay: `${i * 140}ms` }} />)}
-            {MAIN.map((d, i) => <path key={`${d}w`} d={d} pathLength={1} stroke="#ffffff" strokeWidth={13} className="ml-draw" style={{ animationDelay: `${i * 140}ms` }} />)}
+            {MAIN.map((d, i) => <path key={d} d={d} pathLength={1} style={{ stroke: "var(--ml-road-edge)", animationDelay: `${i * 140}ms` }} strokeWidth={20} className="ml-draw" />)}
+            {MAIN.map((d, i) => <path key={`${d}w`} d={d} pathLength={1} style={{ stroke: "var(--ml-road-main)", animationDelay: `${i * 140}ms` }} strokeWidth={13} className="ml-draw" />)}
           </g>
           <circle cx={500} cy={500} r={330} fill="rgb(14 159 154 / 0.06)" stroke="#0e9f9a" strokeOpacity={0.45} strokeWidth={2.5} strokeDasharray="10 10" className="ml-reach" />
           {[0, 1, 2].map((i) => <circle key={i} cx={500} cy={500} r={330} fill="none" stroke="#0e9f9a" strokeWidth={3} className="ml-ring" style={{ animationDelay: `${1200 + i * 800}ms` }} />)}
