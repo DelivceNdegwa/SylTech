@@ -1,0 +1,56 @@
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+
+from apps.core.models import TimeStampedModel
+
+
+class Faq(TimeStampedModel):
+    """A question on the public site. Edited by platform admins."""
+
+    class Audience(models.TextChoices):
+        ISP = "isp", "ISPs"
+        CUSTOMER = "customer", "Internet customers"
+        BOTH = "both", "Everyone"
+
+    question = models.CharField(max_length=200)
+    answer = models.TextField(help_text="Plain text or simple Markdown.")
+    audience = models.CharField(max_length=8, choices=Audience.choices, default=Audience.ISP)
+    position = models.PositiveIntegerField(default=0)
+    is_published = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self) -> str:
+        return self.question
+
+
+class Post(TimeStampedModel):
+    """A guide on the public site: router setups, gotchas, how-tos. Markdown body."""
+
+    class Category(models.TextChoices):
+        SETUP = "setup", "Setup guide"
+        GOTCHA = "gotcha", "Gotcha"
+        HOWTO = "howto", "How-to"
+        NEWS = "news", "News"
+
+    slug = models.SlugField(max_length=120, unique=True)
+    title = models.CharField(max_length=160)
+    summary = models.CharField(max_length=300)
+    body = models.TextField(help_text="Markdown: headings, lists, **bold**, `code`, ``` code blocks ```, [links](https://…).")
+    category = models.CharField(max_length=8, choices=Category.choices, default=Category.SETUP)
+    tags = models.CharField(max_length=200, blank=True, help_text="Comma separated, e.g. winbox, hotspot")
+    is_published = models.BooleanField(default=False)
+    published_at = models.DateTimeField(null=True, blank=True)
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name="+")
+    reading_minutes = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        ordering = ["-published_at", "-created_at"]
+        indexes = [models.Index(fields=["-published_at"], name="post_published_idx",
+                                condition=Q(is_published=True))]
+
+    def __str__(self) -> str:
+        return self.title

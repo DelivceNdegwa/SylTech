@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "apps.payments",
     "apps.security",
     "apps.billing",
+    "apps.content",
     "apps.audit",
 ]
 

@@ -4,6 +4,7 @@ from ninja.errors import AuthenticationError, ValidationError
 from apps.accounts.api import platform_auth_router
 from apps.accounts.api import router as auth_router
 from apps.billing import api as billing_api
+from apps.content import api as content_api
 from apps.core.api import router as core_router
 from apps.core.errors import ApiError
 from apps.core.renderers import ORJSONRenderer
@@ -40,6 +41,8 @@ api.add_router("/vouchers", vouchers_router)
 api.add_router("/portal", portal_router)
 api.add_router("/isp/billing", billing_api.isp_router)
 api.add_router("/platform/billing", billing_api.platform_router)
+api.add_router("/site", content_api.public_router)
+api.add_router("/platform/content", content_api.platform_router)
 
 
 @api.exception_handler(ApiError)
