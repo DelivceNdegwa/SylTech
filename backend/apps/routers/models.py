@@ -30,6 +30,11 @@ class Router(TenantModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80)
     site = models.CharField(max_length=120, blank=True)
+    # Where the router/tower is: shows the ISP on the public "internet near you" map. Optional.
+    latitude = models.DecimalField(max_digits=8, decimal_places=5, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=8, decimal_places=5, null=True, blank=True)
+    reach_km = models.DecimalField(max_digits=4, decimal_places=1, default=3,
+                                   help_text="How far this site's service reaches; customers inside see this ISP.")
     mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.BOTH)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
     connection = models.CharField(max_length=8, choices=Connection.choices, default=Connection.VPN)

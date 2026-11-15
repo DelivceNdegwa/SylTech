@@ -35,12 +35,18 @@ class RouterPatch(Schema):
     name: str | None = Field(default=None, min_length=2, max_length=80)
     site: str | None = Field(default=None, max_length=120)
     mode: Router.Mode | None = None
+    latitude: float | None = Field(default=None, ge=-5.5, le=5.5)    # Kenya and a margin
+    longitude: float | None = Field(default=None, ge=33.5, le=42.5)
+    reach_km: float | None = Field(default=None, ge=0.2, le=30)
 
 
 class RouterOut(Schema):
     id: UUID
     name: str
     site: str
+    latitude: float | None
+    longitude: float | None
+    reach_km: float
     mode: str
     status: str
     connection: str
@@ -153,9 +159,14 @@ def get_router(request, router_id: UUID):
 @router.patch("/{router_id}", response=RouterDetailOut)
 def update_router(request, router_id: UUID, data: RouterPatch):
     obj = _get(request, router_id, roles=WRITE_ROLES)
-    for field, value in data.dict(exclude_unset=True).items():
+    changes = data.dict(exclude_unset=True)
+    for field, value in changes.items():
         setattr(obj, field, value.strip() if isinstance(value, str) else value)
     obj.save()
+    if changes.keys() & {"latitude", "longitude", "reach_km"}:
+        from apps.subscribers.portal_api import forget_near
+
+        forget_near()  # "internet near you" answers change with the map
     return _detail(obj)
 
 

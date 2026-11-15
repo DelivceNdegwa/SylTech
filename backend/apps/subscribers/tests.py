@@ -385,3 +385,24 @@ def test_find_provider(client, setup):
     _, isp, *_ = setup
     assert client.get("/api/v1/portal?q=k").json() == []  # too short
     assert client.get(f"/api/v1/portal?q={isp.name[:4]}").json() == [{"name": isp.name, "slug": isp.slug}]
+
+
+@pytest.mark.django_db
+def test_isps_near_a_location(client, setup):
+    from apps.routers.models import Router
+
+    user, isp, r, home, hour = setup
+    assert client.get("/api/v1/portal/near?lat=-1.15&lng=36.96").json() == []  # no router pinned yet
+    res = call(client, "patch", f"/routers/{r.pk}", user, {"latitude": -1.1466, "longitude": 36.9609})
+    assert res.status_code == 200 and res.json()["latitude"] == -1.1466
+    far = Router.objects.create(isp=isp, name="Mombasa", mode="both", connection="direct", host="10.0.0.2",
+                                api_password="x", latitude=-4.04, longitude=39.66)
+    assert client.get("/api/v1/portal/near?lat=-1.18&lng=36.93").json() == []  # 5 km away, reach is 3 km
+    call(client, "patch", f"/routers/{r.pk}", user, {"reach_km": 8})
+    near = client.get("/api/v1/portal/near?lat=-1.18&lng=36.93").json()
+    assert len(near) == 1 and near[0]["slug"] == isp.slug and near[0]["distance_km"] < 6
+    assert near[0]["sites"][0]["reach_km"] == 8
+    assert near[0]["cheapest_hotspot"] == "20.00" and near[0]["cheapest_home"] == "1500.00"
+    assert len(near[0]["sites"]) == 1  # Mombasa is out of range
+    assert client.get("/api/v1/portal/near?lat=51.5&lng=0.1").json() == []  # outside Kenya
+    del far

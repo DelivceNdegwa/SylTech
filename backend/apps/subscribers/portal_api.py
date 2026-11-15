@@ -68,6 +68,77 @@ def find_provider(request, q: str = ""):
                 .order_by("name").values("name", "slug")[:8])
 
 
+def near_version() -> int:
+    """Bumped whenever a router's map pin or reach changes, so cached answers never go stale."""
+    return cache.get_or_set("portal:near:ver", 1, None)
+
+
+def forget_near() -> None:
+    try:
+        cache.incr("portal:near:ver")
+    except ValueError:
+        cache.set("portal:near:ver", 2, None)
+
+
+NEAR_KM = 30  # search radius; an ISP is listed only if the visitor is within one of its sites' reach
+
+
+@router.get("/near", auth=None)
+def near(request, lat: float, lng: float):
+    """'Internet near you': ISPs with a router site whose reach covers the visitor, nearest first, with their cheapest
+    hotspot package. The browser rounds the location to ~1 km; nothing about the visitor is stored.
+    Cached per ~1 km cell for a minute."""
+    import math
+
+    from django.db.models import Count, Min, Q
+
+    from apps.routers.models import Router
+
+    check_rate_limit("portal-near", client_ip(request), limit=60, window_seconds=60)
+    lat, lng = round(lat, 2), round(lng, 2)
+    if not (-5.5 <= lat <= 5.5 and 33.5 <= lng <= 42.5):
+        return HttpResponse(b"[]", content_type="application/json")
+    key = f"portal:near:{near_version()}:{lat}:{lng}"
+    body = cache.get(key)
+    if body is None:
+        dlat, dlng = NEAR_KM / 111.0, NEAR_KM / (111.0 * max(0.2, math.cos(math.radians(lat))))
+        sites = (Router.objects.filter(isp__status=ISP.Status.ACTIVE, latitude__isnull=False,
+                                       latitude__range=(lat - dlat, lat + dlat),
+                                       longitude__range=(lng - dlng, lng + dlng))
+                 .values("isp_id", "isp__name", "isp__slug", "latitude", "longitude", "status", "site",
+                         "reach_km")[:400])
+
+        def km(a_lat, a_lng):
+            p1, p2 = math.radians(lat), math.radians(float(a_lat))
+            dp, dl = p2 - p1, math.radians(float(a_lng) - lng)
+            h = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+            return 6371 * 2 * math.asin(math.sqrt(h))
+
+        isps: dict = {}
+        for s in sites:
+            d = km(s["latitude"], s["longitude"])
+            if d > float(s["reach_km"]):
+                continue  # this site doesn't reach the visitor
+            e = isps.setdefault(s["isp_id"], {"name": s["isp__name"], "slug": s["isp__slug"], "distance_km": d,
+                                              "sites": []})
+            e["distance_km"] = min(e["distance_km"], d)
+            e["sites"].append({"lat": float(s["latitude"]), "lng": float(s["longitude"]), "area": s["site"],
+                               "reach_km": float(s["reach_km"]), "online": s["status"] == Router.Status.ONLINE})
+        if isps:
+            stats = {r["isp_id"]: r for r in Package.objects.filter(isp_id__in=isps.keys(), is_active=True)
+                     .values("isp_id").annotate(cheapest_hotspot=Min("price", filter=Q(kind="hotspot")),
+                                               cheapest_home=Min("price", filter=Q(kind="pppoe")), n=Count("id"))}
+            for isp_id, e in isps.items():
+                st = stats.get(isp_id, {})
+                e["cheapest_hotspot"] = str(st["cheapest_hotspot"]) if st.get("cheapest_hotspot") is not None else None
+                e["cheapest_home"] = str(st["cheapest_home"]) if st.get("cheapest_home") is not None else None
+                e["packages"] = st.get("n", 0)
+                e["distance_km"] = round(e["distance_km"], 1)
+        body = orjson.dumps(sorted(isps.values(), key=lambda e: e["distance_km"])[:12])
+        cache.set(key, body, 60)
+    return HttpResponse(body, content_type="application/json", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/{slug}", auth=None)
 def portal(request, slug: str):
     """What the portal shows. Served from cache as ready-made JSON bytes."""
