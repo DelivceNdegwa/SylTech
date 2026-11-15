@@ -269,3 +269,31 @@ h2,
 .site-pulse { animation: site-pulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
 @media (prefers-reduced-motion: reduce) { .site-pulse { animation: none; opacity: 0; } }
 .maplibregl-ctrl-attrib { font-size: 11px; }
+
+/* map loader (components/map-loader.tsx): the network draws itself while the real map loads */
+.map-loader { --wide: 0; transition: opacity 0.8s cubic-bezier(0.16, 1, 0.3, 1); }
+@media (min-width: 1024px) { .map-loader { --wide: 1; } }
+@media (max-width: 639px) { .map-loader-plane { scale: 0.62; } }
+.map-loader-plane {
+  position: absolute; left: var(--fx); top: var(--fy); width: 1000px; height: 1000px; margin: -500px 0 0 -500px;
+  transform: perspective(1100px) rotateX(58deg) rotateZ(18deg);
+  mask-image: radial-gradient(closest-side, #000 62%, transparent);
+}
+.ml-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ml-draw 1.3s cubic-bezier(0.65, 0, 0.35, 1) forwards; }
+@keyframes ml-draw { to { stroke-dashoffset: 0; } }
+.ml-reach, .ml-signal, .ml-tower { opacity: 0; animation: ml-in 0.6s ease-out forwards; }
+.ml-tower { animation-delay: 0.5s; transform-box: fill-box; transform-origin: center; animation-name: ml-pop; }
+.ml-reach { animation-delay: 1s; }
+.ml-signal { animation: ml-in 0.6s ease-out 1.3s forwards, ml-march 1.1s linear 1.3s infinite; }
+@keyframes ml-in { to { opacity: 0.85; } }
+@keyframes ml-pop { 0% { opacity: 0; transform: scale(0.2); } 70% { opacity: 1; transform: scale(1.15); } 100% { opacity: 1; transform: scale(1); } }
+@keyframes ml-march { to { stroke-dashoffset: -16; } }
+.ml-ring { opacity: 0; transform-box: fill-box; transform-origin: center; animation: ml-ring 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+@keyframes ml-ring { 0% { opacity: 0.55; transform: scale(0.08); } 100% { opacity: 0; transform: scale(1); } }
+.ml-home { opacity: 0; animation: ml-home 2.6s ease-in-out infinite; }
+@keyframes ml-home { 0% { opacity: 0; } 25%, 75% { opacity: 1; } 100% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .ml-draw { animation: none; stroke-dashoffset: 0; }
+  .ml-reach, .ml-signal, .ml-tower, .ml-home { animation: none; opacity: 0.85; }
+  .ml-ring { animation: none; }
+}

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { ArrowRight, ChevronDown, Crosshair, LoaderCircle, MapPin, Search, Wifi } from "lucide-react";
 
 import { Markdown } from "@/components/markdown";
+import { MapLoader } from "@/components/map-loader";
 import type { Site } from "@/components/region-map";
 import { CATEGORY, SiteFooter, SiteNav, type SiteFaq, type SitePost } from "@/components/site-chrome";
 import { cx } from "@/components/ui";
@@ -13,7 +14,7 @@ import type { Band, Tariff } from "@/lib/api";
 
 const RegionMap = dynamic(() => import("@/components/region-map").then((m) => m.RegionMap), {
   ssr: false,
-  loading: () => <div className="h-full w-full bg-clay" />,
+  loading: () => <MapLoader />,
 });
 
 const kes = (n: number | string) => `KES ${Math.round(Number(n)).toLocaleString("en-KE")}`;
@@ -61,7 +62,7 @@ function NearViewport({ children, className, margin = "600px" }: { children: Rea
     if (ref.current) io.observe(ref.current);
     return () => io.disconnect();
   }, [margin]);
-  return <div ref={ref} className={className}>{on ? children : <div className="h-full w-full bg-clay" />}</div>;
+  return <div ref={ref} className={className}>{on ? children : <div className="relative h-full w-full"><MapLoader /></div>}</div>;
 }
 
 export default function Landing() {

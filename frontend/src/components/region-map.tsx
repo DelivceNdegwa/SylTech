@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { GeoJSONSource, Map as MlMap, Marker, StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 
+import { MapLoader } from "@/components/map-loader";
+
 /**
  * "Clay streets": the visitor's real neighbourhood (OpenStreetMap via MapLibre) rendered as soft clay
  * models, with the network drawn over it. Coral = a provider's site, teal = its reach and signal,
@@ -174,6 +176,8 @@ export function RegionMap({
   const markers = useRef<Marker[]>([]);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
+  const [drawn, setDrawn] = useState(false); // first frame with tiles on screen
+  const [loaderGone, setLoaderGone] = useState(false);
   const live = useRef({ sites, onSiteClick });
   live.current = { sites, onSiteClick };
 
@@ -216,6 +220,15 @@ export function RegionMap({
       const touched = () => { lastTouch = performance.now(); };
       map.on("dragstart", touched);
       map.on("zoomstart", touched);
+      // Hand over from the loader once the streets are on screen. Not "idle": the map animates, so it never idles.
+      const shown = () => {
+        // isSourceLoaded throws until the style has loaded, and a throw here stalls the map
+        if (!map.isStyleLoaded() || !map.getSource("omt") || !map.isSourceLoaded("omt")) return;
+        map.off("render", shown);
+        setDrawn(true);
+      };
+      map.on("render", shown);
+      map.once("load", () => setTimeout(() => setDrawn(true), 8000)); // slow tiles: show what's there
       map.on("load", () => {
         setReady(true);
         if (reduced) return;
@@ -279,5 +292,13 @@ export function RegionMap({
       </div>
     );
   }
-  return <div ref={box} className={className} role="region" aria-label={label} />;
+  return (
+    <div className={`relative ${className ?? ""}`} role="region" aria-label={label} aria-busy={!drawn}>
+      {/* inline: maplibre-gl.css sets .maplibregl-map { position: relative }, which beats a class */}
+      <div ref={box} style={{ position: "absolute", inset: 0 }} />
+      {!loaderGone && (
+        <MapLoader inset={inset} className={drawn ? "pointer-events-none opacity-0" : ""} onFaded={() => drawn && setLoaderGone(true)} />
+      )}
+    </div>
+  );
 }
