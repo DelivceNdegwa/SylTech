@@ -165,7 +165,7 @@ export function RegionMap({
   className?: string;
   label: string;
   /** Share of the box covered by page content (e.g. a headline), so the map centres in what is left. */
-  inset?: { bottom?: number; left?: number };
+  inset?: { bottom?: number; left?: number; narrowBottom?: number };
   /** Slowly orbit while nobody is touching it. */
   spin?: boolean;
   /** Fly here when it changes (e.g. after "use my location"). */
@@ -210,7 +210,8 @@ export function RegionMap({
         const el = box.current;
         if (!el || !inset) return;
         const wide = el.clientWidth >= 1024;
-        map.setPadding({ top: 0, right: 0, bottom: el.clientHeight * Math.min(0.7, (inset.bottom ?? 0) + (wide ? 0 : 0.25)), left: wide ? el.clientWidth * (inset.left ?? 0) : 0 });
+        const b = wide ? inset.bottom ?? 0 : inset.narrowBottom ?? (inset.bottom ?? 0) + 0.25;
+        map.setPadding({ top: 0, right: 0, bottom: el.clientHeight * Math.min(0.75, b), left: wide ? el.clientWidth * (inset.left ?? 0) : 0 });
       };
       fit();
       map.on("resize", fit);

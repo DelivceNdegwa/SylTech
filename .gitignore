@@ -21,3 +21,8 @@ htmlcov/
 .idea/
 .vscode/
 .claude/
+
+# design working files (screenshots, decision sketches, local config)
+/.impeccable/review/
+/.impeccable/mocks/
+/.impeccable/config.local.json

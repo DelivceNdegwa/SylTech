@@ -54,7 +54,7 @@
   --teal-hover: #35304a;
   --teal-ink: #fbf6ee;
   --teal-soft: rgb(30 26 43 / 0.05);
-  --focus: #6b4cf0;
+  --focus: #17151f;
   --coral: #ef5b3a;
   --signal: #0e9f9a;
   --sun: #f5b83d;
@@ -66,11 +66,11 @@
   color-scheme: light;
 }
 .site ::selection {
-  background: #6b4cf0;
-  color: #fff;
+  background: #f5b83d;
+  color: #17151f;
 }
 .site :focus-visible {
-  outline-color: #6b4cf0;
+  outline-color: #17151f;
 }
 html:has(.site) {
   background: #fbf6ee;
@@ -297,3 +297,51 @@ h2,
   .ml-reach, .ml-signal, .ml-tower, .ml-home { animation: none; opacity: 0.85; }
   .ml-ring { animation: none; }
 }
+
+/* ---- public site: "Estate gate" (DESIGN.md) --------------------------------------------------- */
+.site {
+  --limewash: #f2eadc;
+  --gate-green: #0f4d3a;
+  --gate-green-2: #0b3d2e;
+  --cobalt: #1f3fae;
+  --cobalt-2: #18338f;
+  --oxide: #7a2318;
+  --oxide-2: #631b12;
+  --stencil-white: #fbf7ee;
+  --rail: #17151f;
+}
+@theme inline {
+  --color-limewash: var(--limewash);
+  --color-gate-green: var(--gate-green);
+  --color-cobalt: var(--cobalt);
+  --color-oxide: var(--oxide);
+  --color-stencil-white: var(--stencil-white);
+  --color-rail: var(--rail);
+  --font-stencil: var(--font-stencil);
+}
+/* stencilled caps: the gate's painted lettering */
+.stencil { font-family: var(--font-stencil), var(--font-instrument), sans-serif; font-weight: 800; text-transform: uppercase; letter-spacing: 0.005em; line-height: 0.88; text-wrap: balance; }
+/* a painted steel leaf: flat enamel, nothing faked */
+.sheet { background-color: var(--field); }
+.sheet-green { --field: var(--gate-green); --frame: var(--gate-green-2); }
+.sheet-cobalt { --field: var(--cobalt); --frame: var(--cobalt-2); }
+.sheet-oxide { --field: var(--oxide); --frame: var(--oxide-2); }
+/* the welded frame around a leaf */
+.leaf-frame { box-shadow: inset 0 0 0 10px var(--frame), inset 0 0 0 11px rgb(255 255 255 / 0.08); }
+/* painted plates: the page's buttons */
+.plate { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; white-space: nowrap; height: 3.25rem; padding: 0 1.4rem; border-radius: 6px;
+  font-family: var(--font-stencil), sans-serif; font-weight: 800; font-size: 1.3rem; letter-spacing: 0.04em; text-transform: uppercase;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.2s; }
+.plate:hover { transform: translateY(-2px); box-shadow: 0 10px 18px -10px rgb(23 21 31 / 0.55); }
+.plate:active { transform: translateY(0); box-shadow: none; }
+.plate:disabled { opacity: 0.6; transform: none; box-shadow: none; }
+.plate-sun { background: var(--sun); color: var(--rail); }
+.plate-sun:hover { background: #f7c45c; }
+.plate-white { background: var(--stencil-white); color: var(--rail); }
+.plate-ink { background: var(--rail); color: var(--stencil-white); }
+.site input[type="range"] { accent-color: var(--rail); }
+.site .tabular { font-variant-numeric: tabular-nums; }
+html:has(.site) { scrollbar-color: #8f846f var(--limewash); }
+/* the floating nav sits over the hero map: keep the map's zoom buttons clear of it */
+.hero-map .maplibregl-ctrl-top-right { top: 4.25rem; }
+@media (max-width: 1023px) { .hero-map .maplibregl-ctrl-top-right { top: 0; } }

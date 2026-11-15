@@ -2,51 +2,125 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { ArrowRight, Menu, Search, UserRound, X } from "lucide-react";
 
-import { cx, Logo } from "@/components/ui";
+import { cx } from "@/components/ui";
+
+/** The site's mark on the gate: the signal bars painted on a plate, with the name in stencil. */
+function Mark({ light = true }: { light?: boolean }) {
+  return (
+    <span className={cx("inline-flex items-center gap-2.5", light ? "text-stencil-white" : "text-rail")}>
+      <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
+        <rect x="1" y="13" width="5" height="8" rx="1" fill="currentColor" opacity="0.55" />
+        <rect x="8.5" y="7.5" width="5" height="13.5" rx="1" fill="currentColor" opacity="0.8" />
+        <rect x="16" y="1" width="5" height="20" rx="1" fill="var(--sun)" />
+      </svg>
+      <span className="stencil text-[1.7rem] leading-none tracking-[0.03em]">Syltech</span>
+    </span>
+  );
+}
 
 const LINKS = [
-  { href: "/#features", label: "Features" },
-  { href: "/#pricing", label: "Pricing" },
-  { href: "/guides", label: "Guides" },
-  { href: "/#faq", label: "FAQ" },
+  { href: "/#near", id: "near", label: "Find internet" },
+  { href: "/#features", id: "features", label: "How it works" },
+  { href: "/#pricing", id: "pricing", label: "Pricing" },
+  { href: "/guides", id: "guides", label: "Guides" },
+  { href: "/#faq", id: "faq", label: "FAQ" },
 ];
 
-/** Top bar for the public site: always reachable logins for both kinds of user. */
-export function SiteNav() {
-  const [scrolled, setScrolled] = useState(false);
-  const [open, setOpen] = useState(false);
+/** Which landing section is on screen, for the nav's active pill. */
+function useSection(enabled: boolean) {
+  const [id, setId] = useState<string | null>(null);
   useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 8);
-    on();
-    window.addEventListener("scroll", on, { passive: true });
-    return () => window.removeEventListener("scroll", on);
-  }, []);
+    if (!enabled) return;
+    const els = LINKS.map((l) => document.getElementById(l.id)).filter(Boolean) as HTMLElement[];
+    const io = new IntersectionObserver((es) => {
+      const hit = es.filter((e) => e.isIntersecting).sort((x, y) => y.intersectionRatio - x.intersectionRatio)[0];
+      if (hit) setId(hit.target.id);
+    }, { rootMargin: "-35% 0px -55% 0px", threshold: [0, 0.25, 0.5] });
+    els.forEach((e) => io.observe(e));
+    const top = () => { if (window.scrollY < window.innerHeight * 0.5) setId(null); };
+    window.addEventListener("scroll", top, { passive: true });
+    return () => { io.disconnect(); window.removeEventListener("scroll", top); };
+  }, [enabled]);
+  return id;
+}
+
+/**
+ * Floating nav: it sits on the page instead of boxing it in. A capsule of links (the section you're
+ * in gets the solid pill), the name in the middle, and on the right a real search for your area plus
+ * the ISP door. Over the landing's map it floats; on other pages it rides at the top.
+ */
+export function SiteNav({ overlay = false }: { overlay?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const active = useSection(overlay);
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [open]);
+  const find = (e: React.FormEvent) => {
+    e.preventDefault();
+    const query = q.trim();
+    if (overlay) {
+      window.dispatchEvent(new CustomEvent("syltech:find", { detail: query }));
+      document.getElementById("near")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else {
+      window.location.href = `/?area=${encodeURIComponent(query)}#near`;
+    }
+    setQ("");
+  };
+  const capsule = "rounded-full bg-stencil-white/88 shadow-[0_10px_30px_-14px_rgb(23_21_31/0.45)] ring-1 ring-rail/10 backdrop-blur-md";
   return (
-    <header className={cx("sticky top-0 z-40 transition-colors", scrolled ? "border-b border-line bg-page/85 backdrop-blur-xl" : "border-b border-transparent")}>
-      <div className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
-        <Link href="/" aria-label="Syltech home"><Logo /></Link>
-        <nav className="hidden flex-1 items-center gap-1 md:flex" aria-label="Site">
-          {LINKS.map((l) => <Link key={l.href} href={l.href} className="rounded-md px-3 py-2 text-sm text-ink-2 hover:text-ink">{l.label}</Link>)}
+    <header className={cx("z-40 px-3 pt-3 sm:px-5", overlay ? "fixed inset-x-0 top-0" : "sticky top-0 bg-limewash/80 pb-3 backdrop-blur-md")}>
+      <div className="mx-auto grid max-w-[1400px] grid-cols-[1fr_auto_1fr] items-center gap-3">
+        <nav aria-label="Site" className={cx("hidden items-center gap-0.5 justify-self-start p-1 lg:flex", capsule)}>
+          {LINKS.map((l) => (
+            <Link key={l.href} href={l.href} aria-current={active === l.id ? "true" : undefined}
+              className={cx("rounded-full px-3.5 py-2 text-[0.92rem] font-medium transition-colors",
+                active === l.id ? "bg-rail text-stencil-white" : "text-rail/75 hover:bg-rail/[0.06] hover:text-rail")}>
+              {l.label}
+            </Link>
+          ))}
         </nav>
-        <div className="ml-auto hidden items-center gap-2 md:flex">
-          <Link href="/find" className="rounded-lg px-3 py-2 text-sm text-ink-2 hover:text-ink">Customer login</Link>
-          <Link href="/login" className="rounded-lg border border-line-strong px-3.5 py-2 text-sm text-ink hover:border-ink/40">ISP login</Link>
-          <Link href="/signup" className="rounded-lg bg-ink px-3.5 py-2 text-sm font-semibold text-page hover:bg-[#35304a]">Start free</Link>
+        <Link href="/" aria-label="Syltech home" className={cx("col-start-1 justify-self-start px-4 py-2 lg:col-start-2 lg:justify-self-center", capsule)}>
+          <Mark light={false} />
+        </Link>
+        <div className="col-start-3 flex items-center justify-end gap-2">
+          <form onSubmit={find} role="search" className={cx("hidden h-11 items-center gap-2 pl-4 pr-1 xl:flex", capsule)}>
+            <Search size={16} className="text-rail/60" aria-hidden="true" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Your estate or town" aria-label="Find internet in your estate or town"
+              className="w-40 bg-transparent text-[0.92rem] text-rail placeholder:text-rail/50 focus:outline-none" />
+            <button className="flex size-9 items-center justify-center rounded-full bg-sun text-rail transition-transform hover:scale-105" aria-label="Find internet here"><ArrowRight size={16} /></button>
+          </form>
+          <Link href="/login" aria-label="ISP login" title="ISP login" className={cx("hidden size-11 items-center justify-center text-rail transition-colors hover:bg-stencil-white lg:flex", capsule)}>
+            <UserRound size={18} />
+          </Link>
+          <Link href="/signup" className="hidden h-11 items-center rounded-full bg-rail px-5 text-[0.92rem] font-semibold text-stencil-white shadow-[0_10px_30px_-14px_rgb(23_21_31/0.6)] transition-colors hover:bg-[#2b2838] lg:flex">
+            Start as an ISP
+          </Link>
+          <button className={cx("flex size-11 items-center justify-center text-rail lg:hidden", capsule)} onClick={() => setOpen(!open)} aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open}>
+            {open ? <X size={20} /> : <Menu size={20} />}
+          </button>
         </div>
-        <button className="ml-auto p-2 text-ink md:hidden" onClick={() => setOpen(!open)} aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open}>
-          {open ? <X size={22} /> : <Menu size={22} />}
-        </button>
       </div>
       {open && (
-        <div className="border-t border-line bg-page px-4 pb-5 pt-2 md:hidden">
-          {LINKS.map((l) => <Link key={l.href} href={l.href} onClick={() => setOpen(false)} className="block py-3 text-ink-2">{l.label}</Link>)}
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <Link href="/find" className="rounded-lg border border-line-strong py-3 text-center text-sm text-ink">Customer login</Link>
-            <Link href="/login" className="rounded-lg border border-line-strong py-3 text-center text-sm text-ink">ISP login</Link>
+        <div className="mx-auto mt-2 max-w-[1400px] rounded-3xl bg-stencil-white p-3 shadow-[0_24px_48px_-20px_rgb(23_21_31/0.5)] lg:hidden" style={{ animation: "fade-up .3s cubic-bezier(.16,1,.3,1)" }}>
+          <form onSubmit={(e) => { find(e); setOpen(false); }} role="search" className="flex h-12 items-center gap-2 rounded-full bg-limewash pl-4 pr-1">
+            <Search size={16} className="text-rail/60" aria-hidden="true" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Your estate or town" aria-label="Find internet in your estate or town"
+              className="min-w-0 flex-1 bg-transparent text-rail placeholder:text-rail/50 focus:outline-none" />
+            <button className="flex size-10 items-center justify-center rounded-full bg-sun text-rail" aria-label="Find internet here"><ArrowRight size={17} /></button>
+          </form>
+          <nav aria-label="Site" className="mt-2 flex flex-col">
+            {LINKS.map((l) => <Link key={l.href} href={l.href} onClick={() => setOpen(false)} className="rounded-2xl px-4 py-3 text-lg font-medium text-rail hover:bg-limewash">{l.label}</Link>)}
+          </nav>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <Link href="/login" onClick={() => setOpen(false)} className="flex h-12 items-center justify-center gap-2 rounded-full bg-limewash font-semibold text-rail"><UserRound size={17} /> ISP login</Link>
+            <Link href="/signup" onClick={() => setOpen(false)} className="flex h-12 items-center justify-center rounded-full bg-rail font-semibold text-stencil-white">Start as an ISP</Link>
           </div>
-          <Link href="/signup" className="mt-2 block rounded-lg bg-ink py-3 text-center text-sm font-semibold text-page">Start free</Link>
         </div>
       )}
     </header>
@@ -55,26 +129,28 @@ export function SiteNav() {
 
 export function SiteFooter() {
   return (
-    <footer className="border-t border-line">
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:grid-cols-4">
-        <div className="sm:col-span-2">
-          <Logo />
-          <p className="mt-3 max-w-sm text-sm text-muted">ISP management for MikroTik networks in Kenya: routers, packages, customers and M-Pesa in one place.</p>
+    <footer className="bg-rail text-stencil-white">
+      <div className="mx-auto grid max-w-[1400px] gap-10 px-4 py-14 sm:grid-cols-[1.4fr_1fr_1fr]">
+        <div>
+          <Mark />
+          <p className="mt-4 max-w-sm text-sm text-stencil-white/65">ISP management for MikroTik networks in Kenya: routers, packages, customers and M-Pesa in one place.</p>
         </div>
-        <div className="flex flex-col gap-2 text-sm">
-          <p className="text-sm font-semibold text-ink">Product</p>
-          <Link href="/#features" className="text-ink-2 hover:text-ink">Features</Link>
-          <Link href="/#pricing" className="text-ink-2 hover:text-ink">Pricing</Link>
-          <Link href="/guides" className="text-ink-2 hover:text-ink">Guides</Link>
+        <div className="flex flex-col gap-1.5 text-sm">
+          <p className="stencil mb-1 text-lg text-stencil-white">Customers</p>
+          <Link href="/#near" className="text-stencil-white/75 hover:text-stencil-white">Find internet near you</Link>
+          <Link href="/find" className="text-stencil-white/75 hover:text-stencil-white">Log in to your Wi-Fi</Link>
+          <Link href="/#faq" className="text-stencil-white/75 hover:text-stencil-white">Questions</Link>
         </div>
-        <div className="flex flex-col gap-2 text-sm">
-          <p className="text-sm font-semibold text-ink">Sign in</p>
-          <Link href="/login" className="text-ink-2 hover:text-ink">ISP dashboard</Link>
-          <Link href="/find" className="text-ink-2 hover:text-ink">Internet customers</Link>
-          <Link href="/signup" className="text-ink-2 hover:text-ink">Create an ISP account</Link>
+        <div className="flex flex-col gap-1.5 text-sm">
+          <p className="stencil mb-1 text-lg text-stencil-white">Internet providers</p>
+          <Link href="/#features" className="text-stencil-white/75 hover:text-stencil-white">How it works</Link>
+          <Link href="/#pricing" className="text-stencil-white/75 hover:text-stencil-white">Pricing</Link>
+          <Link href="/guides" className="text-stencil-white/75 hover:text-stencil-white">Guides</Link>
+          <Link href="/login" className="text-stencil-white/75 hover:text-stencil-white">ISP login</Link>
+          <Link href="/signup" className="text-stencil-white/75 hover:text-stencil-white">Create an ISP account</Link>
         </div>
       </div>
-      <p className="mx-auto max-w-6xl px-4 pb-8 text-xs text-muted">© {new Date().getFullYear()} Syltech Telecom</p>
+      <p className="mx-auto max-w-[1400px] border-t border-white/10 px-4 py-6 text-xs text-stencil-white/50">© {new Date().getFullYear()} Syltech Telecom</p>
     </footer>
   );
 }

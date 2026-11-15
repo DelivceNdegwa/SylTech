@@ -1,0 +1,607 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-15T18:15:51+00:00",
+  "title": "Design System: Syltech Telecom",
+  "extensions": {
+    "colorMeta": {
+      "gate-green": {
+        "role": "primary",
+        "displayName": "Gate Green Enamel",
+        "canonical": "oklch(37.7% 0.069 167.6)",
+        "tonalRamp": [
+          "#001008",
+          "#0a2c21",
+          "#214b3c",
+          "#396d5a",
+          "#5b8f7b",
+          "#84b09e",
+          "#aed3c3",
+          "#daf6ea"
+        ]
+      },
+      "gate-green-frame": {
+        "role": "primary",
+        "displayName": "Gate Green Frame",
+        "canonical": "oklch(32.3% 0.058 168.3)",
+        "tonalRamp": [
+          "#010f09",
+          "#102b22",
+          "#284a3d",
+          "#416b5b",
+          "#628d7c",
+          "#8aafa0",
+          "#b3d1c5",
+          "#ddf5eb"
+        ]
+      },
+      "cobalt": {
+        "role": "secondary",
+        "displayName": "Cobalt Enamel",
+        "canonical": "oklch(42.2% 0.181 266.0)",
+        "tonalRamp": [
+          "#01032f",
+          "#0b1d5c",
+          "#1e398c",
+          "#3457bf",
+          "#537be5",
+          "#7ba1fd",
+          "#a6c7ff",
+          "#d3eeff"
+        ]
+      },
+      "cobalt-frame": {
+        "role": "secondary",
+        "displayName": "Cobalt Frame",
+        "canonical": "oklch(36.7% 0.155 266.0)",
+        "tonalRamp": [
+          "#01052a",
+          "#0e1f54",
+          "#233c82",
+          "#3a5bb2",
+          "#597dd8",
+          "#81a3f1",
+          "#abc8ff",
+          "#d7eeff"
+        ]
+      },
+      "oxide": {
+        "role": "tertiary",
+        "displayName": "Oxide Red Enamel",
+        "canonical": "oklch(39.2% 0.123 30.5)",
+        "tonalRamp": [
+          "#1f0000",
+          "#43120b",
+          "#6c2a21",
+          "#974538",
+          "#bd6658",
+          "#db8e81",
+          "#f8b7ab",
+          "#ffe0d7"
+        ]
+      },
+      "oxide-frame": {
+        "role": "tertiary",
+        "displayName": "Oxide Frame",
+        "canonical": "oklch(33.9% 0.105 30.4)",
+        "tonalRamp": [
+          "#1c0201",
+          "#401610",
+          "#672f26",
+          "#904a3f",
+          "#b56b5e",
+          "#d49286",
+          "#f2baaf",
+          "#ffe2da"
+        ]
+      },
+      "sun": {
+        "role": "accent",
+        "displayName": "Sun Plate",
+        "canonical": "oklch(81.9% 0.150 80.8)",
+        "tonalRamp": [
+          "#1a0500",
+          "#3c1d00",
+          "#613800",
+          "#895500",
+          "#ac7700",
+          "#cb9d46",
+          "#e9c380",
+          "#ffeab7"
+        ]
+      },
+      "sun-hover": {
+        "role": "accent",
+        "displayName": "Sun Plate Lit",
+        "canonical": "oklch(84.6% 0.134 82.9)",
+        "tonalRamp": [
+          "#180600",
+          "#391f00",
+          "#5c3a00",
+          "#835800",
+          "#a67a03",
+          "#c59f53",
+          "#e4c589",
+          "#ffebbd"
+        ]
+      },
+      "coral": {
+        "role": "map",
+        "displayName": "Tower Coral",
+        "canonical": "oklch(66.0% 0.189 34.1)",
+        "tonalRamp": [
+          "#270000",
+          "#510000",
+          "#7e0e00",
+          "#ae2802",
+          "#d65032",
+          "#f37f64",
+          "#ffac95",
+          "#ffd9c6"
+        ]
+      },
+      "signal": {
+        "role": "map",
+        "displayName": "Signal Teal",
+        "canonical": "oklch(63.5% 0.107 190.8)",
+        "tonalRamp": [
+          "#001110",
+          "#002f2d",
+          "#004f4c",
+          "#00726f",
+          "#199590",
+          "#60b6b1",
+          "#94d8d4",
+          "#c7fbf7"
+        ]
+      },
+      "violet": {
+        "role": "map",
+        "displayName": "You-Are-Here Violet",
+        "canonical": "oklch(55.0% 0.232 284.4)",
+        "tonalRamp": [
+          "#0d0038",
+          "#240568",
+          "#3f229c",
+          "#5c3ed3",
+          "#7a64fb",
+          "#9b91ff",
+          "#bfbbff",
+          "#e5e4ff"
+        ]
+      },
+      "limewash": {
+        "role": "neutral",
+        "displayName": "Limewash Wall",
+        "canonical": "oklch(94.0% 0.021 81.8)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#28251e",
+          "#464138",
+          "#676055",
+          "#888176",
+          "#aaa49a",
+          "#cdc8c0",
+          "#f2eee7"
+        ]
+      },
+      "stencil-white": {
+        "role": "neutral",
+        "displayName": "Stencil White",
+        "canonical": "oklch(97.7% 0.013 86.8)",
+        "tonalRamp": [
+          "#0c0b08",
+          "#272521",
+          "#44423c",
+          "#64615a",
+          "#85827b",
+          "#a8a59e",
+          "#cbc9c3",
+          "#f0eeea"
+        ]
+      },
+      "rail": {
+        "role": "neutral",
+        "displayName": "Rail Ink",
+        "canonical": "oklch(20.3% 0.020 293.7)",
+        "tonalRamp": [
+          "#0b0a0f",
+          "#25242b",
+          "#42414a",
+          "#615f6b",
+          "#83808d",
+          "#a5a3ae",
+          "#c9c8d1",
+          "#eeedf5"
+        ]
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Weathered Ink",
+        "canonical": "oklch(40.7% 0.045 292.8)",
+        "tonalRamp": [
+          "#0b0914",
+          "#252332",
+          "#423f53",
+          "#625d77",
+          "#837e9a",
+          "#a5a1ba",
+          "#c9c6db",
+          "#efecfd"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Faded Ink",
+        "canonical": "oklch(53.3% 0.044 294.7)",
+        "tonalRamp": [
+          "#0c0913",
+          "#262231",
+          "#433f53",
+          "#625d76",
+          "#847e99",
+          "#a6a1b9",
+          "#cac6da",
+          "#efecfc"
+        ]
+      },
+      "limewash-rule": {
+        "role": "neutral",
+        "displayName": "Limewash Rule",
+        "canonical": "oklch(82.1% 0.033 82.8)",
+        "tonalRamp": [
+          "#0e0b04",
+          "#2a2419",
+          "#494133",
+          "#6a604e",
+          "#8b816e",
+          "#ada493",
+          "#d0c8ba",
+          "#f4eee3"
+        ]
+      },
+      "map-ground": {
+        "role": "map",
+        "displayName": "Clay Ground",
+        "canonical": "oklch(93.4% 0.021 79.1)",
+        "tonalRamp": [
+          "#0e0b07",
+          "#29241e",
+          "#474138",
+          "#676055",
+          "#898176",
+          "#aba49a",
+          "#cec8c0",
+          "#f2eee7"
+        ]
+      },
+      "map-clay": {
+        "role": "map",
+        "displayName": "Clay Building",
+        "canonical": "oklch(97.0% 0.015 77.1)",
+        "tonalRamp": [
+          "#0d0b08",
+          "#282520",
+          "#46413b",
+          "#666058",
+          "#878179",
+          "#a9a49d",
+          "#cdc8c2",
+          "#f1eee9"
+        ]
+      },
+      "map-clay-top": {
+        "role": "map",
+        "displayName": "Clay Roof",
+        "canonical": "oklch(99.4% 0.007 88.6)",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#262523",
+          "#43423f",
+          "#63615d",
+          "#84827e",
+          "#a6a5a1",
+          "#cac9c6",
+          "#efeeec"
+        ]
+      },
+      "map-road": {
+        "role": "map",
+        "displayName": "Road White",
+        "canonical": "oklch(100.0% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "map-road-edge": {
+        "role": "map",
+        "displayName": "Road Kerb",
+        "canonical": "oklch(84.2% 0.035 78.6)",
+        "tonalRamp": [
+          "#0f0a04",
+          "#2b2419",
+          "#4a4031",
+          "#6c5f4c",
+          "#8d806d",
+          "#afa392",
+          "#d1c8b9",
+          "#f5ede2"
+        ]
+      },
+      "map-park": {
+        "role": "map",
+        "displayName": "Park Green",
+        "canonical": "oklch(87.9% 0.056 148.3)",
+        "tonalRamp": [
+          "#040e05",
+          "#192a1b",
+          "#324935",
+          "#4d6a51",
+          "#6d8b71",
+          "#93ad96",
+          "#bad0bc",
+          "#e3f4e4"
+        ]
+      },
+      "map-water": {
+        "role": "map",
+        "displayName": "Water Blue",
+        "canonical": "oklch(81.0% 0.071 225.8)",
+        "tonalRamp": [
+          "#000e16",
+          "#062936",
+          "#1c4858",
+          "#33697e",
+          "#558ba0",
+          "#80adc0",
+          "#abd0e0",
+          "#d7f4ff"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Stencil Display",
+        "purpose": "Hero and closing lines only; uppercase, balanced."
+      },
+      "headline": {
+        "displayName": "Stencil Headline",
+        "purpose": "Section heads and the provider step words."
+      },
+      "title": {
+        "displayName": "Stencil Title",
+        "purpose": "Provider names, empty states, price board name, footer heads."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Running copy in Instrument Sans."
+      },
+      "body-lead": {
+        "displayName": "Lead",
+        "purpose": "One or two sentences under a headline."
+      },
+      "label": {
+        "displayName": "Plate Label",
+        "purpose": "Stencil caps on painted plates (buttons)."
+      },
+      "nav": {
+        "displayName": "Nav",
+        "purpose": "Capsule links, nav search and nav CTA."
+      },
+      "mono": {
+        "displayName": "Terminal Mono",
+        "purpose": "Real commands and log lines inside the terminal mock only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "welded-frame",
+        "value": "inset 0 0 0 10px var(--frame), inset 0 0 0 11px rgb(255 255 255 / 0.08)",
+        "purpose": "The frame bar inside every enamel gate leaf."
+      },
+      {
+        "name": "open-leaf",
+        "value": "28px 0 44px -24px rgb(0 0 0 / 0.45)",
+        "purpose": "The hero leaf casting onto the map, desktop only."
+      },
+      {
+        "name": "floating-capsule",
+        "value": "0 10px 30px -14px rgb(23 21 31 / 0.45)",
+        "purpose": "Nav capsules floating over the map."
+      },
+      {
+        "name": "plate-lift",
+        "value": "0 10px 18px -10px rgb(23 21 31 / 0.55)",
+        "purpose": "Plate hover, with translateY(-2px)."
+      },
+      {
+        "name": "standing-board",
+        "value": "0 24px 44px -28px rgb(23 21 31 / 0.55)",
+        "purpose": "Price board standing off the limewash."
+      },
+      {
+        "name": "standing-object",
+        "value": "0 40px 70px -30px rgb(0 0 0 / 0.75)",
+        "purpose": "Terminal and phone mocks standing off enamel."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Plates, fade-ups, map pulses: everything that settles."
+      },
+      {
+        "name": "plate",
+        "value": "0.25s",
+        "purpose": "Plate lift and shadow."
+      },
+      {
+        "name": "reveal",
+        "value": "300ms to 500ms grid-template-rows",
+        "purpose": "Accordion answers and provider step bodies opening."
+      },
+      {
+        "name": "fade-up",
+        "value": "0.3s to 0.4s, translateY(6px) to none",
+        "purpose": "New terminal lines, phone states, the mobile menu."
+      },
+      {
+        "name": "map-loader-draw",
+        "value": "1.3s cubic-bezier(0.65, 0, 0.35, 1)",
+        "purpose": "The loader drawing its streets (pinned)."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce",
+        "purpose": "Static map, no pulses, terminal shows all lines, no auto-advance."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Sun Plate",
+      "kind": "button",
+      "refersTo": "plate-sun",
+      "description": "The customer's action: find internet, use my location, see packages.",
+      "html": "<button class=\"ds-plate ds-plate-sun\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"22\" y1=\"12\" x2=\"18\" y2=\"12\"/><line x1=\"6\" y1=\"12\" x2=\"2\" y2=\"12\"/><line x1=\"12\" y1=\"6\" x2=\"12\" y2=\"2\"/><line x1=\"12\" y1=\"22\" x2=\"12\" y2=\"18\"/></svg> Find internet near me</button>",
+      "css": ".ds-plate { display:inline-flex; align-items:center; gap:0.5rem; height:3.25rem; padding:0 1.4rem; border:0; border-radius:6px; font-family: var(--font-stencil), 'Big Shoulders Stencil', sans-serif; font-weight:800; font-size:1.3rem; letter-spacing:0.04em; text-transform:uppercase; cursor:pointer; transition: transform .25s cubic-bezier(0.16,1,0.3,1), box-shadow .25s cubic-bezier(0.16,1,0.3,1), background-color .2s; } .ds-plate:hover { transform:translateY(-2px); box-shadow:0 10px 18px -10px rgb(23 21 31 / 0.55); } .ds-plate:active { transform:none; box-shadow:none; } .ds-plate:focus-visible { outline:2px solid #17151f; outline-offset:2px; } .ds-plate-sun { background:#f5b83d; color:#17151f; } .ds-plate-sun:hover { background:#f7c45c; }"
+    },
+    {
+      "name": "White Plate",
+      "kind": "button",
+      "refersTo": "plate-white",
+      "description": "The provider's action, on enamel.",
+      "html": "<div class=\"ds-field\"><button class=\"ds-plate ds-plate-white\">I run an ISP <svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg></button></div>",
+      "css": ".ds-plate { display:inline-flex; align-items:center; gap:0.5rem; height:3.25rem; padding:0 1.4rem; border:0; border-radius:6px; font-family: var(--font-stencil), 'Big Shoulders Stencil', sans-serif; font-weight:800; font-size:1.3rem; letter-spacing:0.04em; text-transform:uppercase; cursor:pointer; transition: transform .25s cubic-bezier(0.16,1,0.3,1), box-shadow .25s cubic-bezier(0.16,1,0.3,1), background-color .2s; } .ds-plate:hover { transform:translateY(-2px); box-shadow:0 10px 18px -10px rgb(23 21 31 / 0.55); } .ds-plate:active { transform:none; box-shadow:none; } .ds-plate:focus-visible { outline:2px solid #17151f; outline-offset:2px; } .ds-field { background:#0f4d3a; padding:24px; } .ds-plate-white { background:#fbf7ee; color:#17151f; }"
+    },
+    {
+      "name": "Ink Plate",
+      "kind": "button",
+      "refersTo": "plate-ink",
+      "description": "Account and payment actions, on limewash.",
+      "html": "<button class=\"ds-plate ds-plate-ink\">Create your ISP account <svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg></button>",
+      "css": ".ds-plate { display:inline-flex; align-items:center; gap:0.5rem; height:3.25rem; padding:0 1.4rem; border:0; border-radius:6px; font-family: var(--font-stencil), 'Big Shoulders Stencil', sans-serif; font-weight:800; font-size:1.3rem; letter-spacing:0.04em; text-transform:uppercase; cursor:pointer; transition: transform .25s cubic-bezier(0.16,1,0.3,1), box-shadow .25s cubic-bezier(0.16,1,0.3,1), background-color .2s; } .ds-plate:hover { transform:translateY(-2px); box-shadow:0 10px 18px -10px rgb(23 21 31 / 0.55); } .ds-plate:active { transform:none; box-shadow:none; } .ds-plate:focus-visible { outline:2px solid #17151f; outline-offset:2px; } .ds-plate-ink { background:#17151f; color:#fbf7ee; }"
+    },
+    {
+      "name": "Floating Nav",
+      "kind": "nav",
+      "refersTo": "nav-capsule",
+      "description": "Separate capsules over the map: links with an active ink pill, the name centred, search, login and CTA on the right.",
+      "html": "<div class=\"ds-navwrap\"><nav class=\"ds-cap ds-links\"><a href=\"#\">Find internet</a><a href=\"#\" class=\"on\" aria-current=\"true\">How it works</a><a href=\"#\">Pricing</a><a href=\"#\">Guides</a></nav><a href=\"#\" class=\"ds-cap ds-mark\"><svg width=\"22\" height=\"22\" viewBox=\"0 0 22 22\"><rect x=\"1\" y=\"13\" width=\"5\" height=\"8\" rx=\"1\" fill=\"currentColor\" opacity=\"0.55\"/><rect x=\"8.5\" y=\"7.5\" width=\"5\" height=\"13.5\" rx=\"1\" fill=\"currentColor\" opacity=\"0.8\"/><rect x=\"16\" y=\"1\" width=\"5\" height=\"20\" rx=\"1\" fill=\"#f5b83d\"/></svg><span>Syltech</span></a><div class=\"ds-right\"><a href=\"#\" class=\"ds-cap ds-icon\" aria-label=\"ISP login\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"8\" r=\"5\"/><path d=\"M20 21a8 8 0 0 0-16 0\"/></svg></a><a href=\"#\" class=\"ds-cta\">Start as an ISP</a></div></div>",
+      "css": ".ds-navwrap { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px; background:#f1e8da; font-family:var(--font-instrument),'Instrument Sans',sans-serif; } .ds-cap { border-radius:9999px; background:rgb(251 247 238 / 0.88); box-shadow:0 10px 30px -14px rgb(23 21 31 / 0.45), 0 0 0 1px rgb(23 21 31 / 0.1); backdrop-filter:blur(12px); color:#17151f; text-decoration:none; } .ds-links { display:flex; gap:2px; padding:4px; } .ds-links a { padding:8px 14px; border-radius:9999px; font-size:0.92rem; font-weight:500; color:rgb(23 21 31 / 0.75); text-decoration:none; transition:background-color .2s, color .2s; } .ds-links a:hover { background:rgb(23 21 31 / 0.06); color:#17151f; } .ds-links a.on { background:#17151f; color:#fbf7ee; } .ds-links a:focus-visible, .ds-cta:focus-visible, .ds-icon:focus-visible { outline:2px solid #17151f; outline-offset:2px; } .ds-mark { display:inline-flex; align-items:center; gap:10px; padding:8px 16px; } .ds-mark span { font-family: var(--font-stencil), 'Big Shoulders Stencil', sans-serif; font-weight:800; font-size:1.7rem; line-height:1; text-transform:uppercase; letter-spacing:0.03em; } .ds-right { display:flex; gap:8px; } .ds-icon { display:flex; width:44px; height:44px; align-items:center; justify-content:center; transition:background-color .2s; } .ds-icon:hover { background:#fbf7ee; } .ds-cta { display:flex; height:44px; align-items:center; padding:0 20px; border-radius:9999px; background:#17151f; color:#fbf7ee; font-size:0.92rem; font-weight:600; text-decoration:none; box-shadow:0 10px 30px -14px rgb(23 21 31 / 0.6); transition:background-color .2s; } .ds-cta:hover { background:#2b2838; }"
+    },
+    {
+      "name": "Nav Area Search",
+      "kind": "input",
+      "refersTo": "search-go",
+      "description": "A real area search in a capsule; the go button is sun because it is the customer's action.",
+      "html": "<form class=\"ds-search\" role=\"search\" onsubmit=\"return false\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input placeholder=\"Your estate or town\" aria-label=\"Find internet in your estate or town\"><button aria-label=\"Find internet here\"><svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg></button></form>",
+      "css": ".ds-search { display:inline-flex; height:44px; align-items:center; gap:8px; padding:0 4px 0 16px; border-radius:9999px; background:rgb(251 247 238 / 0.88); box-shadow:0 10px 30px -14px rgb(23 21 31 / 0.45), 0 0 0 1px rgb(23 21 31 / 0.1); color:rgb(23 21 31 / 0.6); } .ds-search input { width:160px; border:0; background:transparent; font:500 0.92rem var(--font-instrument),'Instrument Sans',sans-serif; color:#17151f; } .ds-search input:focus { outline:none; } .ds-search input::placeholder { color:rgb(23 21 31 / 0.5); } .ds-search button { display:flex; width:36px; height:36px; align-items:center; justify-content:center; border:0; border-radius:9999px; background:#f5b83d; color:#17151f; cursor:pointer; transition:transform .2s; } .ds-search button:hover { transform:scale(1.05); } .ds-search button:focus-visible { outline:2px solid #17151f; outline-offset:2px; }"
+    },
+    {
+      "name": "Area Field",
+      "kind": "input",
+      "refersTo": "input-area",
+      "description": "The near-you field beside a plate; rail border, sun focus ring.",
+      "html": "<label class=\"ds-area\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\"/><path d=\"m21 21-4.3-4.3\"/></svg><input placeholder=\"Or type your estate or town\" aria-label=\"Your estate or town\"></label>",
+      "css": ".ds-area { position:relative; display:block; max-width:360px; color:#6e6884; } .ds-area svg { position:absolute; left:14px; top:50%; transform:translateY(-50%); } .ds-area input { width:100%; height:3.25rem; padding:0 12px 0 40px; border:2px solid rgb(23 21 31 / 0.8); border-radius:6px; background:#fbf7ee; color:#17151f; font:400 0.9375rem var(--font-instrument),'Instrument Sans',sans-serif; transition:border-color .2s, box-shadow .2s; } .ds-area input::placeholder { color:#6e6884; } .ds-area input:focus { outline:none; border-color:#17151f; box-shadow:0 0 0 4px rgb(245 184 61 / 0.5); }"
+    },
+    {
+      "name": "Gate Leaf",
+      "kind": "card",
+      "refersTo": "leaf-green",
+      "description": "A flat enamel leaf with the welded inset frame, stencil headline, one line of copy, plates.",
+      "html": "<section class=\"ds-leaf\"><h1>Good internet starts on your street.</h1><p>See whose network reaches you, what it costs, and pay with M-Pesa in seconds.</p><div class=\"ds-row\"><button class=\"ds-plate ds-plate-sun\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"22\" y1=\"12\" x2=\"18\" y2=\"12\"/><line x1=\"6\" y1=\"12\" x2=\"2\" y2=\"12\"/><line x1=\"12\" y1=\"6\" x2=\"12\" y2=\"2\"/><line x1=\"12\" y1=\"22\" x2=\"12\" y2=\"18\"/></svg> Find internet near me</button><button class=\"ds-plate ds-plate-white\">I run an ISP <svg width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/></svg></button></div></section>",
+      "css": ".ds-plate { display:inline-flex; align-items:center; gap:0.5rem; height:3.25rem; padding:0 1.4rem; border:0; border-radius:6px; font-family: var(--font-stencil), 'Big Shoulders Stencil', sans-serif; font-weight:800; font-size:1.3rem; letter-spacing:0.04em; text-transform:uppercase; cursor:pointer; transition: transform .25s cubic-bezier(0.16,1,0.3,1), box-shadow .25s cubic-bezier(0.16,1,0.3,1), background-color .2s; } .ds-plate:hover { transform:translateY(-2px); box-shadow:0 10px 18px -10px rgb(23 21 31 / 0.55); } .ds-plate:active { transform:none; box-shadow:none; } .ds-plate:focus-visible { outline:2px solid #17151f; outline-offset:2px; } .ds-leaf { background:#0f4d3a; color:#fbf7ee; padding:56px 40px 48px; box-shadow:inset 0 0 0 10px #0b3d2e, inset 0 0 0 11px rgb(255 255 255 / 0.08); } .ds-leaf h1 { margin:0; font-family: var(--font-stencil), 'Big Shoulders Stencil', sans-serif; font-weight:800; font-size:clamp(2.9rem,6.3vw,4.5rem); line-height:0.88; letter-spacing:0.005em; text-transform:uppercase; text-wrap:balance; } .ds-leaf p { margin:20px 0 0; max-width:28rem; font:400 1.125rem/1.55 var(--font-instrument),'Instrument Sans',sans-serif; color:rgb(251 247 238 / 0.85); } .ds-row { display:flex; flex-wrap:wrap; gap:12px; margin-top:24px; } .ds-plate-sun { background:#f5b83d; color:#17151f; } .ds-plate-sun:hover { background:#f7c45c; } .ds-plate-white { background:#fbf7ee; color:#17151f; }"
+    },
+    {
+      "name": "Price Board",
+      "kind": "custom",
+      "refersTo": "price-board",
+      "description": "The painted tariff board: oxide-bordered stencil-white face, dashed rows, oxide stencil total.",
+      "html": "<div class=\"ds-board\"><p class=\"ds-bt\">Syltech price board</p><div class=\"ds-brow\"><span>PPPoE homes <b>120</b></span><span>KES 2,400</span></div><div class=\"ds-btot\"><span>You'd pay a month</span><strong>KES 4,200</strong></div></div>",
+      "css": ".ds-board { max-width:440px; padding:36px; border:7px solid #7a2318; border-radius:8px; background:#fbf7ee; color:#17151f; box-shadow:0 24px 44px -28px rgb(23 21 31 / 0.55); font-family:var(--font-instrument),'Instrument Sans',sans-serif; } .ds-bt, .ds-brow b, .ds-btot strong { font-family: var(--font-stencil), 'Big Shoulders Stencil', sans-serif; font-weight:800; text-transform:uppercase; line-height:0.88; } .ds-bt { margin:0; font-size:1.875rem; color:#7a2318; } .ds-brow { display:flex; justify-content:space-between; margin-top:20px; padding-top:20px; border-top:1px dashed #cfc3ad; font-size:1.125rem; font-variant-numeric:tabular-nums; } .ds-brow b { font-size:1.5rem; margin-left:4px; } .ds-btot { display:flex; justify-content:space-between; align-items:flex-end; margin-top:20px; padding-top:20px; border-top:3px solid #17151f; color:#4a4560; } .ds-btot strong { font-size:3rem; color:#7a2318; font-variant-numeric:tabular-nums; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Estate Gate",
+    "overview": "**Creative North Star: \"The Estate Gate\"**\n\nThe public site is a painted steel estate gate: flat enamel leaves in gate green, cobalt and oxide red, stencilled capitals, painted plates for buttons, all set into a limewash wall. Through the open gate you see your own streets: the live clay-modelled map of the neighbourhood with providers' towers and their reach. The gate is loud and poster-like; the map behind it stays soft, matte and daylit, and the two never trade materials.\n\nDensity is low and the scale is big. One enamel owns each viewport, sections step from dusk enamel (green hero, cobalt providers, oxide hotspot) to daylight limewash (pricing, near you, guides, questions) and back to a closing green leaf. Display type is set at poster size; reading copy stays calm and plain.\n\nNothing is faked: no pressed ribs, rivets, rust or texture overlays. Material is carried by flat colour, the welded frame bar inside each leaf, and stencil lettering. Proof is real things (the map, the tariff, the hotspot page flow), never invented numbers.",
+    "keyCharacteristics": [
+      "Flat enamel fields with an inset welded frame, set on a limewash wall.",
+      "Big Shoulders Stencil caps at poster scale; Instrument Sans for everything you read.",
+      "Every colour has one job; the customer's action is always sun.",
+      "A floating capsule nav over the map instead of a bar that boxes the page in.",
+      "The clay MapLibre map is its own pinned sub-system, seen through the gate."
+    ],
+    "rules": [
+      {
+        "name": "The Colour Law Rule",
+        "body": "Sun is the customer's action. A stencil-white plate is the provider's action (\"I run an ISP\", \"Start as a provider\"). An ink plate is an account or payment action (\"Create your ISP account\", \"Pay KES 60 · M-Pesa\"). Violet means only \"you\" on the map; coral only towers; teal only signal. No colour is borrowed for emphasis.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Enamel Per Viewport Rule",
+        "body": "A viewport is owned by one enamel or by limewash, never two enamels side by side. Enamel sections carry stencil-white type; limewash sections carry rail type.",
+        "section": "colors"
+      },
+      {
+        "name": "The Labelled Colour Rule",
+        "body": "Colour is never the only signal: the map has a key (\"Provider's tower\", \"Its reach and signal\", \"Homes online\") and every plate has words.",
+        "section": "colors"
+      },
+      {
+        "name": "The Stencil Speaks, Sans Explains Rule",
+        "body": "Stencil is for headlines, plates, provider names and figures on the price board; never for a paragraph, a form label or a nav link. One stencil statement per block, followed by at most one or two sentences of sans.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Money Rule",
+        "body": "Prices, counts and distances use tabular numerals; the big monthly figure on the price board is stencil in oxide.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Enamel Rule",
+        "body": "Panels are flat paint. No ribs, rivets, grain, gradients or glow; the frame bar and the stencil carry the material.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** follow the Colour Law: sun for the customer's action, a white plate for the provider's, an ink plate for account and payment actions.",
+      "**Do** give each viewport one enamel (gate-green, cobalt or oxide) or limewash, with the matching frame shade as an inset 10px frame.",
+      "**Do** set headlines, plates and provider names in Big Shoulders Stencil 800 caps, and everything read in Instrument Sans.",
+      "**Do** separate daylight content with 3px rail rules and 1px limewash rules instead of cards.",
+      "**Do** show a real, working object (map, terminal, phone, price board) beside each statement.",
+      "**Do** keep the map key and words on every coloured thing."
+    ],
+    "donts": [
+      "**Don't** put sun on a headline, a decoration or a provider's action; it belongs to the customer.",
+      "**Don't** use violet anywhere but \"you\" on the map.",
+      "**Don't** reintroduce pressed-sheet ribs, rivets, rust or texture; the enamel stays flat.",
+      "**Don't** turn the nav back into a full-width bar or a logo-left link row; it floats as capsules.",
+      "**Don't** restyle the clay map or its loader to match the gate; they are pinned.",
+      "**Don't** use eyebrow labels, pill badges, stat rows, icon-card grids, glow blobs or gradient text.",
+      "**Don't** pair a visible border with a shadow on the same element, or use hard offset shadows."
+    ]
+  }
+}

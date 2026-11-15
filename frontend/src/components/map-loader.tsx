@@ -6,7 +6,7 @@
  * so it shows on the very first paint, even before the map code has downloaded.
  */
 
-type Inset = { bottom?: number; left?: number };
+type Inset = { bottom?: number; left?: number; narrowBottom?: number };
 
 // Deterministic "neighbourhood": the same streets every visit.
 function rng(seed: number) {
@@ -33,7 +33,7 @@ export function MapLoader({ inset, className = "", onFaded }: { inset?: Inset; c
   // Matches RegionMap's padding so the loader's tower sits where the real one will.
   const style = {
     "--fx": `calc(var(--wide, 0) * ${(inset?.left ?? 0) / 2} * 100% + 50%)`,
-    "--fy": `calc((1 - min(0.7, ${inset?.bottom ?? 0} + (1 - var(--wide, 0)) * ${inset?.bottom ? 0.25 : 0})) * 50%)`,
+    "--fy": `calc((1 - var(--wide, 0) * ${inset?.bottom ?? 0} - (1 - var(--wide, 0)) * ${Math.min(0.75, inset?.narrowBottom ?? (inset?.bottom ? inset.bottom + 0.25 : 0))}) * 50%)`,
   } as React.CSSProperties;
   return (
     <div className={`map-loader absolute inset-0 overflow-hidden bg-[#f1e8da] ${className}`} style={style} aria-hidden="true"
