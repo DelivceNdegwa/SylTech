@@ -36,7 +36,54 @@
   --focus: #ffffff;
 }
 
+/*
+  Public site: "Clay streets" (see DESIGN.md). Wrap public pages in .site: the same semantic tokens,
+  re-valued for a light, lively world, plus colours that each mean one thing on the map.
+*/
+.site {
+  --page: #fbf6ee;
+  --surface: #ffffff;
+  --surface-solid: #ffffff;
+  --surface-2: #f3ece2;
+  --ink: #1e1a2b;
+  --ink-2: #4a4560;
+  --muted: #6e6884;
+  --line: #e6ded1;
+  --line-strong: #d6ccbc;
+  --teal: #1e1a2b;
+  --teal-hover: #35304a;
+  --teal-ink: #fbf6ee;
+  --teal-soft: rgb(30 26 43 / 0.05);
+  --focus: #6b4cf0;
+  --coral: #ef5b3a;
+  --signal: #0e9f9a;
+  --sun: #f5b83d;
+  --violet: #6b4cf0;
+  --violet-hover: #5a3cdc;
+  --clay: #f3ece2;
+  background: var(--page);
+  color: var(--ink);
+  color-scheme: light;
+}
+.site ::selection {
+  background: #6b4cf0;
+  color: #fff;
+}
+.site :focus-visible {
+  outline-color: #6b4cf0;
+}
+html:has(.site) {
+  background: #fbf6ee;
+  color-scheme: light;
+}
+
 @theme inline {
+  --color-coral: var(--coral);
+  --color-signal: var(--signal);
+  --color-sun: var(--sun);
+  --color-violet: var(--violet);
+  --color-violet-hover: var(--violet-hover);
+  --color-clay: var(--clay);
   --color-page: var(--page);
   --color-surface: var(--surface);
   --color-surface-solid: var(--surface-solid);
@@ -213,3 +260,12 @@ h2,
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0.01ms !important; }
 }
+
+/* map markers (public site) */
+@keyframes site-pulse {
+  0% { transform: scale(0.6); opacity: 0.55; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+.site-pulse { animation: site-pulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite; }
+@media (prefers-reduced-motion: reduce) { .site-pulse { animation: none; opacity: 0; } }
+.maplibregl-ctrl-attrib { font-size: 11px; }

@@ -34,9 +34,9 @@ function blocks(src: string): ReactNode[] {
       const level = h[1].length;
       const text = inline(h[2]);
       const id = h[2].toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-      out.push(level === 1 ? <h2 key={key++} id={id} className="mt-10 scroll-mt-24 text-2xl font-semibold text-white">{text}</h2>
-        : level === 2 ? <h2 key={key++} id={id} className="mt-10 scroll-mt-24 text-xl font-semibold text-white">{text}</h2>
-        : <h3 key={key++} id={id} className="mt-7 scroll-mt-24 text-lg font-medium text-white">{text}</h3>);
+      out.push(level === 1 ? <h2 key={key++} id={id} className="mt-10 scroll-mt-24 text-2xl font-semibold text-ink">{text}</h2>
+        : level === 2 ? <h2 key={key++} id={id} className="mt-10 scroll-mt-24 text-xl font-semibold text-ink">{text}</h2>
+        : <h3 key={key++} id={id} className="mt-7 scroll-mt-24 text-lg font-medium text-ink">{text}</h3>);
       i++;
       continue;
     }
@@ -73,13 +73,13 @@ function inline(text: string): ReactNode[] {
   for (const m of text.matchAll(re)) {
     if (m.index! > last) out.push(<Fragment key={k++}>{text.slice(last, m.index)}</Fragment>);
     const t = m[0];
-    if (t.startsWith("`")) out.push(<code key={k++} className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[0.9em] text-white">{t.slice(1, -1)}</code>);
-    else if (t.startsWith("**")) out.push(<strong key={k++} className="font-semibold text-white">{t.slice(2, -2)}</strong>);
+    if (t.startsWith("`")) out.push(<code key={k++} className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[0.9em] text-ink">{t.slice(1, -1)}</code>);
+    else if (t.startsWith("**")) out.push(<strong key={k++} className="font-semibold text-ink">{t.slice(2, -2)}</strong>);
     else if (t.startsWith("*")) out.push(<em key={k++}>{t.slice(1, -1)}</em>);
     else {
       const [, label, url] = t.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/)!;
       out.push(SAFE_URL.test(url)
-        ? <a key={k++} href={url} className="text-white underline decoration-white/30 underline-offset-4 hover:decoration-white" {...(url.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{label}</a>
+        ? <a key={k++} href={url} className="text-ink underline decoration-ink/30 underline-offset-4 hover:decoration-ink" {...(url.startsWith("http") ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{label}</a>
         : <Fragment key={k++}>{label}</Fragment>);
     }
     last = m.index! + t.length;
@@ -91,15 +91,15 @@ function inline(text: string): ReactNode[] {
 function Code({ code, lang }: { code: string; lang: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="group relative mt-4 overflow-hidden rounded-lg border border-line-strong bg-black">
-      <div className="flex items-center justify-between border-b border-line px-3 py-1.5">
-        <span className="font-mono text-[11px] text-muted">{lang || "terminal"}</span>
+    <div className="group relative mt-4 overflow-hidden rounded-xl bg-[#1e1a2b]">
+      <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5">
+        <span className="font-mono text-[11px] text-white/55">{lang || "terminal"}</span>
         <button onClick={async () => { try { await navigator.clipboard.writeText(code); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* blocked */ } }}
-          className="inline-flex items-center gap-1 text-xs text-ink-2 hover:text-white" aria-label="Copy code">
+          className="inline-flex items-center gap-1 text-xs text-white/70 hover:text-white" aria-label="Copy code">
           {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "Copied" : "Copy"}
         </button>
       </div>
-      <pre className="overflow-x-auto px-4 py-3 font-mono text-sm leading-relaxed text-[#e6e6e6]"><code>{code}</code></pre>
+      <pre className="overflow-x-auto px-4 py-3 font-mono text-sm leading-relaxed text-[#f3ece2]"><code>{code}</code></pre>
     </div>
   );
 }

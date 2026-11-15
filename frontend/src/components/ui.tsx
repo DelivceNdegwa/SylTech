@@ -11,7 +11,7 @@ export function cx(...parts: (string | false | null | undefined)[]) {
 
 /** Wordmark: three rising bars (a signal) + name. */
 export function Logo({ tone = "ink" }: { tone?: "ink" | "light" }) {
-  const color = tone === "light" ? "text-white" : "text-white";
+  const color = tone === "light" ? "text-white" : "text-ink";
   return (
     <span className={cx("inline-flex items-center gap-2.5 font-semibold tracking-tight", color)}>
       <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
