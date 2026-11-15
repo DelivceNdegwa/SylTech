@@ -5,7 +5,8 @@ import { NextResponse, type NextRequest } from "next/server";
 // is renewed by the API client on the first 401.
 //
 // Two separate sessions: ISP dashboard (/login) and Syltech's platform console (/platform/login).
-const ISP_PUBLIC = ["/login", "/signup", "/portal/"]; // /portal/: the public hotspot page customers see
+// Public pages: sign-in, the customer hotspot portal, and the marketing site (landing, guides, find).
+const ISP_PUBLIC = ["/login", "/signup", "/portal/", "/guides", "/find"];
 const PLATFORM_LOGIN = "/platform/login";
 
 export function middleware(req: NextRequest) {
@@ -25,9 +26,7 @@ export function middleware(req: NextRequest) {
   }
 
   const hasSession = req.cookies.has("syl_access") || req.cookies.has("syl_session");
-  if (pathname === "/") {
-    return NextResponse.redirect(new URL(hasSession ? "/overview" : "/login", req.url));
-  }
+  if (pathname === "/") return NextResponse.next(); // landing page, public
   if (!hasSession && !ISP_PUBLIC.some((p) => pathname.startsWith(p))) {
     const url = new URL("/login", req.url);
     url.searchParams.set("next", pathname);

@@ -378,3 +378,10 @@ def test_issue_single_voucher_for_cash_or_mpesa_problem(client, setup):
     past = (timezone.now() - timedelta(hours=1)).isoformat()
     assert call(client, "post", "/vouchers/issue", user, {"package_id": str(hour.pk), "purpose": "cash",
                                                          "valid_until": past}).status_code == 400
+
+
+@pytest.mark.django_db
+def test_find_provider(client, setup):
+    _, isp, *_ = setup
+    assert client.get("/api/v1/portal?q=k").json() == []  # too short
+    assert client.get(f"/api/v1/portal?q={isp.name[:4]}").json() == [{"name": isp.name, "slug": isp.slug}]

@@ -52,6 +52,22 @@ def _payments_ready(isp) -> bool:
     return payments.active_config(isp) is not None
 
 
+class ProviderOut(Schema):
+    name: str
+    slug: str
+
+
+@router.get("", response=list[ProviderOut], auth=None)
+def find_provider(request, q: str = ""):
+    """'Customer login' on the public site: find your internet provider by name (min 2 letters)."""
+    term = q.strip()
+    if len(term) < 2:
+        return []
+    check_rate_limit("portal-find", client_ip(request), limit=60, window_seconds=60)
+    return list(ISP.objects.filter(status=ISP.Status.ACTIVE, name__icontains=term)
+                .order_by("name").values("name", "slug")[:8])
+
+
 @router.get("/{slug}", auth=None)
 def portal(request, slug: str):
     """What the portal shows. Served from cache as ready-made JSON bytes."""

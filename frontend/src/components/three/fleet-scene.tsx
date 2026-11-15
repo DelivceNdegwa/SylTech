@@ -42,6 +42,7 @@ export function FleetScene({
   onSelect,
   className,
   label,
+  distance = 1,
 }: {
   units: FleetUnit[];
   hoveredId?: string | null;
@@ -49,6 +50,8 @@ export function FleetScene({
   onSelect?: (id: string) => void;
   className?: string;
   label: string;
+  /** Pull the camera back (>1) for narrow panels such as the landing page hero. */
+  distance?: number;
 }) {
   const mountRef = useRef<HTMLDivElement>(null);
   const [no3d, setNo3d] = useState(false);
@@ -144,7 +147,7 @@ export function FleetScene({
     const span = Math.max(cols * SX, rows * SZ * 1.3, 6);
     const target = new THREE.Vector3(0, 0.4, 0);
     const place = () => {
-      camera.position.set(span * 0.18, span * 0.62 + 2.5, span * 0.95 + 3);
+      camera.position.set(span * 0.18 * distance, (span * 0.62 + 2.5) * distance, (span * 0.95 + 3) * distance);
       camera.lookAt(target);
     };
     place();
@@ -235,8 +238,8 @@ export function FleetScene({
       });
       if (!reduced) {
         const a = Math.sin(t * 0.08) * 0.12;
-        camera.position.x = Math.cos(a) * span * 0.18 - Math.sin(a) * (span * 0.95 + 3);
-        camera.position.z = Math.sin(a) * span * 0.18 + Math.cos(a) * (span * 0.95 + 3);
+        camera.position.x = (Math.cos(a) * span * 0.18 - Math.sin(a) * (span * 0.95 + 3)) * distance;
+        camera.position.z = (Math.sin(a) * span * 0.18 + Math.cos(a) * (span * 0.95 + 3)) * distance;
         camera.lookAt(target);
       }
       renderer.render(scene, camera);
@@ -255,7 +258,7 @@ export function FleetScene({
       mount.removeChild(el);
     };
     // Rebuild only when the set of routers changes; status/clients update live through refs.
-  }, [layoutKey]);
+  }, [layoutKey, distance]);
 
   if (no3d) return <No3D className={className} label={label} />;
   return <div ref={mountRef} className={className} role="img" aria-label={label} />;

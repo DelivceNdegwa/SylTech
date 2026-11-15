@@ -12,6 +12,7 @@ import {
   Layers,
   LogOut,
   Menu,
+  Newspaper,
   Package,
   Receipt,
   Router as RouterIcon,
@@ -41,6 +42,7 @@ const PLATFORM_NAV = [
   { href: "/platform/billing", label: "Billing", icon: Receipt },
   { href: "/platform/tariff", label: "Tariff", icon: Banknote },
   { href: "/platform/tiers", label: "Plans", icon: Layers },
+  { href: "/platform/content", label: "Site content", icon: Newspaper },
 ];
 const PLATFORM_BOTTOM = [{ href: "/platform/settings", label: "Settings", icon: Settings }];
 
