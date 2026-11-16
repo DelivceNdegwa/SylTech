@@ -7,6 +7,7 @@ import { Check, RotateCcw, Send, X } from "lucide-react";
 import { DownloadCsv } from "@/components/download-csv";
 import { Alert, Button, cx, SectionIntro, SelectField, Spinner, TextField, Toggle } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { REPORT_KEY } from "@/lib/support";
 import { useSession } from "@/lib/session";
 
 type Provider = { id: string; name: string; website: string; secret_fields: { key: string; label: string }[]; sender_label: string; notes: string };
@@ -159,6 +160,19 @@ function Configuration() {
               {test.ok ? <Check size={16} className="mt-0.5 shrink-0" /> : <X size={16} className="mt-0.5 shrink-0" />}
               <span>{test.ok ? "It works. " : "It didn't go through. "}{test.message}</span>
             </div>
+          )}
+          {((test && !test.ok) || (!test && cfg.last_test_at && cfg.last_test_ok === false)) && (
+            <button className="mt-2 text-sm text-ink underline underline-offset-4" onClick={() => {
+              const message = test?.message ?? cfg.last_test_message;
+              try {
+                sessionStorage.setItem(REPORT_KEY, JSON.stringify({
+                  title: `SMS test fails with ${cfg.provider_name || "my provider"}`, category: "sms",
+                  description: `The test SMS didn't go through: ${message}`,
+                  context: { sms_test: { provider: cfg.provider_name, sender_id: cfg.sender_id, message, at: new Date().toISOString() } },
+                }));
+              } catch { /* storage blocked: they describe it themselves */ }
+              window.location.href = "/tickets/syltech";
+            }}>Report this to Syltech</button>
           )}
         </section>
         {usage && (

@@ -35,6 +35,7 @@ PLATFORM_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
     "security": (("/platform/security",), {SUPER, TECH}, {SUPER, TECH}),
     "payment_mode": (("/platform/security/payment-mode",), ALL, {SUPER, TECH}),  # the test-mode banner
     "staff": (("/platform/staff",), {SUPER}, {SUPER}),
+    "inbox": (("/platform/inbox",), ALL, ALL),  # each role sees its team's queue (support/platform_api.py)
 }
 
 # ---- ISP -----------------------------------------------------------------------------------------------
@@ -62,6 +63,7 @@ ISP_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
     "sms": (("/isp/sms",), {OWNER, ADMIN, ISP_SUPPORT}, {OWNER, ADMIN}),
     "billing": (("/isp/billing",), {OWNER, ADMIN, ISP_FINANCE}, {OWNER, ADMIN, ISP_FINANCE}),
     "team": (("/isp/team",), MANAGERS, MANAGERS),
+    "syltech_support": (("/isp/support",), ALL, ALL),  # anyone on the team can ask Syltech for help
 }
 
 

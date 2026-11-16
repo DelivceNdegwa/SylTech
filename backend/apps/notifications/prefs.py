@@ -11,6 +11,7 @@ EVENTS: dict[str, dict] = {
     "broadcast_done": {"label": "A broadcast finished sending", "roles": ("owner", "admin", "support"), "email": True},
     "invoice_due": {"label": "Your Syltech invoice is ready", "roles": ("owner", "admin", "finance"), "email": True},
     "invoice_paid": {"label": "Payment to Syltech received", "roles": ("owner", "admin", "finance"), "email": True},
+    "support_reply": {"label": "Syltech replied to a support request", "roles": ("owner", "admin"), "email": False},
 }
 CUSTOMER_EMAIL = "customer_email"  # also email customers who have an address: receipts, reminders, package ended
 SEVERITY_RANK = {"info": 0, "low": 1, "high": 2, "critical": 3}

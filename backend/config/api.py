@@ -25,6 +25,7 @@ from apps.subscribers.analytics_api import payments_router as payments_analytics
 from apps.subscribers.api import router as subscribers_router
 from apps.subscribers.portal_api import router as portal_router
 from apps.subscribers.vouchers_api import router as vouchers_router
+from apps.support import platform_api as support_platform
 from apps.support.api import router as tickets_router
 from apps.tenancy.api import isp_router, platform_router, public_router
 from apps.tenancy.team_api import router as team_router
@@ -64,6 +65,8 @@ api.add_router("/analytics/live", devices_api.router)
 api.add_router("/analytics/customers", customers_analytics)
 api.add_router("/analytics", analytics_router)
 api.add_router("/tickets", tickets_router)
+api.add_router("/isp/support", support_platform.isp_router)
+api.add_router("/platform/inbox", support_platform.platform_router)
 api.add_router("/exports", exports_router)
 api.add_router("/isp/sms", sms_api.isp_router)
 api.add_router("/platform/sms", sms_api.platform_router)

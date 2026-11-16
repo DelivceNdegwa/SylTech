@@ -9,6 +9,8 @@ import {
   Building2,
   CreditCard,
   Gauge,
+  Headset,
+  Inbox,
   Layers,
   LifeBuoy,
   LogOut,
@@ -58,10 +60,12 @@ const ISP_ANALYTICS: NavItem[] = [
 ];
 const ISP_TICKETS: NavItem[] = [
   { href: "/tickets/customers", label: "Customer tickets", icon: LifeBuoy, section: "tickets" },
+  { href: "/tickets/syltech", label: "Syltech support", icon: Headset, section: "syltech_support" },
 ];
 const ISP_BOTTOM: NavItem[] = [{ href: "/settings", label: "Settings", icon: Settings, section: "overview" }];
 const PLATFORM_NAV: NavItem[] = [
   { href: "/platform/overview", label: "Platform overview", icon: Activity, section: "overview" },
+  { href: "/platform/inbox", label: "Inbox", icon: Inbox, section: "inbox" },
   { href: "/platform/network", label: "Network", icon: Network, section: "network" },
   { href: "/platform/isps", label: "ISPs", icon: Building2, section: "isps" },
   { href: "/platform/billing", label: "Billing", icon: Receipt, section: "billing" },
