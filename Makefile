@@ -4,7 +4,7 @@ export UID := $(shell id -u)
 export GID := $(shell id -g)
 DC := docker compose
 
-.PHONY: up down build logs ps migrate makemigrations shell superuser test lint lab-up lab-down
+.PHONY: up down build logs ps migrate makemigrations shell superuser test lint lab-up lab-down demo demo-remove
 
 up:            ## start the whole stack (http://localhost:8088)
 	$(DC) up -d --build
@@ -28,6 +28,11 @@ test:          ## tests talk to Postgres directly (test DB can't be created thro
 	$(DC) exec -e DB_HOST=postgres -e DB_PORT=5432 api pytest
 lint:
 	$(DC) exec api ruff check .
+
+demo:          ## dummy providers + routers for trying the customer journey (dev only; see docs/HOTSPOT_PORTAL.md)
+	$(DC) exec api python manage.py seed_demo
+demo-remove:
+	$(DC) exec api python manage.py seed_demo --remove
 
 lab-up:        ## start the virtual MikroTik routers (chr1..chr3)
 	$(DC) --profile lab up -d chr1 chr2 chr3

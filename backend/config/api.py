@@ -1,3 +1,4 @@
+from django.conf import settings
 from ninja import NinjaAPI
 from ninja.errors import AuthenticationError, ValidationError
 
@@ -43,6 +44,11 @@ api.add_router("/isp/billing", billing_api.isp_router)
 api.add_router("/platform/billing", billing_api.platform_router)
 api.add_router("/site", content_api.public_router)
 api.add_router("/platform/content", content_api.platform_router)
+
+if settings.DEBUG:  # stand-ins for routers and phones, for trying the customer journey locally
+    from apps.core.demo_api import router as dev_router
+
+    api.add_router("/dev", dev_router)
 
 
 @api.exception_handler(ApiError)

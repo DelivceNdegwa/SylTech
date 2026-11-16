@@ -22,6 +22,9 @@ def sync_router(self, router_id: str) -> str:
         if router is None or router.status != Router.Status.ONLINE:
             return "skipped"  # synced when it comes online (see pending_syncs)
         started = timezone.now()
+        if router.connection == Router.Connection.DEMO:  # no device: pretend the sync went through
+            Router.objects.filter(pk=router_id).update(packages_synced_at=started, package_sync_error="")
+            return "demo"
         packages = services.packages_for(router)
         managed = router.package_profiles or {}
         try:

@@ -25,6 +25,11 @@ export function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
+  // Test bench (hotspot simulator, test phone): local development only, never in a production build.
+  if (pathname === "/dev" || pathname.startsWith("/dev/")) {
+    return process.env.NODE_ENV === "production" ? new NextResponse(null, { status: 404 }) : NextResponse.next();
+  }
+
   const hasSession = req.cookies.has("syl_access") || req.cookies.has("syl_session");
   if (pathname === "/") return NextResponse.next(); // landing page, public
   if (!hasSession && !ISP_PUBLIC.some((p) => pathname.startsWith(p))) {

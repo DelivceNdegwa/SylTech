@@ -12,10 +12,16 @@ GIVE_UP_AFTER = timedelta(hours=6)
 
 @shared_task(name="apps.payments.send_prompt", bind=True, max_retries=3)
 def send_prompt(self, tx_id: str) -> str:
-    tx = MpesaTransaction.objects.select_related("config", "k2_config").filter(
+    tx = MpesaTransaction.objects.select_related("config", "k2_config", "isp").filter(
         pk=tx_id, status=MpesaTransaction.Status.QUEUED).first()
     if tx is None:
         return "skipped"
+    from apps.core import demo
+
+    if demo.is_demo_isp(tx.isp):  # development: the "phone" is the /dev/phone page, nothing is sent
+        MpesaTransaction.objects.filter(pk=tx.pk, status=MpesaTransaction.Status.QUEUED).update(
+            status=MpesaTransaction.Status.PROMPTED, checkout_request_id=f"SIM-{tx.pk}")
+        return "simulated"
     kwargs = {"phone": tx.phone, "amount": tx.charge, "reference": tx.reference or "Syltech",
               "description": tx.get_purpose_display(), "callback_url": services.callback_url(tx)}
     try:
@@ -49,6 +55,10 @@ def reconcile_prompts(limit: int = 200) -> int:
         "config", "k2_config")[:limit]
     done = 0
     for tx in stale:
+        if tx.checkout_request_id.startswith("SIM-"):  # simulated prompt: answered on /dev/phone
+            if tx.created_at < now - timedelta(minutes=10):
+                services.apply_result(tx.pk, code="1037", desc="No answer from the phone.")
+            continue
         try:
             if tx.gateway == Gateway.KOPOKOPO:
                 code, desc, meta = kopokopo.outcome(kopokopo.payment_status(tx.k2_config, tx.checkout_request_id))

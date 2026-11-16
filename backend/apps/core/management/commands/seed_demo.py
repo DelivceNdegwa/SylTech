@@ -1,0 +1,190 @@
+"""Dummy providers for trying the customer journey locally (development only; see apps.core.demo).
+
+    python manage.py seed_demo            create or refresh the demo providers
+    python manage.py seed_demo --remove   delete them and everything they own
+
+Each demo provider gets an owner account, hotspot and home packages, routers placed on the map (no
+device behind them: they stay "online" and every sync "succeeds"), simulated M-Pesa (prompts are
+answered on /dev/phone) and a few voucher codes. The sign-ins and codes are written to
+backend/.demo-accounts.json (git-ignored), not printed.
+"""
+
+import json
+import secrets
+import time
+from decimal import Decimal
+from pathlib import Path
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from django.utils import timezone
+
+from apps.core import demo
+
+# name, [(site, lat, lng, reach_km, board)], hotspot price list, home packages
+PROVIDERS = [
+    ("Mtaani Wi-Fi", [("Githurai 45", -1.2050, 36.9150, 2.5, "hAP ac²"),
+                      ("Kahawa West", -1.1856, 36.9046, 2.5, "hAP ac²"),
+                      ("Zimmerman", -1.2117, 36.8941, 2.0, "hAP ax²")], "cheap", False),
+    ("Roysambu Net", [("Roysambu", -1.2182, 36.8876, 3.0, "RB4011"),
+                      ("Kasarani", -1.2215, 36.8986, 3.0, "RB951Ui-2HnD")],
+     "standard", True),
+    ("Juja Fibre", [("Juja town", -1.0985, 37.0110, 3.0, "CCR2004"), ("Gachororo", -1.1150, 37.0350, 2.5, "hAP ac²"),
+                    ("Ruiru bypass", -1.1550, 36.9800, 2.5, "RB951Ui-2HnD")], "standard", True),
+    ("Eastlands Air", [("Umoja", -1.2820, 36.8970, 2.5, "hAP ax³"), ("Kayole", -1.2750, 36.9150, 2.5, "hAP ac²"),
+                       ("Donholm", -1.2950, 36.8850, 2.5, "hAP ac²"), ("Utawala", -1.2850, 36.9600, 3.0, "RB4011")],
+     "cheap", False),
+    ("Westside Wi-Fi", [("Kangemi", -1.2650, 36.7450, 2.5, "hAP ac²"), ("Ruaka", -1.2072, 36.7790, 3.0, "RB4011")],
+     "premium", True),
+]
+
+HOTSPOT = {  # name, price, validity, unit, Mbps, devices
+    "cheap": [("30 Minutes", 10, 30, "minutes", 3, 1), ("1 Hour", 15, 1, "hours", 3, 1),
+              ("3 Hours", 30, 3, "hours", 3, 1),
+              ("Full Day", 50, 24, "hours", 3, 1), ("Weekly", 250, 7, "days", 3, 2)],
+    "standard": [("1 Hour", 20, 1, "hours", 5, 1), ("3 Hours", 40, 3, "hours", 5, 1),
+                 ("Full Day", 70, 24, "hours", 5, 1),
+                 ("Weekly", 350, 7, "days", 5, 2), ("Monthly", 1000, 30, "days", 5, 2)],
+    "premium": [("1 Hour", 30, 1, "hours", 10, 1), ("Full Day", 100, 24, "hours", 10, 2),
+                ("Weekly", 500, 7, "days", 10, 3),
+                ("Monthly", 1500, 30, "days", 10, 3)],
+}
+HOME = [("Home 5 Mbps", 1500, 5), ("Home 10 Mbps", 2200, 10), ("Home 20 Mbps", 3500, 20)]
+
+OUT = Path(settings.BASE_DIR) / ".demo-accounts.json"
+
+
+class Command(BaseCommand):
+    help = "Create (or --remove) dummy providers with demo routers for trying the customer journey locally."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--remove", action="store_true", help="Delete the demo providers and all their data.")
+
+    def handle(self, *args, remove=False, **opts):
+        if not demo.enabled():
+            raise CommandError("Demo providers exist only in development (DJANGO_DEBUG=1).")
+        if remove:
+            self._remove()
+            return
+        accounts = {}
+        for name, sites, tier, homes in PROVIDERS:
+            accounts[name] = self._provider(name, sites, tier, homes)
+        OUT.write_text(json.dumps(accounts, indent=2))
+        try:
+            from apps.subscribers.portal_api import forget_near
+
+            forget_near()
+        except Exception:
+            pass
+        n_sites = sum(len(s) for _, s, _, _ in PROVIDERS)
+        self.stdout.write(self.style.SUCCESS(
+            f"{len(PROVIDERS)} demo providers with {n_sites} routers are ready. "
+            f"Sign-ins and voucher codes: {OUT.name}"))
+        self.stdout.write("Try it: /dev/hotspot (join a provider's Wi-Fi) and /dev/phone (answer M-Pesa prompts).")
+
+    # -------------------------------------------------------------------------------------------
+
+    def _remove(self):
+        from apps.accounts.models import User
+        from apps.tenancy.models import ISP
+
+        isps = list(ISP.objects.filter(slug__startswith=demo.PREFIX))
+        owners = [i.owner_id for i in isps]
+        for isp in isps:
+            self._wipe(isp)
+        User.objects.filter(pk__in=owners, email__endswith=".demo.syltech.test").delete()
+        OUT.unlink(missing_ok=True)
+        self.stdout.write(self.style.SUCCESS(f"Removed {len(isps)} demo providers."))
+
+    def _wipe(self, isp):
+        """Delete a demo ISP's rows. Order matters: several relations PROTECT their targets."""
+        from apps.audit.models import AuditLog
+        from apps.packages.models import Bandwidth, Package
+        from apps.payments.models import MpesaTransaction
+        from apps.routers.models import Router
+        from apps.subscribers.models import Subscriber, Subscription, Voucher, VoucherBatch
+
+        with transaction.atomic():
+            MpesaTransaction.objects.filter(isp=isp).delete()
+            Voucher.objects.filter(isp=isp).delete()
+            VoucherBatch.objects.filter(isp=isp).delete()
+            Subscription.objects.filter(subscriber__isp=isp).delete()
+            Subscriber.objects.filter(isp=isp).delete()
+            Router.objects.filter(isp=isp).delete()
+            Package.objects.filter(isp=isp).delete()
+            Bandwidth.objects.filter(isp=isp).delete()
+            AuditLog.objects.filter(isp=isp).delete()
+            isp.delete()
+
+    def _provider(self, name, sites, tier, homes):
+        from apps.accounts.models import User
+        from apps.packages.models import Bandwidth, Package
+        from apps.payments import services as payments
+        from apps.routers.models import Router
+        from apps.routers.services import new_api_password
+        from apps.subscribers import services as subscribers
+        from apps.subscribers.models import Voucher
+        from apps.tenancy.models import ISP, Membership
+        from apps.tenancy.services import default_signup_tier
+
+        slug = demo.PREFIX + name.lower().replace(" ", "-").replace("é", "e").replace("--", "-")
+        slug = "".join(c for c in slug if c.isalnum() or c == "-")
+        email = f"owner@{slug.removeprefix(demo.PREFIX)}.demo.syltech.test"
+        password = secrets.token_urlsafe(12)
+        now = timezone.now()
+        old = ISP.objects.filter(slug=slug).first()
+        if old is not None:  # refresh: start this provider over
+            owner_id = old.owner_id
+            self._wipe(old)
+            User.objects.filter(pk=owner_id).delete()
+
+        with transaction.atomic():
+            user = User.objects.create_user(email=email, password=password, full_name=f"{name} owner",
+                                            phone="+254700000000")
+            isp = ISP.objects.create(name=name, slug=slug, owner=user, email=email, phone="+254700000000",
+                                     tier=default_signup_tier(), tier_started_at=now,
+                                     addons={"sms": False, "reports": True, "vouchers": True})
+            Membership.objects.create(user=user, isp=isp, role=Membership.Role.OWNER)
+
+            # packages
+            made = {}
+            for pname, price, value, unit, mbps, devices in HOTSPOT[tier]:
+                bw, _ = Bandwidth.objects.get_or_create(isp=isp, name=f"{mbps} Mbps", defaults={
+                    "download_kbps": mbps * 1000, "upload_kbps": max(1, mbps // 2) * 1000})
+                made[pname] = Package.objects.create(isp=isp, kind=Package.Kind.HOTSPOT, name=pname, bandwidth=bw,
+                                                     price=Decimal(price), validity_value=value, validity_unit=unit,
+                                                     shared_users=devices)
+            if homes:
+                for pname, price, mbps in HOME:
+                    bw, _ = Bandwidth.objects.get_or_create(isp=isp, name=f"{mbps} Mbps", defaults={
+                        "download_kbps": mbps * 1000, "upload_kbps": max(1, mbps // 2) * 1000})
+                    Package.objects.create(isp=isp, kind=Package.Kind.PPPOE, name=pname, bandwidth=bw,
+                                           price=Decimal(price), validity_value=1, validity_unit="months")
+
+            # routers: on the map, "online", with nothing behind them
+            for i, (site, lat, lng, reach, board) in enumerate(sites):
+                r = Router(isp=isp, name=f"{site} {'POP' if i == 0 else 'Tower'}", site=site,
+                           latitude=Decimal(str(lat)), longitude=Decimal(str(lng)), reach_km=Decimal(str(reach)),
+                           mode=Router.Mode.BOTH if homes else Router.Mode.HOTSPOT, status=Router.Status.ONLINE,
+                           connection=Router.Connection.DEMO, identity=f"{slug}-{i + 1}", board_name=board,
+                           model=board, ros_version="7.16.2 (stable)", architecture="arm",
+                           uptime=f"{3 + i * 5}d{i + 2}h", cpu_load=4 + i * 3, memory_total=268435456,
+                           memory_free=150000000 - i * 9000000,
+                           ports=[{"name": f"ether{n}", "running": n <= 2 + i % 2} for n in range(1, 6)],
+                           stats={"sampled_at": time.time(), "clients": {"hotspot": 0, "pppoe": 0, "dhcp": 0,
+                                  "wireless": 0, "total": 0}, "connections": 0, "rx_bps": 0, "tx_bps": 0,
+                                  "errors_total": 0, "errors_delta": 0, "tunnel_errors_delta": 0, "interfaces": []},
+                           packages_synced_at=now, packages_changed_at=now)
+                r.api_password = new_api_password()
+                r.save()
+
+        # simulated M-Pesa: the keys are placeholders; prompts never leave this machine (apps.core.demo)
+        payments.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
+                             secrets={k: "demo-not-a-real-key" for k in ("consumer_key", "consumer_secret", "passkey")})
+
+        first = made[next(iter(made))]
+        batch = subscribers.create_batch(isp=isp, package=first, count=10, name="Demo cards")
+        codes = list(Voucher.objects.filter(batch=batch).values_list("code", flat=True))
+        return {"workspace": slug, "dashboard_email": email, "dashboard_password": password,
+                "vouchers": {first.name: codes}}

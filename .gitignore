@@ -26,3 +26,6 @@ htmlcov/
 /.impeccable/review/
 /.impeccable/mocks/
 /.impeccable/config.local.json
+
+# local demo providers (manage.py seed_demo)
+/backend/.demo-accounts.json

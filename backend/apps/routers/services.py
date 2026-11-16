@@ -31,6 +31,9 @@ def event(router: Router, kind: str, message: str) -> None:
 def create_router(*, isp, name: str, site: str, mode: str, connection_type: str = "vpn",
                   host: str = "", api_port: int = 8728, api_username: str = "",
                   api_password: str = "", request=None) -> Router:
+    if connection_type == Router.Connection.DEMO:  # made only by `manage.py seed_demo`
+        raise ApiError("Pick how the router connects: secure tunnel or direct.", code="validation_error",
+                       details={"field": "connection"})
     if connection_type == Router.Connection.DIRECT and not settings.ROUTER_ALLOW_DIRECT_CONNECTIONS:
         raise ApiError("Direct connections are disabled on this server.", code="direct_disabled")
     if Router.objects.filter(isp=isp, name__iexact=name.strip()).exists():

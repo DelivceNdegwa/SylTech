@@ -116,6 +116,8 @@ def verify_router(router_id: str) -> str:
         router = Router.objects.filter(pk=router_id).first()
         if router is None:
             return "gone"
+        if router.connection == Router.Connection.DEMO:  # no device behind it: stays as seeded
+            return "demo"
         try:
             info = routeros.read_info(router)
         except routeros.RouterAuthFailed:

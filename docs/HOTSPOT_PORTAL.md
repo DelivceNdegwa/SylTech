@@ -53,3 +53,23 @@ then on to the page it originally asked for.
 
 Generate these steps per ISP (with their slug and the domain filled in) on the router page, and add
 them to the setup script once tested on a live hotspot.
+
+## Try the customer journey locally (no router, no M-Pesa)
+
+`make demo` (development only: it refuses without `DJANGO_DEBUG=1`) creates five dummy providers with
+14 demo routers on the map around Nairobi, hotspot and home packages, simulated M-Pesa and 10 voucher
+codes each. The providers' dashboard sign-ins and voucher codes go to `backend/.demo-accounts.json`
+(git-ignored). Run it again to start them over, or `make demo-remove` to delete them.
+
+1. **Find:** on the landing page, search an area such as Githurai, Roysambu, Umoja or Juja.
+2. **Join:** open `/dev/hotspot`, the hotspot simulator. It gives this browser a made-up device address
+   (MAC). Pick a provider to land on its sign-in page, as a phone would after joining the Wi-Fi.
+3. **Pay:** choose a package and enter any Safaricom-style number. The prompt goes to `/dev/phone`, the
+   test phone, instead of a real handset. Answer it with pay, cancel, wrong PIN or not enough money.
+   Or use a voucher code from the file instead.
+4. **Online:** the sign-in page hands the device back to the "router", which shows whether it lets this
+   device online and until when. "New device" on `/dev/hotspot` starts over as a different phone.
+
+Demo routers (`connection = demo`) have no device behind them. Syltech never connects to them, and
+syncs count as done. The `/api/v1/dev/*` endpoints exist only with DEBUG on, and `/dev` pages return
+404 in a production build.

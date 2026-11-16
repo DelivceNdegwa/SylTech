@@ -26,6 +26,7 @@ class Router(TenantModel):
     class Connection(models.TextChoices):
         VPN = "vpn", "Secure tunnel (WireGuard)"
         DIRECT = "direct", "Direct (development only)"
+        DEMO = "demo", "Demo router (development only, no device)"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=80)
@@ -85,7 +86,7 @@ class Router(TenantModel):
         constraints = [
             models.UniqueConstraint(fields=["isp", "name"], name="router_unique_name_per_isp"),
             models.CheckConstraint(
-                condition=Q(connection="direct") | Q(vpn_ip__isnull=False),
+                condition=Q(connection__in=["direct", "demo"]) | Q(vpn_ip__isnull=False),
                 name="router_vpn_needs_ip",
             ),
         ]

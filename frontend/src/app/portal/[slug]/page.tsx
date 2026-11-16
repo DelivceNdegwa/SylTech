@@ -58,7 +58,7 @@ function Portal({ slug }: { slug: string }) {
   }
 
   return (
-    <main className="min-h-dvh bg-black text-ink">
+    <main className="dark-island min-h-dvh bg-black text-ink">
       <div className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-8 pt-6">
         <header className="mb-6 flex items-center gap-3">
           <span className="flex size-10 items-center justify-center rounded-xl bg-white text-black"><Wifi size={20} /></span>
@@ -163,6 +163,11 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
             <h2 className="mt-5 text-lg font-semibold text-white">Check your phone</h2>
             <p className="mt-1 text-ink-2">Enter your M-Pesa PIN to pay <span className="font-mono text-white">{kes(waiting.charged)}</span> for {chosen?.name}.</p>
             {waiting.test && <p className="mt-2 text-xs text-led-amber">Test mode: a token amount is charged.</p>}
+            {slug.startsWith("demo-") && (
+              <a href="/dev/phone" target="_blank" rel="noopener" className="mt-3 inline-block text-sm text-white underline underline-offset-4">
+                Demo provider: answer on the test phone
+              </a>
+            )}
             <p className="mt-5 text-sm text-muted">{status?.status === "paid" ? "Paid. Connecting you…" : status?.status === "prompted" ? "Waiting for your PIN…" : "Sending the prompt…"}</p>
           </>
         )}
