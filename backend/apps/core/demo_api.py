@@ -185,3 +185,23 @@ def pay_bill(request, data: PayBillIn):
     meta = tx.meta or {}
     return {"receipt": receipt, "paybill": cfg.party_b, "matched": not meta.get("needs_customer"),
             "renewed": meta.get("renewed", 0), "credit_after": meta.get("credit_after") or "0"}
+
+
+class MailOut(Schema):
+    id: int
+    to: str
+    subject: str
+    text: str
+    kind: str
+    status: str
+    created_at: str
+
+
+@router.get("/mail", response=list[MailOut], auth=None)
+def mail_inbox(request):
+    """Every email "sent" lately (development has no mail server: they're printed and recorded)."""
+    _guard()
+    from apps.mail.models import Email
+
+    return [{"id": e.id, "to": e.to, "subject": e.subject, "text": e.text, "kind": e.kind, "status": e.status,
+             "created_at": e.created_at.isoformat()} for e in Email.objects.order_by("-id")[:30]]

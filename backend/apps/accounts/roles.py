@@ -43,7 +43,9 @@ OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE, TECHNICIAN = "owner", "admin", "support"
 MANAGERS = {OWNER, ADMIN}
 
 ISP_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
-    "overview": (("/isp/current", "/notifications", "/analytics/down-now"), ALL, MANAGERS),
+    "overview": (("/isp/current", "/analytics/down-now"), ALL, MANAGERS),
+    "alerts": (("/notifications",), ALL, ALL),  # everyone's bell: reading and marking as read
+    "notify_settings": (("/notifications/prefs",), MANAGERS, MANAGERS),
     "routers": (("/routers",), {OWNER, ADMIN, TECHNICIAN, ISP_SUPPORT}, {OWNER, ADMIN, TECHNICIAN}),
     "packages": (("/packages", "/bandwidths", "/package-sync"), ALL, {OWNER, ADMIN}),
     "subscribers": (("/subscribers",), {OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE, TECHNICIAN},

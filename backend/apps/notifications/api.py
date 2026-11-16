@@ -74,3 +74,43 @@ def mark_read(request, data: ReadIn):
     qs.update(read_at=timezone.now())
     cache.delete(services.unread_key(ctx.isp.pk))
     return {"unread": services.unread_count(ctx.isp.pk)}
+
+
+
+# ---- which alerts also go by email (Settings → Notifications; owners and admins) -------------------------
+
+class PrefsOut(Schema):
+    events: list[dict]  # [{"key", "label", "who", "email"}]
+    customer_email: bool
+
+
+class PrefsIn(Schema):
+    email: dict[str, bool]
+
+
+@router.get("/prefs", response=PrefsOut)
+def get_prefs(request):
+    from . import prefs
+
+    ctx = get_tenant(request)
+    cur = prefs.current(ctx.isp)
+    who = {"owner": "owner", "admin": "admins", "technician": "technicians", "support": "support", "finance": "finance"}
+    return {"events": [{"key": k, "label": e["label"], "who": ", ".join(who[r] for r in e["roles"]), "email": cur[k]}
+                       for k, e in prefs.EVENTS.items()],
+            "customer_email": cur[prefs.CUSTOMER_EMAIL]}
+
+
+@router.put("/prefs", response=PrefsOut)
+def put_prefs(request, data: PrefsIn):
+    from apps.audit import services as audit
+
+    from . import prefs
+
+    ctx = get_tenant(request)
+    allowed = set(prefs.EVENTS) | {prefs.CUSTOMER_EMAIL}
+    new = {**prefs.current(ctx.isp), **{k: bool(v) for k, v in data.email.items() if k in allowed}}
+    if new != prefs.current(ctx.isp):
+        ctx.isp.notify_prefs = new
+        ctx.isp.save(update_fields=["notify_prefs", "updated_at"])
+        audit.record("isp.notify_prefs", request=request, isp=ctx.isp, target=ctx.isp, payload=new)
+    return get_prefs(request)

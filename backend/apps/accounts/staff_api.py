@@ -73,7 +73,10 @@ def invite(request, data: InviteIn):
     user.set_unusable_password()
     user.save()
     audit.record("platform.staff_invited", request=request, target=user, payload={"role": data.role})
-    return 201, {"staff": _out(user), "token": invites.make(user, tokens.PLATFORM)}
+    token = invites.make(user, tokens.PLATFORM)
+    invites.send_invite_email(user, tokens.PLATFORM, token, workspace="the Syltech console",
+                              role=roles.PLATFORM_ROLES[data.role], by=request.auth.full_name or "A Syltech admin")
+    return 201, {"staff": _out(user), "token": token}
 
 
 def _get(staff_id) -> User:
@@ -121,4 +124,8 @@ def new_link(request, staff_id: UUID):
         raise ApiError("Give them access again first.", code="inactive")
     invites.renew(u)
     audit.record("platform.staff_link", request=request, target=u)
-    return {"staff": _out(u), "token": invites.make(u, tokens.PLATFORM)}
+    token = invites.make(u, tokens.PLATFORM)
+    invites.send_invite_email(u, tokens.PLATFORM, token, workspace="the Syltech console",
+                              role=roles.PLATFORM_ROLES.get(u.platform_role, ""),
+                              by=request.auth.full_name or "A Syltech admin")
+    return {"staff": _out(u), "token": token}

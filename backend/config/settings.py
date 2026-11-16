@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "apps.support",
     "apps.sms",
     "apps.devices",
+    "apps.mail",
 ]
 
 MIDDLEWARE = [
@@ -169,6 +170,7 @@ CELERY_TASK_ROUTES = {
     "apps.billing.*": {"queue": "payments"},
     "apps.notifications.*": {"queue": "notify"},
     "apps.sms.*": {"queue": "notify"},
+    "apps.mail.*": {"queue": "notify"},
 }
 CELERY_TIMEZONE = "Africa/Nairobi"
 
@@ -180,6 +182,21 @@ ROUTER_CONNECT_TIMEOUT = float(env("ROUTER_CONNECT_TIMEOUT", "5"))
 # --- Payments ----------------------------------------------------------------
 # Public HTTPS address Safaricom calls back (M-Pesa results). Must be reachable from the internet.
 PUBLIC_BASE_URL = env("PUBLIC_BASE_URL", "https://example.invalid")
+# Where people open Syltech (links in emails). Usually the same as PUBLIC_BASE_URL in production.
+SITE_URL = env("SITE_URL", "http://localhost:8088")
+
+# --- Email ------------------------------------------------------------------------------------------------
+# Any transactional provider with SMTP (Brevo, Mailgun, SES, ...). Without EMAIL_HOST, emails are printed to the
+# worker log (development); every email is also recorded (apps.mail.Email), which the dev inbox shows.
+EMAIL_HOST = env("EMAIL_HOST", "")
+EMAIL_BACKEND = ("django.core.mail.backends.smtp.EmailBackend" if EMAIL_HOST
+                 else "django.core.mail.backends.console.EmailBackend")
+EMAIL_PORT = int(env("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = env("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
+EMAIL_TIMEOUT = 15
+DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "Syltech <no-reply@syltech.co.ke>")
 
 # --- WireGuard hub ----------------------------------------------------------
 # Routers dial WG_PUBLIC_ENDPOINT (host:port). In production this is the VPS's public DNS name.
@@ -212,6 +229,7 @@ CELERY_BEAT_SCHEDULE = {
     "sms-prune": {"task": "apps.sms.prune", "schedule": crontab(hour=4, minute=10)},
     "devices-collect": {"task": "apps.devices.collect_all", "schedule": 60.0, "options": {"expires": 55}},
     "devices-prune": {"task": "apps.devices.prune", "schedule": crontab(hour=4, minute=25)},
+    "mail-prune": {"task": "apps.mail.prune", "schedule": crontab(hour=4, minute=35)},
 }
 
 # --- i18n / static ----------------------------------------------------------

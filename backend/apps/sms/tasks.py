@@ -77,13 +77,17 @@ def expiry_reminders(limit: int = 2000) -> int:
     from apps.subscribers.models import Subscriber
 
     now = timezone.now()
+    from django.db.models import Q
+
+    # by SMS (ISP uses SMS, customer has a phone) and/or by email (customer has an address)
+    reachable = (Q(isp__addons__sms=True) & ~Q(phone="")) | ~Q(email="")
     due = (Subscriber.objects.filter(kind="pppoe", is_disabled=False, expires_at__gt=now + timedelta(hours=23),
-                                     expires_at__lte=now + timedelta(hours=25), isp__addons__sms=True)
-           .exclude(phone="").select_related("isp", "package")[:limit])
+                                     expires_at__lte=now + timedelta(hours=25))
+           .filter(reachable).select_related("isp", "package")[:limit])
     n = 0
     for sub in due:
-        if services.send_action(sub, "expiry_reminder", dedupe=f"rem:{sub.pk}:{int(sub.expires_at.timestamp())}"):
-            n += 1
+        services.send_action(sub, "expiry_reminder", dedupe=f"rem:{sub.pk}:{int(sub.expires_at.timestamp())}")
+        n += 1
     return n
 
 

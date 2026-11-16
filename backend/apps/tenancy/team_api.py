@@ -123,6 +123,9 @@ def invite(request, data: InviteIn):
             m.save(update_fields=["role", "is_active", "updated_at"])
     audit.record("isp.staff_invited", request=request, isp=ctx.isp, target=user, payload={"role": data.role})
     token = None if user.has_usable_password() else invites.make(user, tokens.ISP)
+    if token:
+        invites.send_invite_email(user, tokens.ISP, token, workspace=ctx.isp.name, role=m.get_role_display(),
+                                  by=ctx.user.full_name or ctx.isp.name)
     m.user = user
     return 201, {"member": _out(m, ctx.user), "token": token}
 
@@ -171,4 +174,7 @@ def new_link(request, user_id: UUID):
     if m.user.has_usable_password():
         raise ApiError("They've already set a password and can sign in.", code="already_joined")
     invites.renew(m.user)
-    return {"member": _out(m, ctx.user), "token": invites.make(m.user, tokens.ISP)}
+    token = invites.make(m.user, tokens.ISP)
+    invites.send_invite_email(m.user, tokens.ISP, token, workspace=ctx.isp.name, role=m.get_role_display(),
+                              by=ctx.user.full_name or ctx.isp.name)
+    return {"member": _out(m, ctx.user), "token": token}

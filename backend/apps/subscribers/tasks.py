@@ -40,8 +40,10 @@ def expire_due(batch: int = 2000) -> int:
 
 def _tell_expired(ids) -> None:
     """Home customers whose package just ended get the "package ended" SMS (if their ISP uses SMS)."""
+    from django.db.models import Q
+
     from apps.sms import services as sms
 
-    for sub in Subscriber.objects.filter(pk__in=ids, isp__addons__sms=True).exclude(phone="").select_related(
-            "isp", "package"):
+    reachable = (Q(isp__addons__sms=True) & ~Q(phone="")) | ~Q(email="")
+    for sub in Subscriber.objects.filter(reachable, pk__in=ids).select_related("isp", "package"):
         sms.send_action(sub, "expired", dedupe=f"exp:{sub.pk}:{int(sub.expires_at.timestamp())}")

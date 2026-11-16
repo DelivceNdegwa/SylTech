@@ -78,6 +78,8 @@ class ISP(TimeStampedModel):
     tier_expires_at = models.DateTimeField(null=True, blank=True)
     addons = models.JSONField(default=default_addons, blank=True,
                               help_text="Optional extras the ISP chose: sms, vouchers, reports.")
+    notify_prefs = models.JSONField(default=dict, blank=True,
+                                    help_text="Which alerts also go by email (see apps.notifications.prefs).")
 
     class Meta:
         verbose_name = "ISP"

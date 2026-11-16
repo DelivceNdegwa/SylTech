@@ -77,7 +77,7 @@ const PLATFORM_BOTTOM: NavItem[] = [{ href: "/platform/settings", label: "Settin
 const EXTRA_PAGES: [string, string][] = [
   ["/routers/new", "routers"], ["/subscribers/new", "subscribers"], ["/packages/new", "packages"],
   ["/settings/payments", "payment_settings"], ["/settings/sms", "sms"], ["/settings/billing", "billing"],
-  ["/settings/team", "team"], ["/platform/settings/security", "security"], ["/platform/settings/advanced", "security"],
+  ["/settings/team", "team"], ["/settings/notifications", "notify_settings"], ["/platform/settings/security", "security"], ["/platform/settings/advanced", "security"],
 ];
 function sectionOf(pathname: string, items: NavItem[]): string | null {
   let best: [string, string] | null = null;

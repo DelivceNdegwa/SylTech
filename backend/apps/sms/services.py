@@ -182,9 +182,30 @@ def can_send(isp) -> bool:
     return bool(cfg and cfg.ready)
 
 
+EMAIL_SUBJECT = {"payment_received": "Payment received", "expiry_reminder": "Your internet package ends soon",
+                 "expired": "Your internet package has ended"}
+
+
+def _email_customer(sub, action: str, body: str, dedupe: str) -> None:
+    """The same message by email, for customers with an address (if the ISP keeps customer emails on)."""
+    from apps.mail import services as mail
+    from apps.notifications import prefs
+
+    if not sub.email or not prefs.current(sub.isp).get(prefs.CUSTOMER_EMAIL):
+        return
+    mail.send(to=sub.email, subject=f"{EMAIL_SUBJECT.get(action, 'Your internet')} · {sub.isp.name}",
+              title=EMAIL_SUBJECT.get(action, sub.isp.name), lines=[body], kind=f"customer_{action}",
+              isp_id=sub.isp_id, dedupe=f"c:{dedupe}", footer=f"From {sub.isp.name}, your internet provider.")
+
+
 def send_action(sub, action: str, *, dedupe: str, **ctx) -> Message | None:
-    """An automatic message to a customer, if the ISP has SMS on and that message switched on."""
+    """An automatic message to a customer: by SMS if the ISP has SMS on, and by email if they have an address.
+    The wording is the ISP's (Settings → SMS → Messages) for both."""
     isp = sub.isp
+    if sub.email:
+        body, enabled = template_body(isp.pk, action)
+        if enabled:
+            _email_customer(sub, action, render(body, context_for(sub, isp=isp, **ctx)), dedupe)
     if not (isp.addons or {}).get("sms") or not sub.phone or not can_send(isp):
         return None
     body, enabled = template_body(isp.pk, action)

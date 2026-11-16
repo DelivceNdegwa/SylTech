@@ -6,6 +6,7 @@ import { useSession } from "@/lib/session";
 const TABS = [
   { href: "/settings", label: "General", section: null },
   { href: "/settings/team", label: "Team", section: "team" },
+  { href: "/settings/notifications", label: "Notifications", section: "notify_settings" },
   { href: "/settings/payments", label: "Payments", section: "payment_settings" },
   { href: "/settings/sms", label: "SMS", section: "sms" },
   { href: "/settings/billing", label: "Billing", section: "billing" },

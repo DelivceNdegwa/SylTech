@@ -35,6 +35,7 @@ function PlatformLoginForm() {
       {error && <Alert>{error}</Alert>}
       <TextField label="Email" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
       <TextField label="Password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+      <Link href="/platform/forgot" className="-mt-3 self-end text-sm text-ink-2 underline-offset-4 hover:text-ink hover:underline">Forgot password?</Link>
       <Button type="submit" loading={submitting} className="mt-1 h-11">
         Sign in to the console
       </Button>

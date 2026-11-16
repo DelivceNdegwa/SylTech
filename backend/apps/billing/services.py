@@ -117,6 +117,13 @@ def close(inv: Invoice, now=None) -> Invoice:
         inv.save()
         InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.STATUS, from_status=old, to_status=inv.status,
                                     reason="Month closed; amount fixed from active customers.")
+        if inv.status == Invoice.Status.DUE:
+            from apps.notifications.services import notify
+
+            notify(inv.isp_id, kind="invoice_due", link="/settings/billing",
+                   title=f"Your {inv.period_start:%B} Syltech invoice is ready",
+                   body=f"Invoice {inv.number}: KES {inv.amount:,.2f}, due {inv.due_date:%-d %B}. "
+                        "Pay by M-Pesa from Settings → Billing.")
     return inv
 
 
@@ -163,6 +170,13 @@ def record_payment(inv: Invoice, *, amount: Decimal, method: str, reference: str
         audit.record("invoice.payment_recorded", request=request, actor=actor, isp=inv.isp, target=inv,
                      payload={"amount": str(amount), "method": method, "reference": reference, "from": old,
                               "to": inv.status})
+        from apps.notifications.services import notify
+
+        left = inv.balance
+        notify(inv.isp_id, kind="invoice_paid", link="/settings/billing",
+               title=f"Payment received for invoice {inv.number}",
+               body=f"KES {amount:,.2f} received{f' ({reference})' if reference else ''}. "
+                    + ("The invoice is fully paid. Thank you." if left <= 0 else f"KES {left:,.2f} still to pay."))
     return entry
 
 

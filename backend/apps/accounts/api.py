@@ -359,3 +359,80 @@ def platform_join(request, response: HttpResponse, data: JoinIn):
 @platform_auth_router.put("/me/tour", response=OkOut, auth=platform_auth)
 def platform_save_tour(request, data: TourIn):
     return _save_tour(request, data)
+
+
+
+# ---- forgot password (both sides) ----------------------------------------------------------------------
+
+class ForgotIn(Schema):
+    email: EmailStr
+
+
+class ResetIn(Schema):
+    token: str = Field(min_length=10, max_length=600)
+    password: str = Field(min_length=8, max_length=128)
+
+
+def _forgot(request, data: ForgotIn, scope: str) -> dict:
+    """Always the same answer, whether or not the email has an account (nothing to learn by asking)."""
+    from apps.mail import services as mail
+
+    from . import invites
+
+    email = data.email.lower()
+    check_rate_limit(f"forgot-ip-{scope}", client_ip(request), limit=10, window_seconds=900)
+    check_rate_limit(f"forgot-email-{scope}", email, limit=3, window_seconds=900)
+    user = User.objects.filter(email__iexact=email, is_active=True).first()
+    if user is not None and user.is_platform_admin == (scope == tokens.PLATFORM) and user.has_usable_password():
+        path = "/platform/reset" if scope == tokens.PLATFORM else "/reset"
+        mail.send(to=user.email, kind="password_reset", subject="Reset your Syltech password",
+                  title="Reset your password", lines=[
+                      f"Hi {(user.full_name or '').split(' ')[0]},".replace("Hi ,", "Hi,"),
+                      "Someone (hopefully you) asked to reset the password for this Syltech account. "
+                      "The link works once, for one hour."],
+                  button=("Choose a new password", mail.link(f"{path}?t={invites.make_reset(user, scope)}")),
+                  footer="Didn't ask for this? Ignore this email; your password stays the same.")
+        audit.record("auth.password_reset_requested", request=request, actor=user, payload={"scope": scope})
+    return {"ok": True}
+
+
+def _reset(request, response, data: ResetIn, scope: str):
+    from django.db.models import F
+
+    from . import invites
+
+    check_rate_limit(f"reset-{scope}", client_ip(request), limit=20, window_seconds=900)
+    user = invites.read_reset(data.token, scope)
+    if user is None:
+        raise ApiError("This reset link has expired or was already used. Ask for a new one.", code="reset_invalid",
+                       status=400)
+    try:
+        validate_password(data.password, user)
+    except ValidationError as exc:
+        raise ApiError(" ".join(exc.messages), code="weak_password", status=400) from exc
+    user.set_password(data.password)
+    user.save(update_fields=["password"])
+    User.objects.filter(pk=user.pk).update(token_version=F("token_version") + 1)  # sign out everywhere else
+    user.refresh_from_db(fields=["token_version"])
+    audit.record("auth.password_reset", request=request, actor=user, payload={"scope": scope})
+    return _session(request, response, user, scope)
+
+
+@router.post("/password/forgot", response=OkOut, auth=None)
+def forgot(request, data: ForgotIn):
+    return _forgot(request, data, tokens.ISP)
+
+
+@router.post("/password/reset", response=SessionOut, auth=None)
+def reset(request, response: HttpResponse, data: ResetIn):
+    return _reset(request, response, data, tokens.ISP)
+
+
+@platform_auth_router.post("/password/forgot", response=OkOut, auth=None)
+def platform_forgot(request, data: ForgotIn):
+    return _forgot(request, data, tokens.PLATFORM)
+
+
+@platform_auth_router.post("/password/reset", response=SessionOut, auth=None)
+def platform_reset(request, response: HttpResponse, data: ResetIn):
+    return _reset(request, response, data, tokens.PLATFORM)

@@ -66,6 +66,8 @@ export default function PhonePage() {
 
       <PayBill />
 
+      <Mailbox />
+
       <section className="mt-8">
         <h2 className="text-sm font-medium text-ink-2">Messages</h2>
         <p className="text-xs text-muted">SMS sent by demo providers: receipts, reminders, broadcasts and alerts.</p>
@@ -143,6 +145,43 @@ function PayBill() {
           )}
         </div>
       </form>
+    </section>
+  );
+}
+
+/** Development has no mail server: every email is recorded and shown here (links work). */
+function Mailbox() {
+  type Mail = { id: number; to: string; subject: string; text: string; kind: string; status: string; created_at: string };
+  const [mail, setMail] = useState<Mail[]>([]);
+  const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () => dev<Mail[]>("mail").then((m) => alive && setMail(m)).catch(() => {});
+    load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 3000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  const linkify = (line: string) => line.split(/(https?:\/\/\S+)/g).map((part, i) =>
+    /^https?:\/\//.test(part) ? <a key={i} href={part} className="break-all text-ink underline underline-offset-4">{part}</a> : part);
+  return (
+    <section className="mt-8">
+      <h2 className="text-sm font-medium text-ink-2">Email</h2>
+      {mail.length === 0 ? <p className="panel mt-2 px-5 py-6 text-center text-sm text-muted">No emails yet. Invite staff, use &ldquo;Forgot password&rdquo;, or wait for an alert.</p> : (
+        <ul className="panel mt-2 divide-y divide-line">
+          {mail.map((m) => (
+            <li key={m.id} className="px-5 py-3">
+              <button className="w-full text-left" onClick={() => setOpen(open === m.id ? null : m.id)} aria-expanded={open === m.id}>
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="truncate font-medium text-ink">{m.subject}</span>
+                  <span className="shrink-0 text-xs text-muted">{new Date(m.created_at).toLocaleTimeString()}</span>
+                </span>
+                <span className="block truncate text-xs text-muted">to {m.to} · {m.kind}{m.status !== "sent" ? ` · ${m.status}` : ""}</span>
+              </button>
+              {open === m.id && <pre className="mt-2 whitespace-pre-wrap font-sans text-sm text-ink-2">{m.text.split("\n").map((l, i) => <span key={i}>{linkify(l)}{"\n"}</span>)}</pre>}
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
