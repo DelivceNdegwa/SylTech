@@ -20,6 +20,7 @@ class UserManager(BaseUserManager):
         extra.setdefault("is_staff", True)
         extra.setdefault("is_superuser", True)
         extra.setdefault("is_platform_admin", True)
+        extra.setdefault("platform_role", "super_admin")
         return self.create_user(email, password, **extra)
 
 
@@ -32,7 +33,12 @@ class User(AbstractBaseUser, PermissionsMixin):
     phone = models.CharField(max_length=20, blank=True)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)  # Django admin access
-    is_platform_admin = models.BooleanField(default=False)  # Syltech super-admin
+    is_platform_admin = models.BooleanField(default=False)  # Syltech staff (may use the platform console)
+    platform_role = models.CharField(
+        max_length=16, blank=True, default="",
+        choices=[("super_admin", "Super admin"), ("network_admin", "Network admin"), ("tech", "Tech"),
+                 ("support", "Customer support"), ("finance", "Finance")],
+        help_text="What a Syltech staff member may see and change (see apps/accounts/roles.py).")
     email_verified_at = models.DateTimeField(null=True, blank=True)
     token_version = models.PositiveIntegerField(
         default=1, help_text="Increment to sign the user out everywhere.")

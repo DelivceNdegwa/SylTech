@@ -14,11 +14,11 @@ from pydantic import EmailStr, field_validator
 from apps.accounts.api import KE_PHONE_HELP, normalize_phone
 from apps.accounts.auth import get_tenant, jwt_auth, platform_auth, require_platform_admin
 from apps.audit import services as audit
-from apps.core.errors import PermissionDenied
+from apps.core.errors import ApiError, PermissionDenied
 from apps.security import mode as payment_mode
 
 from . import limits, services, tariff
-from .models import ADDONS, ISP, TariffBand, Tier
+from .models import ADDONS, ISP, PAID_ADDONS, TariffBand, Tier
 
 public_router = Router(tags=["tiers"])
 isp_router = Router(tags=["isp"], auth=jwt_auth)
@@ -136,6 +136,8 @@ class CurrentISPOut(Schema):
     billing: BillingOut
     created_at: datetime
     test_payments: list[dict] = []  # gateways in DEV mode: [{"gateway": "mpesa", "charge": 1}]
+    access: dict[str, str] = {}  # {section: "read" | "write"} for this person's role (menus)
+    addon_prices: dict[str, dict] = {}  # what paid add-ons cost, shown before switching one on
 
 
 class ISPProfileIn(Schema):
@@ -144,7 +146,8 @@ class ISPProfileIn(Schema):
     name: str | None = Field(default=None, min_length=2, max_length=120)
     email: EmailStr | None = None
     phone: str | None = Field(default=None, description=KE_PHONE_HELP)
-    addons: dict[Literal["sms", "vouchers", "reports"], bool] | None = None
+    addons: dict[Literal["sms", "vouchers", "reports", "team"], bool] | None = None
+    accept_charges: list[Literal["sms", "team"]] = Field(default_factory=list, max_length=2)
 
     @field_validator("name")
     @classmethod
@@ -245,7 +248,30 @@ def _current_out(ctx) -> dict:
                   for r in limits.LIMITED_RESOURCES},
         "test_payments": [{"gateway": g, "charge": m["charge"]} for g, m in payment_mode.current().items()
                           if m["mode"] == "dev"],
+        "access": _isp_access(ctx.role),
+        "addon_prices": addon_prices(),
     }
+
+
+def addon_prices() -> dict:
+    """{"team": {"rate": "50.00", "unit": "per staff member per month", ...}, "sms": {...}}"""
+    from apps.billing.models import AddonPricing
+    from apps.sms.models import Pricing
+
+    a = AddonPricing.objects.filter(pk=1).first()
+    s = Pricing.objects.filter(pk=1).first()
+    return {
+        "team": {"rate": str(a.staff_monthly_fee if a else "0.00"), "currency": a.currency if a else "KES",
+                 "unit": "per staff member per month", "note": "The owner is free."},
+        "sms": {"rate": str(s.fee_per_unit if s else "0.00"), "currency": s.currency if s else "KES",
+                "unit": "per SMS unit sent to customers", "note": "Alerts to you and test messages are free."},
+    }
+
+
+def _isp_access(role: str) -> dict:
+    from apps.accounts import roles
+
+    return {k: "write" for k in roles.ISP_SECTIONS} if role == roles.OWNER else roles.access(roles.ISP_SECTIONS, role)
 
 
 @isp_router.get("/current", response=CurrentISPOut)
@@ -262,9 +288,17 @@ def update_current_isp(request, data: ISPProfileIn):
     if ctx.role not in PROFILE_EDITORS:
         raise PermissionDenied("Only the owner or an admin can change the business profile.")
     changes = data.dict(exclude_unset=True, exclude_none=True)
+    accepted = set(changes.pop("accept_charges", []))
     isp = ctx.isp
+    switched_on: list[str] = []
     if "addons" in changes:  # partial update: only the extras sent are switched
-        changes["addons"] = {**{a: bool((isp.addons or {}).get(a)) for a in ADDONS}, **changes["addons"]}
+        was = {a: bool((isp.addons or {}).get(a)) for a in ADDONS}
+        changes["addons"] = {**was, **changes["addons"]}
+        switched_on = [a for a in PAID_ADDONS if changes["addons"][a] and not was[a]]
+        missing = [a for a in switched_on if a not in accepted]
+        if missing:  # billed add-ons need an explicit yes to the rate (the dashboard asks first)
+            raise ApiError("Confirm the charges to switch this on.", code="confirm_charges",
+                           details={"addons": missing, "prices": {a: addon_prices()[a] for a in missing}})
     before = {k: getattr(isp, k) for k in changes}
     changed = {k: v for k, v in changes.items() if before[k] != v}
     if changed:
@@ -273,6 +307,15 @@ def update_current_isp(request, data: ISPProfileIn):
         isp.save(update_fields=[*changed, "updated_at"])
         audit.record("isp.profile_updated", request=request, isp=isp, target=isp,
                      payload={k: {"from": before[k], "to": v} for k, v in changed.items()})
+        if switched_on:  # the rate they agreed to, on record
+            prices = addon_prices()
+            audit.record("isp.charges_accepted", request=request, isp=isp, target=isp,
+                         payload={a: prices[a] for a in switched_on})
+        if "addons" in changed and before["addons"].get("team") and not changed["addons"].get("team"):
+            # Team switched off: staff lose access (and stop being billed); the owner stays.
+            from .models import Membership
+
+            Membership.objects.filter(isp=isp, is_active=True).exclude(role="owner").update(is_active=False)
     return _current_out(ctx)
 
 
@@ -437,3 +480,30 @@ def update_isp(request, isp_id: UUID, data: ISPPatch):
             "phone": isp.phone, "status": isp.status, "tier_code": isp.tier.code,
             "tier_name": isp.tier.name, "owner_email": isp.owner.email,
             "tier_expires_at": isp.tier_expires_at, "created_at": isp.created_at}
+
+
+# ---- paid add-on prices (Platform → Tariff) ---------------------------------------------------------
+
+class AddonPricingIO(Schema):
+    staff_monthly_fee: Decimal = Field(ge=0, le=100000, decimal_places=2)
+
+
+@platform_router.get("/addon-pricing", response=AddonPricingIO)
+def get_addon_pricing(request):
+    from apps.billing.models import AddonPricing
+
+    return {"staff_monthly_fee": AddonPricing.get().staff_monthly_fee}
+
+
+@platform_router.put("/addon-pricing", response=AddonPricingIO)
+def put_addon_pricing(request, data: AddonPricingIO):
+    """Applies from the current month's invoice on (it is re-priced until the month closes)."""
+    from apps.billing.models import AddonPricing
+
+    p = AddonPricing.get()
+    if p.staff_monthly_fee != data.staff_monthly_fee:
+        change = {"from": str(p.staff_monthly_fee), "to": str(data.staff_monthly_fee)}
+        audit.record("platform.addon_pricing", request=request, payload={"staff_monthly_fee": change})
+        p.staff_monthly_fee = data.staff_monthly_fee
+        p.save(update_fields=["staff_monthly_fee", "updated_at"])
+    return {"staff_monthly_fee": p.staff_monthly_fee}

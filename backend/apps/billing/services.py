@@ -47,6 +47,20 @@ def _sms(inv: Invoice) -> tuple[int, Decimal, Decimal]:
     return units, rate, (rate * units).quantize(Decimal("0.01"))
 
 
+def _staff(inv: Invoice) -> tuple[int, Decimal, Decimal]:
+    """Team add-on: active staff besides the owner, at the monthly rate. Nothing while the add-on is off."""
+    from apps.tenancy.models import Membership
+
+    from .models import AddonPricing
+
+    isp = inv.isp
+    if not (isp.addons or {}).get("team"):
+        return 0, Decimal(0), Decimal(0)
+    n = Membership.objects.filter(isp_id=inv.isp_id, is_active=True).exclude(role="owner").count()
+    rate = AddonPricing.objects.filter(pk=1).values_list("staff_monthly_fee", flat=True).first() or Decimal(0)
+    return n, rate, (rate * n).quantize(Decimal("0.01"))
+
+
 def _price(inv: Invoice, counts: dict | None = None) -> None:
     counts = counts or tariff.active_counts([inv.isp_id])[inv.isp_id]
     b = tariff.bill(counts)
@@ -54,7 +68,8 @@ def _price(inv: Invoice, counts: dict | None = None) -> None:
     inv.hotspot_count, inv.hotspot_fee = counts["hotspot"], b["hotspot"]["fee"]
     inv.hotspot_band = _band(b["hotspot"]["band"])
     inv.sms_units, inv.sms_rate, inv.sms_fee = _sms(inv)  # only priced while accruing and at close
-    inv.amount, inv.currency = b["monthly_fee"] + inv.sms_fee, b["currency"]
+    inv.staff_count, inv.staff_rate, inv.staff_fee = _staff(inv)
+    inv.amount, inv.currency = b["monthly_fee"] + inv.sms_fee + inv.staff_fee, b["currency"]
 
 
 def current_invoice(isp: ISP, today: date | None = None) -> Invoice:
@@ -81,6 +96,7 @@ def current_invoice(isp: ISP, today: date | None = None) -> Invoice:
             pppoe_count=inv.pppoe_count, pppoe_fee=inv.pppoe_fee, pppoe_band=inv.pppoe_band,
             hotspot_count=inv.hotspot_count, hotspot_fee=inv.hotspot_fee, hotspot_band=inv.hotspot_band,
             sms_units=inv.sms_units, sms_rate=inv.sms_rate, sms_fee=inv.sms_fee,
+            staff_count=inv.staff_count, staff_rate=inv.staff_rate, staff_fee=inv.staff_fee,
             amount=inv.amount, updated_at=timezone.now())
     return inv
 

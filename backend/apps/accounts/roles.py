@@ -1,0 +1,106 @@
+"""Who may see and change what: one table per side, checked on every request.
+
+Platform staff (Syltech's own team) have a platform role. ISP staff have a role on their membership. Each
+table maps API path prefixes to the roles that may read (GET/HEAD) and the roles that may write; the
+longest matching prefix wins. The dashboard asks /me for the same table to build the menu, so the menu
+and the server never disagree.
+"""
+
+ALL = "*"
+
+# ---- platform ------------------------------------------------------------------------------------------
+
+SUPER, NETWORK, TECH, SUPPORT, FINANCE = "super_admin", "network_admin", "tech", "support", "finance"
+PLATFORM_ROLES = {
+    SUPER: "Super admin",
+    NETWORK: "Network admin",
+    TECH: "Tech",
+    SUPPORT: "Customer support",
+    FINANCE: "Finance",
+}
+
+# section: (path prefixes, roles that can read, roles that can write)
+PLATFORM_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
+    "account": (("/platform-auth",), ALL, ALL),  # your own sign-in, profile and tour
+    "overview": (("/platform/stats",), ALL, {SUPER}),
+    "network": (("/platform/network",), {SUPER, NETWORK, TECH, SUPPORT}, {SUPER, NETWORK}),
+    "isps": (("/platform/isps",), ALL, {SUPER, SUPPORT, FINANCE}),
+    "billing": (("/platform/billing",), {SUPER, FINANCE, SUPPORT}, {SUPER, FINANCE}),
+    "tariff": (("/platform/tariff", "/platform/tiers", "/platform/addon-pricing"), {SUPER, FINANCE, SUPPORT},
+               {SUPER, FINANCE}),
+    "content": (("/platform/content",), {SUPER, SUPPORT}, {SUPER, SUPPORT}),
+    "sms": (("/platform/sms",), {SUPER, TECH, SUPPORT}, {SUPER, TECH}),
+    "sms_pricing": (("/platform/sms/pricing",), {SUPER, TECH, FINANCE}, {SUPER, FINANCE}),
+    "payments": (("/platform/payments",), {SUPER, TECH, FINANCE}, {SUPER, TECH}),
+    "security": (("/platform/security",), {SUPER, TECH}, {SUPER, TECH}),
+    "payment_mode": (("/platform/security/payment-mode",), ALL, {SUPER, TECH}),  # the test-mode banner
+    "staff": (("/platform/staff",), {SUPER}, {SUPER}),
+}
+
+# ---- ISP -----------------------------------------------------------------------------------------------
+
+OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE, TECHNICIAN = "owner", "admin", "support", "finance", "technician"
+MANAGERS = {OWNER, ADMIN}
+
+ISP_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
+    "overview": (("/isp/current", "/notifications", "/analytics/down-now"), ALL, MANAGERS),
+    "routers": (("/routers",), {OWNER, ADMIN, TECHNICIAN, ISP_SUPPORT}, {OWNER, ADMIN, TECHNICIAN}),
+    "packages": (("/packages", "/bandwidths", "/package-sync"), ALL, {OWNER, ADMIN}),
+    "subscribers": (("/subscribers",), {OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE, TECHNICIAN},
+                    {OWNER, ADMIN, ISP_SUPPORT}),
+    "payments": (("/isp/payments/transactions",), {OWNER, ADMIN, ISP_FINANCE, ISP_SUPPORT}, {OWNER, ADMIN}),
+    "payment_settings": (("/isp/payments",), {OWNER, ADMIN, ISP_FINANCE}, {OWNER, ADMIN}),
+    "vouchers": (("/vouchers",), {OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE}, {OWNER, ADMIN, ISP_SUPPORT}),
+    "availability": (("/analytics/availability", "/analytics/incidents", "/analytics/live"),
+                     {OWNER, ADMIN, TECHNICIAN, ISP_SUPPORT}, {OWNER, ADMIN, TECHNICIAN}),
+    "customer_analytics": (("/analytics/customers",), {OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE}, {OWNER, ADMIN}),
+    "payment_analytics": (("/analytics/payments",), {OWNER, ADMIN, ISP_FINANCE}, {OWNER, ADMIN}),
+    "tickets": (("/tickets",), {OWNER, ADMIN, ISP_SUPPORT, TECHNICIAN}, {OWNER, ADMIN, ISP_SUPPORT, TECHNICIAN}),
+    "sms": (("/isp/sms",), {OWNER, ADMIN, ISP_SUPPORT}, {OWNER, ADMIN}),
+    "billing": (("/isp/billing",), {OWNER, ADMIN, ISP_FINANCE}, {OWNER, ADMIN, ISP_FINANCE}),
+    "team": (("/isp/team",), MANAGERS, MANAGERS),
+}
+
+
+def _match(table: dict, path: str):
+    best, best_len = None, -1
+    for name, (prefixes, read, write) in table.items():
+        for p in prefixes:
+            if (path == p or path.startswith(p.rstrip("/") + "/") or path.startswith(p + "?")) and len(p) > best_len:
+                best, best_len = (name, read, write), len(p)
+    return best
+
+
+def _has(roles, role: str) -> bool:
+    return roles == ALL or role in roles
+
+
+def allowed(table: dict, role: str, method: str, path: str, default_read=ALL, default_write=ALL) -> bool:
+    """May this role make this request? `path` is relative to the API root, e.g. /platform/billing/invoices."""
+    hit = _match(table, path)
+    read, write = (hit[1], hit[2]) if hit else (default_read, default_write)
+    return _has(read if method in ("GET", "HEAD", "OPTIONS") else write, role)
+
+
+def access(table: dict, role: str) -> dict[str, str]:
+    """{section: "write" | "read"} for the sections this role can see (for building menus)."""
+    out = {}
+    for name, (_, read, write) in table.items():
+        if _has(write, role):
+            out[name] = "write"
+        elif _has(read, role):
+            out[name] = "read"
+    return out
+
+
+def platform_allowed(role: str, method: str, path: str) -> bool:
+    if role == SUPER:
+        return True
+    # Anything not listed belongs to super admins only, so a new platform endpoint is safe by default.
+    return allowed(PLATFORM_SECTIONS, role, method, path, default_read={SUPER}, default_write={SUPER})
+
+
+def isp_allowed(role: str, method: str, path: str) -> bool:
+    if role == OWNER:
+        return True
+    return allowed(ISP_SECTIONS, role, method, path)

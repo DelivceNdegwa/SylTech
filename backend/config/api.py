@@ -4,6 +4,7 @@ from ninja.errors import AuthenticationError, ValidationError
 
 from apps.accounts.api import platform_auth_router
 from apps.accounts.api import router as auth_router
+from apps.accounts.staff_api import router as staff_router
 from apps.billing import api as billing_api
 from apps.content import api as content_api
 from apps.core.api import router as core_router
@@ -15,6 +16,7 @@ from apps.packages.api import router as packages_router
 from apps.payments import api as payments_api
 from apps.routers.analytics_api import router as analytics_router
 from apps.routers.api import router as routers_router
+from apps.routers.platform_api import router as network_router
 from apps.security.api import router as security_router
 from apps.sms import api as sms_api
 from apps.subscribers.analytics_api import customers_router as customers_analytics
@@ -24,6 +26,7 @@ from apps.subscribers.portal_api import router as portal_router
 from apps.subscribers.vouchers_api import router as vouchers_router
 from apps.support.api import router as tickets_router
 from apps.tenancy.api import isp_router, platform_router, public_router
+from apps.tenancy.team_api import router as team_router
 
 api = NinjaAPI(
     title="Syltech Telecom API",
@@ -37,7 +40,10 @@ api.add_router("/auth", auth_router)
 api.add_router("/platform-auth", platform_auth_router)
 api.add_router("/", public_router)
 api.add_router("/isp", isp_router)
+api.add_router("/isp/team", team_router)
 api.add_router("/platform", platform_router)
+api.add_router("/platform/staff", staff_router)
+api.add_router("/platform/network", network_router)
 api.add_router("/routers", routers_router)
 api.add_router("/", packages_router)
 api.add_router("/isp/payments", payments_api.isp_router)

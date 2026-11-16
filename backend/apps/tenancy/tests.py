@@ -301,7 +301,7 @@ def test_signup_records_chosen_extras(client, free_tier):
     res = post(client, "/auth/register-isp", {**SIGNUP, "addons": ["sms", "reports"]})
     assert res.status_code == 201, res.content
     isp = ISP.objects.get()
-    assert isp.addons == {"sms": True, "vouchers": False, "reports": True}
+    assert isp.addons == {"sms": True, "vouchers": False, "reports": True, "team": False}
     owner = User.objects.get(email="jane@kahawa.co.ke")
     assert client.get(API + "/isp/current", **hdr(owner)).json()["addons"]["sms"] is True
 
@@ -315,9 +315,17 @@ def test_signup_rejects_unknown_extra(client, free_tier):
 def test_extras_can_be_switched_later(client, free_tier):
     owner, isp = _register(client)
     res = patch(client, "/isp/current", {"addons": {"vouchers": True}}, **hdr(owner))
-    assert res.json()["addons"] == {"sms": False, "vouchers": True, "reports": False}
+    assert res.json()["addons"] == {"sms": False, "vouchers": True, "reports": False, "team": False}
+    # SMS is billed: switching it on needs a yes to the rate, which is recorded
     res = patch(client, "/isp/current", {"addons": {"vouchers": False, "sms": True}}, **hdr(owner))
-    assert res.json()["addons"] == {"sms": True, "vouchers": False, "reports": False}
+    assert res.status_code == 400 and res.json()["error"]["code"] == "confirm_charges"
+    assert "per SMS unit" in res.json()["error"]["details"]["prices"]["sms"]["unit"]
+    res = patch(client, "/isp/current", {"addons": {"vouchers": False, "sms": True}, "accept_charges": ["sms"]},
+                **hdr(owner))
+    assert res.json()["addons"] == {"sms": True, "vouchers": False, "reports": False, "team": False}
+    from apps.audit.models import AuditLog
+
+    assert AuditLog.objects.filter(action="isp.charges_accepted").exists()
 
 
 # ---- tariff ------------------------------------------------------------------------------------

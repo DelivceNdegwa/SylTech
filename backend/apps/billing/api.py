@@ -39,6 +39,9 @@ class InvoiceOut(Schema):
     sms_units: int = 0
     sms_rate: Decimal = Decimal(0)
     sms_fee: Decimal = Decimal(0)
+    staff_count: int = 0
+    staff_rate: Decimal = Decimal(0)
+    staff_fee: Decimal = Decimal(0)
     amount: Decimal
     amount_paid: Decimal
     balance: Decimal

@@ -8,6 +8,7 @@ Which ISP a request acts on comes from the `X-ISP-ID` header; if absent and the 
 exactly one ISP, that one is used.
 """
 
+import re
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -17,6 +18,7 @@ from django.middleware.csrf import CsrfViewMiddleware
 from apps.core.errors import NotAuthenticated, PermissionDenied
 from apps.core.prepared import PreparedQuery
 
+from . import roles as access_rules
 from . import tokens
 from .models import User
 
@@ -130,6 +132,13 @@ def _user_from_token(token: str | None, scope: str, request=None) -> User | None
     return user
 
 
+_API_ROOT = re.compile(r"^/api/v\d+")
+
+
+def api_path(request) -> str:
+    return _API_ROOT.sub("", request.path)
+
+
 def _csrf_ok(request) -> bool:
     check = CsrfViewMiddleware(lambda r: None)
     check.process_request(request)
@@ -155,6 +164,10 @@ class JWTAuth:
                                        code="csrf_failed")
         if user is not None:
             request.user = user
+            role = user.platform_role or (access_rules.SUPER if user.is_superuser else "")
+            if self.scope == tokens.PLATFORM and not access_rules.platform_allowed(
+                    role, request.method, api_path(request)):
+                raise PermissionDenied("Your role doesn't include this part of the platform.", code="role_forbidden")
         return user
 
 
@@ -196,6 +209,8 @@ def get_tenant(request, *, roles: tuple[str, ...] | None = None) -> TenantContex
                                code="isp_suspended")
     if roles and membership.role not in roles:
         raise PermissionDenied("Your role doesn't allow this action.", code="role_forbidden")
+    if not access_rules.isp_allowed(membership.role, request.method, api_path(request)):
+        raise PermissionDenied("Your role doesn't include this part of the dashboard.", code="role_forbidden")
     return TenantContext(user=user, isp=membership.isp, membership=membership)
 
 

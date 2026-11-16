@@ -48,7 +48,8 @@ class Tier(TimeStampedModel):
 
 
 # Optional extras an ISP switches on for itself (at sign-up or later in Settings).
-ADDONS = ("sms", "vouchers", "reports")
+ADDONS = ("sms", "vouchers", "reports", "team")
+PAID_ADDONS = ("sms", "team")  # billed on the Syltech invoice; switching one on needs the ISP to accept the rate
 
 
 def default_addons() -> dict:

@@ -46,6 +46,9 @@ class Invoice(TimeStampedModel):
     sms_units = models.PositiveIntegerField(default=0, help_text="SMS parts sent this month (not alerts or tests).")
     sms_rate = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal(0))
     sms_fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal(0))
+    staff_count = models.PositiveIntegerField(default=0, help_text="Team add-on: staff besides the owner.")
+    staff_rate = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal(0))
+    staff_fee = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal(0))
     amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal(0))
     amount_paid = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal(0))
     currency = models.CharField(max_length=3, default="KES")
@@ -109,3 +112,21 @@ class InvoiceEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} {self.amount}"
+
+
+class AddonPricing(models.Model):
+    """What Syltech charges for paid add-ons (one row, set by finance in Platform → Tariff). SMS has its own
+    per-unit fee in apps.sms (Pricing)."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    staff_monthly_fee = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("0.00"),
+                                            help_text="Team add-on: per staff member (not the owner) per month.")
+    currency = models.CharField(max_length=3, default="KES")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f"{self.currency} {self.staff_monthly_fee}/staff"
+
+    @classmethod
+    def get(cls) -> "AddonPricing":
+        return cls.objects.get_or_create(pk=1)[0]

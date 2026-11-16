@@ -72,6 +72,8 @@ class UserOut(Schema):
     is_platform_admin: bool
     memberships: list[MembershipOut]
     tour: dict = Field(default_factory=dict)
+    platform_role: str = ""
+    platform_access: dict[str, str] = Field(default_factory=dict)  # {section: "read" | "write"}, platform staff only
 
 
 class SessionOut(Schema):
@@ -90,9 +92,20 @@ def user_out(user: User) -> dict:
     return {
         "id": user.pk, "email": user.email, "full_name": user.full_name, "phone": user.phone,
         "is_platform_admin": user.is_platform_admin, "tour": user.tour or {},
+        "platform_role": user.platform_role, "platform_access": _platform_access(user),
         "memberships": [{"isp_id": m.isp_id, "isp_name": m.isp.name, "isp_slug": m.isp.slug,
                          "role": m.role} for m in memberships],
     }
+
+
+def _platform_access(user: User) -> dict:
+    from . import roles
+
+    if not user.is_platform_admin:
+        return {}
+    if user.platform_role == roles.SUPER:
+        return {k: "write" for k in roles.PLATFORM_SECTIONS}
+    return roles.access(roles.PLATFORM_SECTIONS, user.platform_role)
 
 
 def _session(request, response: HttpResponse, user: User, scope: str = tokens.ISP) -> dict:
@@ -265,3 +278,73 @@ def platform_logout(request, response: HttpResponse):
 @platform_auth_router.get("/me", response=UserOut, auth=platform_auth)
 def platform_me(request):
     return user_out(request.auth)
+
+
+# ---- accepting an invitation (ISP staff and Syltech staff) ---------------------------------------------
+
+class JoinIn(Schema):
+    token: str = Field(min_length=10, max_length=600)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class InviteOut(Schema):
+    email: str
+    full_name: str
+    workspace: str
+    role: str
+
+
+def _invite_info(user: User, scope: str) -> dict:
+    from apps.tenancy.models import Membership
+
+    from . import roles
+
+    if scope == tokens.PLATFORM:
+        return {"email": user.email, "full_name": user.full_name, "workspace": "Syltech",
+                "role": roles.PLATFORM_ROLES.get(user.platform_role, "")}
+    m = (Membership.objects.filter(user=user, is_active=True).select_related("isp").order_by("-created_at").first())
+    return {"email": user.email, "full_name": user.full_name, "workspace": m.isp.name if m else "",
+            "role": m.get_role_display() if m else ""}
+
+
+def _read_invite(request, token: str, scope: str) -> User:
+    from . import invites
+
+    check_rate_limit(f"join-{scope}", client_ip(request), limit=20, window_seconds=300)
+    user = invites.read(token, scope)
+    if user is None:
+        raise ApiError("This invitation link has expired or was already used. Ask for a new one.",
+                       code="invite_invalid", status=400)
+    return user
+
+
+def _join(request, response, data: JoinIn, scope: str):
+    from . import invites
+
+    user = _read_invite(request, data.token, scope)
+    try:
+        invites.accept(user, data.password)
+    except ValidationError as exc:
+        raise ApiError(" ".join(exc.messages), code="weak_password", status=400) from exc
+    audit.record("auth.invite_accepted", request=request, actor=user, payload={"scope": scope})
+    return _session(request, response, user, scope)
+
+
+@router.get("/join", response=InviteOut, auth=None)
+def invite_info(request, t: str):
+    return _invite_info(_read_invite(request, t, tokens.ISP), tokens.ISP)
+
+
+@router.post("/join", response=SessionOut, auth=None)
+def join(request, response: HttpResponse, data: JoinIn):
+    return _join(request, response, data, tokens.ISP)
+
+
+@platform_auth_router.get("/join", response=InviteOut, auth=None)
+def platform_invite_info(request, t: str):
+    return _invite_info(_read_invite(request, t, tokens.PLATFORM), tokens.PLATFORM)
+
+
+@platform_auth_router.post("/join", response=SessionOut, auth=None)
+def platform_join(request, response: HttpResponse, data: JoinIn):
+    return _join(request, response, data, tokens.PLATFORM)
