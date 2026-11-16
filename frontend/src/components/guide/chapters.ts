@@ -21,7 +21,7 @@ export type Step = {
 };
 
 export type ChapterId = "start" | "routers" | "packages" | "customers" | "payments" | "vouchers" | "analytics" | "tickets" | "sms" | "settings"
-  | "p_start" | "p_network" | "p_isps" | "p_money" | "p_integrations" | "p_content" | "p_staff";
+  | "p_start" | "p_inbox" | "p_network" | "p_isps" | "p_money" | "p_integrations" | "p_content" | "p_staff";
 
 /** `section`: shown only to roles whose access table includes it (none: everyone). */
 export type Chapter = { id: ChapterId; title: string; blurb: string; minutes: number; steps: Step[]; section?: string | string[] };
@@ -60,7 +60,7 @@ export const CHAPTERS: Chapter[] = [
         body: "After saving, you get a script to paste into WinBox → New Terminal. The router connects to Syltech through its own secure tunnel. You don't need to open anything on your firewall.",
         tip: "You can leave this form now. Nothing is saved until you press the button." },
       { route: "/routers", target: ["fleet", "header"], mood: "point", title: "Watch them here",
-        body: "Each router shows whether it's online, how busy it is and how many customers it has. Open one to see its reliability and to place it on the map.",
+        body: "Each router shows whether it's online, how busy it is and how many customers it has. Open one to see its reliability, and under Location tap the map to place it and set how far it reaches. That's how nearby customers find you on Syltech's map.",
         tip: "Not using a router any more? Switch it off on its page. It stops alerts and leaves your map, and its history is kept." },
     ],
   },
@@ -86,8 +86,10 @@ export const CHAPTERS: Chapter[] = [
       { route: "/subscribers", target: ["filters", "header"], mood: "point", title: "Know who's about to run out",
         body: "“Expiring” shows who runs out soon, so you can remind them before they leave. With SMS set up, Syltech reminds them for you." },
       { route: "/subscribers", target: ["sub-list", "header"], mood: "think", title: "Open a customer for everything else",
-        body: "Extend or change their package, take a cash payment, see their M-Pesa history, or open a ticket when they report a problem.",
+        body: "Extend or change their package, take a cash payment, see their M-Pesa history, or open a ticket. A second line or a hotspot phone for the same person? Use “Add another service” on their page: each keeps its own package.",
         tip: "Customers who keep renewing are gold. Analytics → Customers shows how many come back to buy again." },
+      { route: "/subscribers", target: ["download", "header"], mood: "point", title: "Take it with you",
+        body: "Every table can be downloaded for Excel, with the filters you've chosen on screen. Handy for your records or your accountant." },
     ],
   },
   {
@@ -100,6 +102,10 @@ export const CHAPTERS: Chapter[] = [
       { route: "/payments", target: ["pay-status", "header"], mood: "think", title: "When a payment fails",
         body: "Each failed payment shows why: cancelled, wrong PIN or not enough money. That answers most “I paid but…” calls in seconds.",
         tip: "Paid but not connected? Check here first, then issue a voucher so they're back online while you look into it." },
+      { route: "/settings/payments", target: ["paybill", "mpesa"], mood: "point", title: "Paybill, no prompt needed",
+        body: "Switch on paybill payments and home customers can pay any time from the M-Pesa menu, using their username as the account. The money goes to their credit and renews their package." },
+      { route: "/payments", target: ["pay-status", "header"], mood: "think", title: "When the account number is wrong",
+        body: "A paybill payment that matches nobody waits under “Needs a customer”. Pick the right customer once and it's applied: no money is lost." },
     ],
   },
   {
@@ -132,13 +138,15 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "tickets", section: "tickets", title: "Tickets", blurb: "Never forget a customer's problem.", minutes: 1,
+    id: "tickets", section: ["tickets", "syltech_support"], title: "Tickets", blurb: "Never forget a customer's problem.", minutes: 1,
     steps: [
       { route: "/tickets/customers", target: ["ticket-new", "header"], mood: "point", title: "Log every problem",
         body: "When a customer calls (“no internet since morning”), open a ticket. Add notes as you work on it and resolve it when it's fixed." },
       { route: "/tickets/customers", target: ["ticket-summary", "header"], mood: "think", title: "See what's waiting",
         body: "Open, being worked on, resolved, and how fast your team usually fixes things.",
         tip: "If the problem was on your side, close the ticket with a goodwill voucher." },
+      { route: "/tickets/syltech", target: ["actions", "header"], mood: "wave", title: "Need Syltech's help?",
+        body: "Under Syltech support, send us a request about a router, payments, SMS or your bill. Our reply comes here, in the bell and by email." },
     ],
   },
   {
@@ -158,8 +166,13 @@ export const CHAPTERS: Chapter[] = [
     steps: [
       { route: "/settings", target: ["workspace", "settings-tabs"], mood: "point", title: "Your workspace",
         body: "Your business details, your workspace ID (used on your hotspot page), add-ons like vouchers and SMS, and your team with their roles." },
+      { route: "/settings/team", target: ["team-invite", "settings-tabs"], mood: "point", title: "Bring in your team",
+        body: "With Team switched on, invite staff with their own sign-in and a role: admin, customer support, finance or technician. Each sees only their part of Syltech.",
+        tip: "Team is billed per staff member each month; you see the rate before switching it on." },
+      { route: "/settings/notifications", target: ["notify-email", "settings-tabs"], mood: "think", title: "Alerts by email",
+        body: "Every alert appears in the bell. Choose which ones also come by email (outages to technicians, invoices to finance), and whether customers get receipts by email." },
       { route: "/settings/billing", target: ["billing", "settings-tabs"], mood: "think", title: "Your Syltech bill",
-        body: "Based on how many subscribers you have. Any SMS you send through Syltech appears as its own line." },
+        body: "Based on how many subscribers you have. SMS you send through Syltech and Team members appear as their own lines." },
     ],
   },
 ];
@@ -172,6 +185,8 @@ const ROUTE_SECTIONS: [string, string][] = [
   ["/vouchers", "vouchers"], ["/analytics/availability", "availability"], ["/analytics/customers", "customer_analytics"],
   ["/analytics/payments", "payment_analytics"], ["/tickets", "tickets"], ["/settings/payments", "payment_settings"],
   ["/settings/sms", "sms"], ["/settings/billing", "billing"], ["/settings/team", "team"],
+  ["/settings/notifications", "notify_settings"], ["/tickets/syltech", "syltech_support"],
+  ["/platform/inbox", "inbox"],
   ["/platform/network", "network"], ["/platform/isps", "isps"], ["/platform/billing", "billing"], ["/platform/tariff", "tariff"],
   ["/platform/tiers", "tariff"], ["/platform/content", "content"], ["/platform/sms", "sms"], ["/platform/staff", "staff"],
   ["/platform/settings/security", "security"], ["/platform/settings", "payments"],
@@ -205,6 +220,16 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
       { route: "/platform/overview", target: ["header"], mood: "wave", title: "The overview",
         body: "How many ISPs are active, routers online and customers served, at a glance.",
         tip: "Need a page your role doesn't include? Ask a super admin to change your role under Staff." },
+    ],
+  },
+  {
+    id: "p_inbox", section: "inbox", title: "The inbox", blurb: "Requests from ISPs.", minutes: 1,
+    steps: [
+      { route: "/platform/inbox", target: ["header"], mood: "point", title: "Requests from ISPs",
+        body: "ISPs ask for help here, and failed SMS tests can be reported straight in. Each request goes to the team it concerns: routers to network, SMS and payments to tech, the bill to finance." },
+      { route: "/platform/inbox", target: ["header"], mood: "think", title: "Answer, note, forward",
+        body: "Take a ticket, reply (the ISP sees it) or add an internal note (they don't). Customer support forwards tickets between teams; anyone can hand one back to support.",
+        tip: "Mark it resolved when it's done. If the ISP replies, it opens again by itself." },
     ],
   },
   {

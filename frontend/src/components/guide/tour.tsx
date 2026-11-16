@@ -283,7 +283,7 @@ function StepView({ step, index, total, chapterTitle, onBack, onNext, onClose }:
       for (let n = 0; n < names.length; n++) {
         const hit = Array.from(document.querySelectorAll<HTMLElement>(`[data-tour="${names[n]}"]`)).find(visible);
         // Prefer the first choice; accept a fallback only after giving the page time to render it.
-        if (hit && (n === 0 || tries > 12)) {
+        if (hit && (n === 0 || tries > 25)) {
           found = true;
           window.clearInterval(id);
           setPrimary(n === 0);
@@ -299,7 +299,7 @@ function StepView({ step, index, total, chapterTitle, onBack, onNext, onClose }:
           return;
         }
       }
-      if (tries > 30 && !found) { window.clearInterval(id); setSearching(false); }
+      if (tries > 100 && !found) { window.clearInterval(id); setSearching(false); }
     }, 100);
     return () => window.clearInterval(id);
   }, [step.target, onRoute]);

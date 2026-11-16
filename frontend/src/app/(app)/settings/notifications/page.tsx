@@ -22,7 +22,7 @@ export default function NotificationsPage() {
     <div className="flex max-w-2xl flex-col gap-4">
       <SectionIntro title="Notifications" body="Every alert appears in the bell. Choose which ones also come by email, and to whom. Text alerts for critical outages are under SMS." />
       {err && <Alert>{err}</Alert>}
-      <section className="panel divide-y divide-line">
+      <section data-tour="notify-email" className="panel divide-y divide-line">
         <h2 className="px-5 py-3 label-mono">Email to your team</h2>
         {data.events.map((e) => (
           <div key={e.key} className="px-5 py-3.5">

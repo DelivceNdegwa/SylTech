@@ -10,7 +10,7 @@ export function DownloadCsv({ table, params, label = "Download CSV", className }
   for (const [k, v] of Object.entries(params ?? {})) if (v) q.set(k, String(v));
   const qs = q.toString();
   return (
-    <a href={`/api/v1/exports/${table}${qs ? `?${qs}` : ""}`} download title="Download this table as a spreadsheet (CSV)"
+    <a data-tour="download" href={`/api/v1/exports/${table}${qs ? `?${qs}` : ""}`} download title="Download this table as a spreadsheet (CSV)"
       className={cx("inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-line-strong px-3 text-sm text-ink-2 transition-colors hover:border-ink-2 hover:text-ink", className)}>
       <Download size={15} aria-hidden /> {label}
     </a>

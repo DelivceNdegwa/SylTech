@@ -70,7 +70,7 @@ export function InviteForm({ roles, defaultRole, disabled, note, onInvite }: {
     } finally { setBusy(false); }
   }
   return (
-    <form onSubmit={submit} className="panel flex flex-col gap-4 px-5 py-5" noValidate>
+    <form data-tour="team-invite" onSubmit={submit} className="panel flex flex-col gap-4 px-5 py-5" noValidate>
       <h2 className="font-medium text-ink">Invite someone</h2>
       {err && <Alert>{err}</Alert>}
       <div className="grid gap-4 sm:grid-cols-2">

@@ -493,7 +493,7 @@ function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDo
     catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech."); } finally { setBusy(false); }
   }
   return (
-    <section className="panel flex flex-col gap-3 px-6 py-5">
+    <section data-tour="paybill" className="panel flex flex-col gap-3 px-6 py-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-xl">
           <h3 className="font-medium text-ink">Paybill payments from the M-Pesa menu</h3>

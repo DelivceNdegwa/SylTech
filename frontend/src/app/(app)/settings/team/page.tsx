@@ -29,7 +29,7 @@ export default function TeamPage() {
     return (
       <div className="max-w-2xl">
         <SectionIntro title="Team" body="Give your staff their own sign-in, each with a role that shows them only their part of Syltech." />
-        <section className="panel px-6 py-6">
+        <section data-tour="team-invite" className="panel px-6 py-6">
           <h2 className="font-medium text-ink">Team is off</h2>
           <p className="mt-1 text-sm text-ink-2">
             Switch it on in General. It&rsquo;s billed at <strong className="font-medium text-ink">{data.currency} {data.rate}</strong> per staff member per month on your Syltech invoice. You, the owner, are free.
