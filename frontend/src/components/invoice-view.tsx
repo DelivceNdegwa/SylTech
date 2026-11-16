@@ -26,6 +26,13 @@ export function InvoiceView({ inv, onReverse }: { inv: InvoiceDetail; onReverse?
           <tbody className="divide-y divide-line">
             <Line label="PPPoE customers" count={inv.pppoe_count} band={inv.pppoe_band} fee={inv.pppoe_fee} />
             <Line label="Hotspot users" count={inv.hotspot_count} band={inv.hotspot_band} fee={inv.hotspot_fee} />
+            {Number(inv.sms_fee ?? 0) > 0 && (
+              <tr>
+                <td className="py-2.5 text-ink">SMS</td>
+                <td className="py-2.5 text-muted"><span className="font-mono text-ink-2">{(inv.sms_units ?? 0).toLocaleString()}</span> units · KES {inv.sms_rate} each</td>
+                <td className="py-2.5 text-right font-mono text-ink">{money(inv.sms_fee ?? "0")}</td>
+              </tr>
+            )}
           </tbody>
           <tfoot>
             <tr className="border-t border-line-strong"><td className="pt-3 text-ink" colSpan={2}>Total</td><td className="pt-3 text-right font-mono text-ink">{money(inv.amount, inv.currency)}</td></tr>

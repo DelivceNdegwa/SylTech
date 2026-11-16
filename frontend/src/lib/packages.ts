@@ -27,6 +27,7 @@ export type Package = {
   data_limit_mb: number | null;
   address_pool: string;
   is_active: boolean;
+  allow_broadcasts: boolean;
   all_routers: boolean;
   router_ids: string[];
   created_at: string;

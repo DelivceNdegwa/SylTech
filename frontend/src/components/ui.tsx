@@ -100,7 +100,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={ref}
       disabled={disabled || loading}
       className={cx(
-        "inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[0.9rem] font-medium transition-colors disabled:cursor-not-allowed",
+        "inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-[0.9rem] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         styles,
         className,
       )}
@@ -303,5 +303,21 @@ export function SectionIntro({ title, body }: { title: string; body?: string }) 
       <h2 className="text-lg font-medium text-ink">{title}</h2>
       {body && <p className="mt-1 text-sm text-ink-2">{body}</p>}
     </div>
+  );
+}
+
+/** On/off switch with a label and an optional line of explanation. */
+export function Toggle({ checked, onChange, label, hint, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string; disabled?: boolean }) {
+  return (
+    <label className={cx("flex cursor-pointer items-start justify-between gap-4", disabled && "cursor-not-allowed opacity-60")}>
+      <span>
+        <span className="block text-sm font-medium text-ink">{label}</span>
+        {hint && <span className="mt-0.5 block text-sm text-ink-2">{hint}</span>}
+      </span>
+      <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
+        className={cx("relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition-colors", checked ? "bg-teal" : "bg-line-strong")}>
+        <span className={cx("absolute left-0 top-0.5 size-5 rounded-full bg-page shadow transition-transform", checked ? "translate-x-[1.375rem]" : "translate-x-0.5")} />
+      </button>
+    </label>
   );
 }

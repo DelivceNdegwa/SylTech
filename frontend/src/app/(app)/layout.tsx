@@ -10,8 +10,10 @@ import {
   CreditCard,
   Gauge,
   Layers,
+  LifeBuoy,
   LogOut,
   Menu,
+  MessageSquareText,
   Newspaper,
   Package,
   PanelLeftClose,
@@ -46,6 +48,9 @@ const ISP_ANALYTICS = [
   { href: "/analytics/customers", label: "Customers", icon: UserCheck },
   { href: "/analytics/payments", label: "Payments", icon: TrendingUp },
 ];
+const ISP_TICKETS = [
+  { href: "/tickets/customers", label: "Customer tickets", icon: LifeBuoy },
+];
 const ISP_BOTTOM = [{ href: "/settings", label: "Settings", icon: Settings }];
 const PLATFORM_NAV = [
   { href: "/platform/overview", label: "Platform overview", icon: Activity },
@@ -54,6 +59,7 @@ const PLATFORM_NAV = [
   { href: "/platform/tariff", label: "Tariff", icon: Banknote },
   { href: "/platform/tiers", label: "Plans", icon: Layers },
   { href: "/platform/content", label: "Site content", icon: Newspaper },
+  { href: "/platform/sms", label: "SMS", icon: MessageSquareText },
 ];
 const PLATFORM_BOTTOM = [{ href: "/platform/settings", label: "Settings", icon: Settings }];
 
@@ -107,6 +113,12 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
         <div>
           <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60 lg:in-data-[sidebar=slim]:hidden">Analytics</p>
           <NavGroup items={ISP_ANALYTICS} pathname={pathname} onNavigate={() => setOpen(false)} />
+        </div>
+      )}
+      {scope === "isp" && isp && (
+        <div>
+          <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60 lg:in-data-[sidebar=slim]:hidden">Tickets</p>
+          <NavGroup items={ISP_TICKETS} pathname={pathname} onNavigate={() => setOpen(false)} />
         </div>
       )}
       {scope === "platform" && user.is_platform_admin && (

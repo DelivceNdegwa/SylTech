@@ -11,14 +11,20 @@ type Prompt = { id: string; provider: string; phone: string; amount: string; cha
 const ANSWERS: [string, string][] = [["pay", "Enter PIN and pay"], ["cancel", "Cancel"], ["wrong_pin", "Wrong PIN"], ["no_funds", "Not enough money"]];
 
 /** Stands in for the customer's phone: M-Pesa prompts from demo providers arrive here to be answered. */
+type Sms = { id: number; provider: string; to: string; body: string; purpose: string; created_at: string };
+
 export default function PhonePage() {
   const [prompts, setPrompts] = useState<Prompt[] | null>(null);
+  const [inbox, setInbox] = useState<Sms[]>([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
 
   useEffect(() => {
     let alive = true;
-    const load = () => dev<Prompt[]>("phone").then((p) => { if (alive) { setPrompts(p); setErr(""); } }).catch((e) => alive && setErr(e.message));
+    const load = () => {
+      dev<Sms[]>("sms").then((m) => alive && setInbox(m)).catch(() => {});
+      return dev<Prompt[]>("phone").then((p) => { if (alive) { setPrompts(p); setErr(""); } }).catch((e) => alive && setErr(e.message));
+    };
     load();
     const t = setInterval(() => { if (!document.hidden) load(); }, 1500);
     return () => { alive = false; clearInterval(t); };
@@ -56,6 +62,20 @@ export default function PhonePage() {
             </div>
           </article>
         ))}
+      </section>
+
+      <section className="mt-8">
+        <h2 className="text-sm font-medium text-ink-2">Messages</h2>
+        <p className="text-xs text-muted">SMS sent by demo providers: receipts, reminders, broadcasts and alerts.</p>
+        <ul className="mt-2 flex flex-col gap-2">
+          {inbox.length === 0 && <li className="text-sm text-muted">None yet.</li>}
+          {inbox.map((m) => (
+            <li key={m.id} className="panel px-4 py-3 text-sm">
+              <p className="label-mono">{m.provider} → {m.to} · {m.purpose} · {new Date(m.created_at).toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit" })}</p>
+              <p className="mt-1 whitespace-pre-wrap">{m.body}</p>
+            </li>
+          ))}
+        </ul>
       </section>
 
       {past.length > 0 && (

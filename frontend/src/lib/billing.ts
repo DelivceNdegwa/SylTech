@@ -3,6 +3,7 @@ export type Invoice = {
   id: string; number: string; isp: { id: string; name: string }; period_start: string; period_end: string; due_date: string;
   status: InvoiceStatus; status_reason: string; overdue: boolean;
   pppoe_count: number; pppoe_fee: string; pppoe_band: string; hotspot_count: number; hotspot_fee: string; hotspot_band: string;
+  sms_units?: number; sms_rate?: string; sms_fee?: string;
   amount: string; amount_paid: string; balance: string; currency: string; paid_at: string | null;
 };
 export type Entry = {

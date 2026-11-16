@@ -102,6 +102,27 @@ def answer(request, tx_id: UUID, data: AnswerIn):
             "failure_reason": tx.failure_reason, "created_at": tx.created_at.isoformat()}
 
 
+class SmsOut(Schema):
+    id: int
+    provider: str
+    to: str
+    body: str
+    purpose: str
+    created_at: str
+
+
+@router.get("/sms", response=list[SmsOut], auth=None)
+def sms_inbox(request):
+    """SMS 'sent' by demo providers (they go nowhere): the test phone's messages."""
+    _guard()
+    from apps.sms.models import Message
+
+    msgs = (Message.objects.filter(isp__slug__startswith=demo.PREFIX, status="sent").select_related("isp")
+            .order_by("-id")[:30])
+    return [{"id": m.pk, "provider": m.isp.name, "to": m.to, "body": m.body, "purpose": m.purpose,
+             "created_at": m.created_at.isoformat()} for m in msgs]
+
+
 class DeviceOut(Schema):
     provider: str
     allowed: bool

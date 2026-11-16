@@ -47,6 +47,7 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
   const [allRouters, setAllRouters] = useState(initial?.all_routers ?? true);
   const [routerIds, setRouterIds] = useState<string[]>(initial?.router_ids ?? []);
   const [active, setActive] = useState(initial?.is_active ?? true);
+  const [broadcasts, setBroadcasts] = useState(initial?.allow_broadcasts ?? true);
   const [addingSpeed, setAddingSpeed] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
@@ -80,6 +81,7 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
       data_limit_mb: kind === "hotspot" && dataCap ? Math.round(Number(dataCap) * 1024) : null,
       address_pool: kind === "pppoe" ? pool.trim() : "",
       is_active: active,
+      allow_broadcasts: broadcasts,
       all_routers: allRouters,
       router_ids: allRouters ? [] : routerIds,
     };
@@ -220,7 +222,7 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
               {eligible.length === 0 && <p className="text-sm text-muted">None of your routers serve {KIND_LABEL[kind]} customers.</p>}
               {eligible.map((r) => (
                 <label key={r.id} className="flex items-center gap-2.5 text-sm text-ink-2">
-                  <input type="checkbox" className="size-4 accent-white" disabled={!canEdit} checked={routerIds.includes(r.id)}
+                  <input type="checkbox" className="size-4 accent-[var(--teal)]" disabled={!canEdit} checked={routerIds.includes(r.id)}
                     onChange={(e) => setRouterIds((ids) => (e.target.checked ? [...ids, r.id] : ids.filter((x) => x !== r.id)))} />
                   <span className="text-ink">{r.name}</span> <span className="text-muted">{[r.site, MODE_LABEL[r.mode]].filter(Boolean).join(", ")}</span>
                 </label>
@@ -231,8 +233,12 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
         </fieldset>
 
         <label className="flex items-center gap-2.5 border-t border-line pt-5 text-sm text-ink">
-          <input type="checkbox" className="size-4 accent-white" checked={active} disabled={!canEdit} onChange={(e) => setActive(e.target.checked)} />
+          <input type="checkbox" className="size-4 accent-[var(--teal)]" checked={active} disabled={!canEdit} onChange={(e) => setActive(e.target.checked)} />
           On sale (customers can buy it)
+        </label>
+        <label className="-mt-2 flex items-center gap-2.5 text-sm text-ink">
+          <input type="checkbox" className="size-4 accent-[var(--teal)]" checked={broadcasts} disabled={!canEdit} onChange={(e) => setBroadcasts(e.target.checked)} />
+          Customers on it can get broadcasts (offers, notices)
         </label>
 
         {canEdit && (

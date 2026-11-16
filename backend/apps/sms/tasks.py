@@ -24,7 +24,7 @@ def deliver(self, message_id: int) -> str:
     return out
 
 
-@shared_task(name="apps.sms.run_broadcast", soft_time_limit=3 * 3600)
+@shared_task(name="apps.sms.run_broadcast", soft_time_limit=3 * 3600, time_limit=3 * 3600 + 120)
 def run_broadcast(broadcast_id: int) -> str:
     """Send a broadcast in the background: one message per phone, in chunks, reusing one connection.
     Progress is saved as it goes; when done, the team is told (in-app, and by SMS if alerts are on)."""
@@ -65,7 +65,7 @@ def run_broadcast(broadcast_id: int) -> str:
     Broadcast.objects.filter(pk=b.pk).update(status=Broadcast.Status.DONE, finished_at=timezone.now())
     summary = f"{b.sent} sent" + (f", {b.failed} failed" if b.failed else "")
     notify(b.isp_id, kind="broadcast_done", severity="info" if not b.failed else "low",
-           link="/customers/broadcasts", title="Broadcast sent", body=f"{summary}. \"{b.body[:60]}…\"")
+           link="/analytics/customers?tab=broadcasts", title="Broadcast sent", body=f"{summary}. \"{b.body[:60]}…\"")
     services.alert_isp(b.isp_id, f"Syltech: your broadcast to {b.audience_label or 'customers'} is done: {summary}.",
                        dedupe=f"bdone:{b.pk}")
     return summary

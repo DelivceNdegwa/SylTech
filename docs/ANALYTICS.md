@@ -21,7 +21,7 @@ external calls (SMS) never inside a database transaction.
   routers least-reliable first, by area and by router model (location vs hardware), and when outages
   start (hour of day). Per router: the same on its page.
 
-## Phase 2: Customers and Payments analytics
+## Phase 2: Customers and Payments analytics (done)
 
 - **Payments tab**: collected per day, success rate, why payments fail (cancelled, wrong PIN, no
   funds, timeouts), by package and by gateway. One grouped query over `MpesaTransaction` per period,
@@ -48,7 +48,7 @@ filterable by area and router.
 
 Stored as incidents and a per-customer baseline only. Raw readings are never stored.
 
-## Phase 4: SMS providers (platform) and ISP SMS settings
+## Phase 4: SMS providers (platform) and ISP SMS settings (done)
 
 - **Platform → SMS providers**: built-in templates for Celcom Africa, Africa's Talking, HostPinnacle
   and Crossgate, and the option to add more. A template is **data, not code**: method, URL,
@@ -61,9 +61,22 @@ Stored as incidents and a per-customer baseline only. Raw readings are never sto
 - **ISP → Settings → SMS**: pick a provider and enter their own credentials (encrypted like payment
   keys), plus their sender ID. Message templates use the same placeholder rules.
 
-## Open questions
+## Done in phases 2 and 4: how it ended up
 
-1. "Configure their own profile codes" for ISPs: does this mean the SMS **sender ID**, their own
-   message templates, or something else?
-2. Alerts beyond the in-app bell: SMS to the ISP owner for Critical outages once phase 4 exists?
-3. Broadcasts "if enabled for that package": a switch on each package. Is that right?
+- **Tickets** are their own sidebar section. "Customer tickets" is built. "Syltech (ISP)" tickets arrive with
+  the platform tickets inbox, which will also take "Report issue" from a failed SMS test.
+- **SMS**: Settings → SMS (Configuration, Messages, Sent) for ISPs. Platform → SMS: providers as data (curl
+  import, test as an ISP, verify), plus the fee per unit that goes on invoices. Broadcasts live under
+  Customers → Broadcasts and run in the background. Alerts to the ISP are on by default.
+- **Development**: demo providers send SMS to the test phone (/dev/phone); `seed_demo --sample-data
+  <workspace>` fills a real development workspace with tagged sample data.
+
+## Still to do
+
+- A guided tour ("Hi, I'm your system guide"): first-run and "glad to see you again" modes, by section,
+  on desktop and phone, and "Take a tour" in the sidebar.
+- Create-on-the-way: e.g. a package without a speed profile offers "Create a speed" and returns.
+- Platform tickets inbox, and ISP-to-Syltech tickets.
+- Phase 3 (customer device health) needs the per-customer collector.
+- HostPinnacle and Crossgate templates: add them from Platform → SMS once you have their API docs.
+

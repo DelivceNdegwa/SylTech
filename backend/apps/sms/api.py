@@ -136,6 +136,10 @@ class TestOut(Schema):
 
 
 def _run_test(p: Provider, *, secrets: dict, sender: str, to: str, message: str) -> dict:
+    from apps.core import demo
+
+    if demo.enabled() and p.name == services.DEMO_PROVIDER:
+        return {"ok": True, "message": "Sent to the test phone (/dev/phone).", "request": {}}
     try:
         req = engine.build(p, secrets=secrets, sender=sender, to=to, message=message)
         res = engine.send(req, p)
@@ -155,12 +159,19 @@ def test_config(request, data: TestIn):
         raise ApiError("Choose a provider and save your details first.", code="sms_not_ready")
     if not cfg.ready:
         raise ApiError("Fill in every field and save before testing.", code="sms_not_ready")
-    out = _run_test(cfg.provider, secrets=services.secrets_of(cfg), sender=cfg.sender_id, to=_phone(data.to),
-                    message=data.message.strip() or f"Test from {ctx.isp.name} on Syltech. SMS is working.")
-    IspSms.objects.filter(pk=cfg.pk).update(last_test_at=timezone.now(), last_test_ok=out["ok"],
-                                            last_test_message=out["message"][:255])
-    out.pop("request", None)  # the ISP doesn't need the raw request
-    return out
+    # Sent like any other message (so it shows in Sent), but right now, so the result can be shown.
+    m = services.queue(ctx.isp.pk, to=_phone(data.to), purpose="test", send=False,
+                       body=data.message.strip() or f"Test from {ctx.isp.name} on Syltech. SMS is working.")
+    result = services.deliver(m.pk)
+    m.refresh_from_db()
+    if result == "retry":
+        Message.objects.filter(pk=m.pk).update(status=Message.Status.FAILED, error="The provider couldn't be reached.")
+        m.error = "The provider couldn't be reached. Check the details and try again."
+    ok = m.status == Message.Status.SENT
+    msg = (f"Sent. The provider's message ID is {m.provider_message_id}." if m.provider_message_id else "Sent.") \
+        if ok else (m.error or "It didn't go through.")
+    IspSms.objects.filter(pk=cfg.pk).update(last_test_at=timezone.now(), last_test_ok=ok, last_test_message=msg[:255])
+    return {"ok": ok, "message": msg}
 
 
 # --- templates -------------------------------------------------------------------------------------------
@@ -478,7 +489,7 @@ class CurlIn(Schema):
     command: str = Field(max_length=6000)
 
 
-@platform_router.post("/providers/parse-curl")
+@platform_router.post("/parse-curl")
 def parse_curl(request, data: CurlIn):
     require_platform_admin(request)
     try:

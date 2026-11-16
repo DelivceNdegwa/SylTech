@@ -44,6 +44,7 @@ ACTIONS = {
 }
 
 TOKEN = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
+DEMO_PROVIDER = "Test phone (development)"  # made by seed_demo; see deliver()
 MAX_BODY = 640
 
 
@@ -151,6 +152,12 @@ def deliver(message_id: int, client=None) -> str:
                                                error="SMS isn't set up or the provider isn't available.")
         return "failed"
     p = cfg.provider
+    from apps.core import demo
+
+    if demo.enabled() and p.name == DEMO_PROVIDER:  # development: lands on /dev/phone, nothing leaves the machine
+        Message.objects.filter(pk=m.pk).update(status=Message.Status.SENT, provider_name=p.name,
+                                               provider_message_id=f"SIM-{m.pk}", sent_at=timezone.now())
+        return "sent"
     try:
         req = engine.build(p, secrets=secrets_of(cfg), sender=cfg.sender_id, to=m.to, message=m.body)
         res = engine.send(req, p, client=client)

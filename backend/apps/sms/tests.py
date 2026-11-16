@@ -236,3 +236,11 @@ def test_payment_receipt_sms(isp_ready, django_capture_on_commit_callbacks):
     sub = Subscriber.objects.filter(isp=isp, phone="254712000000").select_related("isp", "package").get()
     m = services.send_action(sub, "payment_received", dedupe="pay:x", amount="50", receipt="QKX1")
     assert m and "KES 50" in m.body and "QKX1" in m.body and isp.name in m.body
+
+
+def test_parse_curl_endpoint(client, admin):
+    from conftest import bearer
+
+    r = client.post("/api/v1/platform/sms/parse-curl", data={"command": "curl https://a.example.com/s -d 'to=1&msg=x'"},
+                    content_type="application/json", HTTP_AUTHORIZATION=bearer(admin)["Authorization"])
+    assert r.status_code == 200 and r.json()["params"] == {"to": "1", "msg": "x"}, r.content

@@ -235,6 +235,20 @@ class Command(BaseCommand):
             MpesaTransaction.objects.filter(pk=tx.pk).update(created_at=tx.created_at_seed)
         Subscription.objects.bulk_create(periods, batch_size=500)
 
+    def _sms(self, isp):
+        """SMS for demo providers goes to the test phone (/dev/phone): a provider that never leaves the machine."""
+        from apps.sms import services as sms
+        from apps.sms.models import Provider
+
+        p, _ = Provider.objects.get_or_create(name=sms.DEMO_PROVIDER, defaults={
+            "url": "https://sms.example.com/send", "params": {"to": "{{to}}", "message": "{{message}}"},
+            "secret_fields": [{"key": "api_key", "label": "API key (anything)"}], "status": "verified",
+            "notes": "Development only: messages appear on the test phone page."})
+        isp.addons = {**(isp.addons or {}), "sms": True}
+        isp.save(update_fields=["addons"])
+        sms.save_config(isp, provider=p, secrets={"api_key": "demo"}, sender_id=isp.name.upper().replace(" ", "")[:11],
+                        enabled=True, system_alerts=True, alert_phone="254700000001")
+
     def _wipe(self, isp):
         """Delete a demo ISP's rows. Order matters: several relations PROTECT their targets."""
         from apps.audit.models import AuditLog
@@ -326,6 +340,7 @@ class Command(BaseCommand):
                              secrets={k: "demo-not-a-real-key" for k in ("consumer_key", "consumer_secret", "passkey")})
 
         self._customers(isp, rng=random.Random(slug))
+        self._sms(isp)
         first = made[next(iter(made))]
         batch = subscribers.create_batch(isp=isp, package=first, count=10, name="Demo cards")
         codes = list(Voucher.objects.filter(batch=batch).values_list("code", flat=True))
