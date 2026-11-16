@@ -32,7 +32,7 @@ export default function GuidePage({ params }: { params: Promise<{ slug: string }
         {missing ? <p className="mt-10 text-ink-2">This guide isn&rsquo;t available.</p> : !post ? <div className="mt-10 h-96 animate-pulse rounded-xl bg-surface" /> : (
           <div className="mt-8 grid gap-12 lg:grid-cols-[minmax(0,1fr)_240px]">
             <article className="max-w-3xl">
-              <p className="text-sm font-medium text-coral">{CATEGORY[post.category] ?? post.category} · {post.reading_minutes} min read</p>
+              <p className="text-sm text-ink-2">{CATEGORY[post.category] ?? post.category} · {post.reading_minutes} min read</p>
               <h1 className="mt-3 text-3xl font-semibold leading-tight tracking-tight text-ink sm:text-4xl">{post.title}</h1>
               <p className="mt-4 text-lg text-ink-2">{post.summary}</p>
               <p className="mt-4 text-sm text-muted">{post.author}{post.published_at ? ` · ${new Date(post.published_at).toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" })}` : ""}</p>
@@ -41,7 +41,7 @@ export default function GuidePage({ params }: { params: Promise<{ slug: string }
             {headings.length > 1 && (
               <nav className="hidden lg:block" aria-label="On this page">
                 <div className="sticky top-24">
-                  <p className="text-sm font-medium text-coral">On this page</p>
+                  <p className="text-sm font-medium text-ink">On this page</p>
                   <ul className="mt-3 flex flex-col gap-2 border-l border-line pl-4 text-sm">
                     {headings.map((h) => <li key={h.id}><a href={`#${h.id}`} className="text-ink-2 hover:text-ink">{h.text}</a></li>)}
                   </ul>
