@@ -153,9 +153,19 @@ export function SiteFooter() {
           <Link href="/signup" className="text-ink-2 hover:text-ink">Create an ISP account</Link>
         </div>
       </div>
-      <p className="mx-auto max-w-6xl px-4 pb-8 text-xs text-muted">© {new Date().getFullYear()} Syltech Telecom</p>
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 gap-y-1 px-4 pb-8 text-xs text-muted">
+        <span>© {new Date().getFullYear()} Syltech Telecom</span>
+        <LegalLinks />
+      </div>
     </footer>
   );
+}
+
+/** Links to the privacy notice and terms, once the client has published them. */
+export function LegalLinks({ className }: { className?: string }) {
+  const [pages, setPages] = useState<{ kind: string; title: string }[]>([]);
+  useEffect(() => { fetch("/api/v1/site/legal").then((r) => r.json()).then(setPages).catch(() => {}); }, []);
+  return <>{pages.map((p) => <Link key={p.kind} href={`/${p.kind}`} className={className ?? "hover:text-ink"}>{p.title}</Link>)}</>;
 }
 
 export type SitePost = { slug: string; title: string; summary: string; category: string; tags: string[]; reading_minutes: number; published_at: string | null };

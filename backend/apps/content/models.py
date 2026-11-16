@@ -70,3 +70,25 @@ class Directory(models.Model):
     @classmethod
     def get(cls) -> "Directory":
         return cls.objects.get_or_create(pk=1)[0]
+
+
+
+class LegalPage(models.Model):
+    """The privacy notice and terms of use, written by the client (Platform → Site content → Legal pages).
+    Hidden until published; every save keeps who changed it and when."""
+
+    class Kind(models.TextChoices):
+        PRIVACY = "privacy", "Privacy notice"
+        TERMS = "terms", "Terms of use"
+
+    kind = models.CharField(max_length=8, choices=Kind.choices, primary_key=True)
+    title = models.CharField(max_length=120)
+    body = models.TextField(blank=True, help_text="Markdown.")
+    is_published = models.BooleanField(default=False)
+    version = models.PositiveIntegerField(default=1, help_text="Goes up with every published change.")
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+
+    def __str__(self) -> str:
+        return self.title

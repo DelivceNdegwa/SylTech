@@ -100,6 +100,10 @@ export default function SignupPage() {
             <Button type="submit" loading={submitting} className="mt-1 h-11">
               Create workspace
             </Button>
+            <p className="-mt-2 text-xs text-muted">
+              By creating a workspace you agree to the <Link href="/terms" className="underline underline-offset-2 hover:text-ink">terms of use</Link> and
+              the <Link href="/privacy" className="underline underline-offset-2 hover:text-ink">privacy notice</Link>.
+            </p>
             <p className="text-sm text-ink-2">
               Already using Syltech?{" "}
               <Link href="/login" className="font-medium text-teal underline-offset-4 hover:underline">

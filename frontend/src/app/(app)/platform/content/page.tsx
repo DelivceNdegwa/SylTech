@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
 
+import { Markdown } from "@/components/markdown";
 import { Alert, Button, cx, Led, PageHeader, SelectField, Spinner, TextField, Toggle } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
@@ -15,20 +16,20 @@ const AUDIENCE = { isp: "ISPs", customer: "Internet customers", both: "Everyone"
 const CATEGORY: Record<string, string> = { setup: "Setup guide", gotcha: "Gotcha", howto: "How-to", news: "News" };
 
 export default function ContentPage() {
-  const [tab, setTab] = useState<"guides" | "faqs" | "search">("guides");
+  const [tab, setTab] = useState<"guides" | "faqs" | "search" | "legal">("guides");
   return (
     <>
-      <PageHeader title="Site content" description="Guides, FAQs and provider search on the public website. Changes show on the site within seconds."
+      <PageHeader title="Site content" description="Guides, FAQs, provider search and legal pages on the public website. Changes show on the site within seconds."
         actions={<a href="/" target="_blank" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 text-sm text-ink hover:border-ink/50"><ExternalLink size={15} /> View site</a>} />
       <div role="tablist" className="mb-5 flex gap-1 border-b border-line">
-        {(["guides", "faqs", "search"] as const).map((t) => (
+        {(["guides", "faqs", "search", "legal"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
             className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm", tab === t ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
-            {t === "guides" ? "Guides" : t === "faqs" ? "FAQs" : "Provider search"}
+            {t === "guides" ? "Guides" : t === "faqs" ? "FAQs" : t === "search" ? "Provider search" : "Legal pages"}
           </button>
         ))}
       </div>
-      {tab === "guides" ? <GuidesTab /> : tab === "faqs" ? <FaqsTab /> : <SearchTab />}
+      {tab === "guides" ? <GuidesTab /> : tab === "faqs" ? <FaqsTab /> : tab === "search" ? <SearchTab /> : <LegalTab />}
     </>
   );
 }
@@ -158,5 +159,66 @@ function SearchTab() {
         )}
       </section>
     </div>
+  );
+}
+
+type Legal = { kind: "privacy" | "terms"; title: string; body: string; is_published: boolean; version: number; updated_at: string; updated_by: string };
+
+/** The privacy notice and terms: the client writes them; Syltech publishes them at /privacy and /terms. */
+function LegalTab() {
+  const { data, refresh } = usePoll(() => api<Legal[]>("/platform/content/legal"), 600000, [], "content-legal");
+  const [kind, setKind] = useState<"privacy" | "terms">("privacy");
+  if (!data) return <Spinner label="Loading" />;
+  const page = data.find((p) => p.kind === kind);
+  return (
+    <div className="flex max-w-4xl flex-col gap-4">
+      <p className="text-sm text-ink-2">Shown at <span className="font-mono">/privacy</span> and <span className="font-mono">/terms</span>, linked from the site footer, sign-up and the hotspot page once published. Have your legal adviser review the wording; the drafts are only an outline of what the system does.</p>
+      <div className="flex gap-2">
+        {data.map((p) => (
+          <button key={p.kind} onClick={() => setKind(p.kind)} aria-pressed={kind === p.kind}
+            className={cx("h-9 rounded-md border px-3.5 text-sm", kind === p.kind ? "border-ink bg-ink text-page" : "border-line-strong text-ink-2 hover:text-ink")}>
+            {p.title} <span className="ml-1 text-xs opacity-70">{p.is_published ? "published" : "draft"}</span>
+          </button>
+        ))}
+      </div>
+      {page && <LegalEditor key={`${page.kind}:${page.version}:${page.updated_at}`} page={page} onSaved={refresh} />}
+    </div>
+  );
+}
+
+function LegalEditor({ page, onSaved }: { page: Legal; onSaved: () => void }) {
+  const [title, setTitle] = useState(page.title);
+  const [body, setBody] = useState(page.body);
+  const [preview, setPreview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const draft = body.includes("[DRAFT");
+  async function save(publish: boolean) {
+    setBusy(true); setErr("");
+    try { await api(`/platform/content/legal/${page.kind}`, { method: "PUT", body: { title, body, is_published: publish } }); onSaved(); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't save."); setBusy(false); }
+  }
+  return (
+    <section className="panel flex flex-col gap-4 px-5 py-5">
+      {err && <Alert>{err}</Alert>}
+      {draft && <Alert tone="amber">This is still the draft outline. Replace every part in [brackets] with your own wording before publishing.</Alert>}
+      <TextField label="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+      <div className="flex items-center justify-between">
+        <span className="text-sm font-medium text-ink">Text (Markdown: ## headings, - lists, **bold**)</span>
+        <button className="text-sm text-ink-2 underline underline-offset-4 hover:text-ink" onClick={() => setPreview(!preview)}>{preview ? "Edit" : "Preview"}</button>
+      </div>
+      {preview ? <div className="rounded-md border border-line px-5 py-2"><Markdown source={body} /></div> : (
+        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={22} spellCheck
+          className="w-full rounded-md border border-line-strong bg-page px-3 py-2.5 font-mono text-sm text-ink focus:border-teal focus:outline-none" />
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
+        <span className="text-xs text-muted">{page.is_published ? `Published, version ${page.version}` : "Not published"} · saved {fmtDate(page.updated_at)}{page.updated_by ? ` by ${page.updated_by}` : ""}</span>
+        <span className="flex gap-2">
+          {page.is_published && <Button variant="ghost" loading={busy} onClick={() => save(false)}>Unpublish</Button>}
+          <Button variant="secondary" loading={busy} onClick={() => save(page.is_published && !draft ? true : false)} disabled={page.is_published && draft}>Save</Button>
+          <Button loading={busy} disabled={draft} onClick={() => save(true)}>{page.is_published ? "Publish changes" : "Publish"}</Button>
+        </span>
+      </div>
+    </section>
   );
 }

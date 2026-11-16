@@ -18,7 +18,7 @@ from ninja import Router as NinjaRouter
 
 from apps.accounts.auth import platform_auth
 from apps.audit import services as audit
-from apps.core.errors import Conflict, NotFound
+from apps.core.errors import ApiError, Conflict, NotFound
 
 from .models import Directory, Faq, Post
 
@@ -234,3 +234,80 @@ def put_directory(request, data: DirectoryIO):
         forget_directory()
         forget_near()
     return {"show_unhealthy": d.show_unhealthy}
+
+
+# ---- legal pages (privacy notice, terms) -------------------------------------------------------------
+
+def _legal_public(kind: str) -> dict | None:
+    from .models import LegalPage
+
+    p = LegalPage.objects.filter(kind=kind, is_published=True).first()
+    return None if p is None else {"kind": p.kind, "title": p.title, "body": p.body, "version": p.version,
+                                   "updated_at": p.updated_at.isoformat()}
+
+
+@public_router.get("/legal", auth=None)
+def legal_list(request):
+    """Which legal pages are published (the footer links to them)."""
+    from .models import LegalPage
+
+    return _cached("site:legal", lambda: [{"kind": k, "title": t} for k, t in
+                                         LegalPage.objects.filter(is_published=True).values_list("kind", "title")])
+
+
+@public_router.get("/legal/{kind}", auth=None)
+def legal_page(request, kind: str):
+    if kind not in ("privacy", "terms"):
+        raise NotFound("No such page.")
+    body = _cached(f"site:legal:{kind}", lambda: _legal_public(kind))
+    if body.content == b"null":
+        raise NotFound("Not published yet.")
+    return body
+
+
+class LegalIn(Schema):
+    title: str = Field(min_length=2, max_length=120)
+    body: str = Field(max_length=60000)
+    is_published: bool
+
+
+class LegalOut(LegalIn):
+    kind: str
+    version: int
+    updated_at: datetime
+    updated_by: str = ""
+
+
+def _legal_out(p) -> dict:
+    by = (p.updated_by.full_name or p.updated_by.email) if p.updated_by else ""
+    return {"kind": p.kind, "title": p.title, "body": p.body, "is_published": p.is_published, "version": p.version,
+            "updated_at": p.updated_at, "updated_by": by}
+
+
+@platform_router.get("/legal", response=list[LegalOut])
+def legal_admin_list(request):
+    from .models import LegalPage
+
+    return [_legal_out(p) for p in LegalPage.objects.select_related("updated_by").order_by("kind")]
+
+
+@platform_router.put("/legal/{kind}", response=LegalOut)
+def legal_save(request, kind: str, data: LegalIn):
+    from .models import LegalPage
+
+    p = LegalPage.objects.filter(kind=kind).first()
+    if p is None:
+        raise NotFound("No such page.")
+    if data.is_published and "[DRAFT" in data.body:
+        raise ApiError("Replace the draft outline (the parts in [brackets]) with your own wording before publishing.",
+                       code="draft_text")
+    changed = (p.title, p.body, p.is_published) != (data.title, data.body, data.is_published)
+    if changed:
+        if data.is_published and (p.body != data.body or not p.is_published):
+            p.version += 1
+        p.title, p.body, p.is_published, p.updated_by = data.title, data.body, data.is_published, request.auth
+        p.save()
+        audit.record("content.legal_saved", request=request, target=p,
+                     payload={"kind": kind, "published": p.is_published, "version": p.version})
+        cache.delete_many(["site:legal", f"site:legal:{kind}"])
+    return _legal_out(p)

@@ -94,7 +94,9 @@ function Portal({ slug }: { slug: string }) {
             )}
           </>
         )}
-        <p className="mt-auto pt-10 text-center text-xs text-muted">Powered by Syltech</p>
+        <p className="mt-auto pt-10 text-center text-xs text-muted">
+          Powered by Syltech · <a href="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy</a>
+        </p>
       </div>
     </main>
   );

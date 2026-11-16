@@ -6,7 +6,7 @@ import { NextResponse, type NextRequest } from "next/server";
 //
 // Two separate sessions: ISP dashboard (/login) and Syltech's platform console (/platform/login).
 // Public pages: sign-in, the customer hotspot portal, and the marketing site (landing, guides, find).
-const ISP_PUBLIC = ["/login", "/signup", "/join", "/forgot", "/reset", "/portal/", "/guides", "/find"];
+const ISP_PUBLIC = ["/login", "/signup", "/join", "/forgot", "/reset", "/portal/", "/guides", "/find", "/privacy", "/terms"];
 const PLATFORM_LOGIN = "/platform/login";
 const PLATFORM_PUBLIC = [PLATFORM_LOGIN, "/platform/join", "/platform/forgot", "/platform/reset"]; // invitation links work before there's a session
 
