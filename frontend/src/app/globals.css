@@ -97,15 +97,47 @@ html[data-theme="dusk"] {
   --warn-ink: #ffd391;
   color-scheme: dark;
 }
-html[data-theme="dusk"] body:not(:has(.site)) {
+/* Linen: the friendly light. Warm paper instead of white, soft ink, a calm green for actions. */
+html[data-theme="linen"] {
+  /* soft: nothing bright white, nothing pure black; low contrast between surfaces */
+  --page: #e8e3d9;
+  --surface: #f0ece4;
+  --surface-solid: #f0ece4;
+  --surface-2: #e1dbd0;
+  --ink: #33363e;
+  --ink-2: #5f6370;
+  --muted: #868a96;
+  --line: #d9d3c7;
+  --line-strong: #cac3b5;
+  --teal: #3d7d69;
+  --teal-hover: #356e5c;
+  --teal-ink: #f6f3ec;
+  --teal-soft: rgb(61 125 105 / 0.09);
+  --led-off: #c4beb1;
+  --amber-soft: rgb(245 165 36 / 0.14);
+  --red-soft: rgb(240 68 56 / 0.09);
+  --sidebar: #e3ded4;
+  --sidebar-ink: #646875;
+  --sidebar-active: #3a3d46;
+  --focus: #3d7d69;
+  --danger-ink: #a33a2c;
+  --warn-ink: #85561a;
+  color-scheme: light;
+}
+html[data-theme="linen"] ::selection { background: #2e7a63; color: #fff; }
+html[data-theme="linen"] .crop { border-color: #bdb6a8; }
+
+/* Linen and Dusk: plain type instead of code type, rounder corners. */
+html:is([data-theme="dusk"], [data-theme="linen"]) body:not(:has(.site)) {
   --font-jetbrains: var(--font-instrument);
 }
-html[data-theme="dusk"] .panel { border-radius: 14px; }
-html[data-theme="dusk"] .readout { letter-spacing: -0.02em; font-weight: 600; }
+html:is([data-theme="dusk"], [data-theme="linen"]) .panel { border-radius: 14px; }
+html:is([data-theme="dusk"], [data-theme="linen"]) .readout { letter-spacing: -0.02em; font-weight: 600; }
 html[data-theme="dusk"] ::selection { background: #7fd6b4; color: #0f2a20; }
 html[data-theme="light"] .crop { border-color: #b5b5b0; }
 html[data-theme="light"] ::selection { background: #0d0d0d; color: #fff; }
 .dark-island {
+  --danger-ink: #ffb9ae; --warn-ink: #ffd9a0;
   --page: #000000; --surface: #0d0d0d; --surface-2: #161616; --ink: #ffffff; --ink-2: #a6a6a6; --muted: #727272;
   --line: #1e1e1e; --line-strong: #2e2e2e; --teal: #ffffff; --teal-ink: #000000; --led-off: #333333;
   color: var(--ink);
@@ -411,3 +443,27 @@ h2,
 .site .maplibregl-ctrl-attrib a { color: var(--ink-2); }
 html[data-theme="dark"] .site .maplibregl-ctrl-icon,
 html[data-theme="dark"] .site .maplibregl-ctrl-attrib-button { filter: invert(1) hue-rotate(180deg); }
+
+/*
+  Customer pages (hotspot sign-in and buying): the soft light (Linen) by default, friendly on any phone.
+  Dark only when this phone has chosen a dark theme.
+*/
+.portal {
+  --page: #e8e3d9; --surface: #f0ece4; --surface-solid: #f0ece4; --surface-2: #e1dbd0;
+  --ink: #33363e; --ink-2: #5f6370; --muted: #868a96; --line: #d9d3c7; --line-strong: #cac3b5;
+  --teal: #3d7d69; --teal-hover: #356e5c; --teal-ink: #f6f3ec; --teal-soft: rgb(61 125 105 / 0.09);
+  --led-off: #c4beb1; --amber-soft: rgb(245 165 36 / 0.14); --red-soft: rgb(240 68 56 / 0.09);
+  --focus: #3d7d69; --danger-ink: #a33a2c; --warn-ink: #85561a;
+  --font-jetbrains: var(--font-instrument);
+  color: var(--ink);
+  color-scheme: light;
+}
+html[data-theme-set]:is([data-theme="dark"], [data-theme="dusk"]) .portal {
+  --page: #1f2330; --surface: #282d3c; --surface-solid: #282d3c; --surface-2: #313748;
+  --ink: #f4f1ea; --ink-2: #c4c8d4; --muted: #9298aa; --line: #363c4e; --line-strong: #464d62;
+  --teal: #7fd6b4; --teal-hover: #98e2c5; --teal-ink: #0f2a20; --teal-soft: rgb(127 214 180 / 0.08);
+  --led-off: #4a5064; --focus: #7fd6b4; --danger-ink: #ffb3a7; --warn-ink: #ffd391;
+  color-scheme: dark;
+}
+html:has(.portal) { background: #e8e3d9; }
+html[data-theme-set]:is([data-theme="dark"], [data-theme="dusk"]):has(.portal) { background: #1f2330; }

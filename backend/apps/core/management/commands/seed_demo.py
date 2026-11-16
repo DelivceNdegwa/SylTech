@@ -55,6 +55,7 @@ HOTSPOT = {  # name, price, validity, unit, Mbps, devices
 HOME = [("Home 5 Mbps", 1500, 5), ("Home 10 Mbps", 2200, 10), ("Home 20 Mbps", 3500, 20)]
 
 OUT = Path(settings.BASE_DIR) / ".demo-accounts.json"
+SAMPLE = "SAMPLE (seed_demo)"
 
 
 class Command(BaseCommand):
@@ -62,10 +63,16 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--remove", action="store_true", help="Delete the demo providers and all their data.")
+        parser.add_argument("--sample-data", metavar="WORKSPACE",
+                            help="Add tagged sample customers, sales and outage history to an existing ISP.")
+        parser.add_argument("--remove-sample-data", metavar="WORKSPACE", help="Remove that sample data again.")
 
     def handle(self, *args, remove=False, **opts):
         if not demo.enabled():
             raise CommandError("Demo providers exist only in development (DJANGO_DEBUG=1).")
+        if opts.get("sample_data") or opts.get("remove_sample_data"):
+            self._sample(opts.get("sample_data") or opts["remove_sample_data"], add=bool(opts.get("sample_data")))
+            return
         if remove:
             self._remove()
             return
@@ -99,7 +106,35 @@ class Command(BaseCommand):
         OUT.unlink(missing_ok=True)
         self.stdout.write(self.style.SUCCESS(f"Removed {len(isps)} demo providers."))
 
-    def _history(self, r, rng, flaky=False):
+    def _sample(self, slug, add):
+        """Sample data inside a real (development) workspace, tagged so it can be removed without touching
+        anything else: customers' notes, payments' meta and outages' note all say SAMPLE."""
+        from apps.payments.models import MpesaTransaction
+        from apps.routers import incidents
+        from apps.routers.models import Router, RouterIncident
+        from apps.subscribers.models import Subscriber
+        from apps.tenancy.models import ISP
+
+        isp = ISP.objects.filter(slug=slug).first()
+        if isp is None:
+            raise CommandError(f"No workspace {slug!r}.")
+        with transaction.atomic():
+            MpesaTransaction.objects.filter(isp=isp, meta__sample=True).delete()
+            Subscriber.objects.filter(isp=isp, notes=SAMPLE).delete()  # their periods go with them
+            RouterIncident.objects.filter(isp=isp, note=SAMPLE).delete()
+        if add:
+            rng = random.Random(f"sample-{slug}")
+            for r in Router.objects.filter(isp=isp, enabled=True):
+                self._history(r, rng, tag=SAMPLE)
+            self._customers(isp, rng, tag=SAMPLE)
+        incidents.bump(isp.pk)
+        from django.core.cache import cache
+
+        for d in (7, 30, 90):
+            cache.delete_many([f"an:pay:{isp.pk}:{d}", f"an:cust:{isp.pk}:{d}"])
+        self.stdout.write(self.style.SUCCESS(f"Sample data {'added to' if add else 'removed from'} {isp.name}."))
+
+    def _history(self, r, rng, flaky=False, tag=""):
         """A believable 90 days of outages: mostly short evening blips (power), now and then a long one.
         The last router of "Eastlands Air" is down right now, so the dashboard has something urgent."""
         from datetime import timedelta
@@ -108,6 +143,8 @@ class Command(BaseCommand):
 
         now = timezone.now()
         rows = []
+        open_since = RouterIncident.objects.filter(router=r, ended_at__isnull=True).values_list(
+            "started_at", flat=True).first()
         for _ in range(rng.randint(4, 9) * (3 if flaky else 1)):
             start = now - timedelta(days=rng.uniform(0.5, 89))
             start = start.replace(hour=rng.choice([6, 7, 18, 19, 19, 20, 21, 2, 13]), minute=rng.randint(0, 59))
@@ -115,16 +152,18 @@ class Command(BaseCommand):
                 continue
             mins = rng.choice([2, 4, 6, 9, 14, 22, 35, 50, 95, 240]) if rng.random() < 0.9 else rng.randint(300, 900)
             sev = "critical" if mins >= 60 else "high" if mins >= 15 else "low"
+            if open_since and start + timedelta(minutes=mins) >= open_since:
+                continue  # never overlap a real ongoing outage
             rows.append(RouterIncident(isp_id=r.isp_id, router=r, cause="offline", started_at=start,
                                        ended_at=start + timedelta(minutes=mins), customers=rng.randint(0, 40),
-                                       severity=sev, notified=sev if mins >= 3 else ""))
+                                       severity=sev, notified=sev if mins >= 3 else "", note=tag))
         RouterIncident.objects.bulk_create(rows)
         if flaky and r.isp.slug == "demo-eastlands-air":
             Router.objects.filter(pk=r.pk).update(status=Router.Status.OFFLINE)
             RouterIncident.objects.create(isp_id=r.isp_id, router=r, cause="offline", customers=34,
                                           started_at=now - timedelta(minutes=25))
 
-    def _customers(self, isp, rng):
+    def _customers(self, isp, rng, tag=""):
         """Customers and 45 days of sales, so the Customers and Payments pages have something to show:
         hotspot phones buying hours and days (mostly evenings), some failed prompts, and home customers
         on monthly packages, a few about to run out."""
@@ -141,12 +180,14 @@ class Command(BaseCommand):
         units = {"minutes": 60, "hours": 3600, "days": 86400, "months": 30 * 86400}
         for _ in range(rng.randint(40, 90)):
             mac = "02:" + ":".join(f"{rng.randint(0, 255):02X}" for _ in range(5))
-            sub = Subscriber(isp=isp, kind="hotspot", mac_address=mac, phone=f"2547{rng.randint(10000000, 99999999)}")
+            sub = Subscriber(isp=isp, kind="hotspot", mac_address=mac, phone=f"2547{rng.randint(10000000, 99999999)}",
+                             notes=tag)
             sub.created_at_seed = now - timedelta(days=rng.uniform(0, 45))
             subs.append(sub)
         for n in range(rng.randint(5, 18) if homes else 0):
             r = rng.choice(routers)
-            sub = Subscriber(isp=isp, kind="pppoe", username=f"home{n + 1}", full_name=f"Home customer {n + 1}",
+            sub = Subscriber(isp=isp, kind="pppoe", username=f"{'sample' if tag else 'home'}{n + 1}",
+                             full_name=f"{'Sample' if tag else 'Home'} customer {n + 1}", notes=tag,
                              phone=f"2547{rng.randint(10000000, 99999999)}", router=r, location=r.site)
             sub.created_at_seed = now - timedelta(days=rng.uniform(5, 90))
             subs.append(sub)
@@ -167,7 +208,7 @@ class Command(BaseCommand):
                         code = rng.choice(["1032", "1032", "1037", "2001", "1"])
                         txs.append(MpesaTransaction(isp=isp, purpose="subscriber", phone=sub.phone, amount=pkg.price,
                                                     charged_amount=pkg.price, status="failed", result_code=code,
-                                                    reference=pkg.name[:12]))
+                                                    reference=pkg.name[:12], meta={"sample": True} if tag else {}))
                         txs[-1].created_at_seed = start - timedelta(minutes=2)
                 source = "voucher" if sub.kind == "hotspot" and rng.random() < 0.15 else "payment"
                 tx = None
@@ -175,6 +216,7 @@ class Command(BaseCommand):
                     tx = MpesaTransaction(isp=isp, purpose="subscriber", phone=sub.phone, amount=pkg.price,
                                           charged_amount=pkg.price, status="paid", result_code="0", paid_at=start,
                                           fulfilled_at=start, reference=pkg.name[:12],
+                                          meta={"sample": True} if tag else {},
                                           receipt="SIM" + "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
                                                                   for _ in range(7)))
                     tx.created_at_seed = start

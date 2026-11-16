@@ -19,7 +19,7 @@ export function Logo({ tone = "ink" }: { tone?: "ink" | "light" }) {
         <rect x="8.5" y="7.5" width="5" height="13.5" rx="1.2" fill="currentColor" opacity="0.8" />
         <rect x="16" y="1" width="5" height="20" rx="1.2" fill="currentColor" />
       </svg>
-      <span className="font-display text-[1.02rem]">Syltech Telecom</span>
+      <span className="whitespace-nowrap font-display text-[1.02rem] lg:in-data-[sidebar=slim]:hidden">Syltech Telecom</span>
     </span>
   );
 }

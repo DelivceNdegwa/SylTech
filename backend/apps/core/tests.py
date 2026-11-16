@@ -84,3 +84,22 @@ def test_isps_cannot_create_demo_routers(client, free_tier):
     user, _ = make_isp(free_tier)
     res = call(client, "post", "/routers", user, {"name": "Fake", "site": "x", "mode": "hotspot", "connection": "demo"})
     assert res.status_code == 400
+
+
+def test_sample_data_comes_off_cleanly(free_tier, settings, django_capture_on_commit_callbacks):
+    from apps.payments.models import MpesaTransaction
+    from apps.routers.tests import make_isp
+
+    settings.DEBUG = True
+    _, isp = make_isp(free_tier)
+    real = Subscriber.objects.create(isp=isp, kind="pppoe", username="realcustomer")
+    from apps.packages.models import Bandwidth
+
+    bw = Bandwidth.objects.create(isp=isp, name="5", download_kbps=5000, upload_kbps=2000)
+    Package.objects.create(isp=isp, kind="hotspot", name="1 Hour", bandwidth=bw, price=20, validity_value=1,
+                           validity_unit="hours")
+    call_command("seed_demo", "--sample-data", isp.slug, stdout=mock.Mock())
+    assert Subscriber.objects.filter(isp=isp).count() > 10 and MpesaTransaction.objects.filter(isp=isp).exists()
+    call_command("seed_demo", "--remove-sample-data", isp.slug, stdout=mock.Mock())
+    assert list(Subscriber.objects.filter(isp=isp)) == [real]
+    assert not MpesaTransaction.objects.filter(isp=isp).exists()

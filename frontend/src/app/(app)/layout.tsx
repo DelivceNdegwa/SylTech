@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Banknote,
@@ -14,6 +14,8 @@ import {
   Menu,
   Newspaper,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Receipt,
   Router as RouterIcon,
   Settings,
@@ -97,19 +99,19 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
   }
 
   const nav = (
-    <nav className="flex flex-1 flex-col gap-6 px-3" aria-label="Main">
+    <nav className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 lg:in-data-[sidebar=slim]:gap-3 lg:in-data-[sidebar=slim]:px-2.5" aria-label="Main">
       {scope === "isp" && isp && (
         <NavGroup items={ISP_NAV.filter((i) => !("addon" in i && i.addon) || isp.addons[i.addon])} pathname={pathname} onNavigate={() => setOpen(false)} />
       )}
       {scope === "isp" && isp && (
         <div>
-          <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60">Analytics</p>
+          <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60 lg:in-data-[sidebar=slim]:hidden">Analytics</p>
           <NavGroup items={ISP_ANALYTICS} pathname={pathname} onNavigate={() => setOpen(false)} />
         </div>
       )}
       {scope === "platform" && user.is_platform_admin && (
         <div>
-          <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60">Syltech platform</p>
+          <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60 lg:in-data-[sidebar=slim]:hidden">Syltech platform</p>
           <NavGroup items={PLATFORM_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
         </div>
       )}
@@ -122,30 +124,36 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
   );
 
   const footer = (
-    <div className="border-t border-line px-5 py-4">
-      <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
-      <p className="truncate text-xs text-sidebar-ink/70">{user.email}</p>
-      <div className="mt-3 flex items-center justify-between">
+    <div className="border-t border-line px-5 py-4 lg:in-data-[sidebar=slim]:px-2.5">
+      <div className="lg:in-data-[sidebar=slim]:hidden">
+        <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
+        <p className="truncate text-xs text-sidebar-ink/70">{user.email}</p>
+      </div>
+      <div className="mt-3 flex flex-col items-start gap-3 lg:in-data-[sidebar=slim]:mt-0 lg:in-data-[sidebar=slim]:items-center">
         <button
           onClick={signOut}
-          className="inline-flex items-center gap-2 rounded-md text-sm text-sidebar-ink hover:text-ink"
+          title="Sign out"
+          className="inline-flex items-center gap-2 rounded-md text-sm text-sidebar-ink hover:text-ink lg:in-data-[sidebar=slim]:size-9 lg:in-data-[sidebar=slim]:justify-center"
         >
-          <LogOut size={15} aria-hidden /> Sign out
+          <LogOut size={15} aria-hidden /> <span className="lg:in-data-[sidebar=slim]:sr-only">Sign out</span>
         </button>
-        <ThemePicker />
+        <ThemePicker className="lg:in-data-[sidebar=slim]:flex-col" />
       </div>
     </div>
   );
 
   return (
-    <div className="min-h-dvh lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
+    <div className="min-h-dvh transition-[grid-template-columns] duration-200 lg:grid lg:grid-cols-[232px_minmax(0,1fr)] lg:in-data-[sidebar=slim]:grid-cols-[68px_minmax(0,1fr)]">
       {/* Desktop sidebar */}
       <aside className="sticky top-0 z-30 hidden h-dvh flex-col border-r border-line bg-sidebar text-sidebar-ink backdrop-blur-xl lg:flex">
-        <div className="flex items-center justify-between px-6 pb-6 pt-6 pr-3">
+        <div className="flex items-center justify-between gap-2 pb-6 pl-5 pr-2 pt-6 lg:in-data-[sidebar=slim]:flex-col lg:in-data-[sidebar=slim]:gap-3 lg:in-data-[sidebar=slim]:px-0 lg:in-data-[sidebar=slim]:pb-4">
           <Logo tone="light" />
-          {scope === "isp" && isp && <NotificationsBell />}
+          <div className="flex items-center gap-0.5 lg:in-data-[sidebar=slim]:flex-col">
+            {scope === "isp" && isp && <NotificationsBell />}
+            <SidebarToggle />
+          </div>
         </div>
-        {isp && <WorkspaceBadge />}
+        {isp && <div className="lg:in-data-[sidebar=slim]:hidden"><WorkspaceBadge /></div>}
         {nav}
         {footer}
       </aside>
@@ -192,6 +200,24 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
         <div className="mx-auto max-w-[1520px]">{children}</div>
       </main>
     </div>
+  );
+}
+
+/** Collapse the sidebar to icons (desktop). The choice is kept per browser and applied before first paint. */
+function SidebarToggle() {
+  const [slim, setSlim] = useState(false);
+  useEffect(() => setSlim(document.documentElement.dataset.sidebar === "slim"), []);
+  function flip() {
+    const next = !slim;
+    document.documentElement.dataset.sidebar = next ? "slim" : "full";
+    try { localStorage.setItem("syltech-sidebar", next ? "slim" : "full"); } catch { /* storage blocked */ }
+    setSlim(next);
+  }
+  return (
+    <button onClick={flip} aria-label={slim ? "Expand the sidebar" : "Collapse the sidebar to icons"} title={slim ? "Expand" : "Collapse"}
+      className="grid size-9 place-items-center rounded-md text-sidebar-ink transition-colors hover:text-ink">
+      {slim ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+    </button>
   );
 }
 
@@ -255,14 +281,15 @@ function NavGroup({
               href={href}
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
+              title={label}
               className={cx(
-                "relative flex items-center gap-3 rounded-[5px] px-3 py-2 text-[0.92rem] transition-colors",
+                "relative flex items-center gap-3 rounded-[5px] px-3 py-2 text-[0.92rem] transition-colors lg:in-data-[sidebar=slim]:justify-center lg:in-data-[sidebar=slim]:px-0 lg:in-data-[sidebar=slim]:py-2.5",
                 active ? "bg-sidebar-active font-medium text-page" : "text-sidebar-ink hover:bg-ink/[0.04] hover:text-ink",
               )}
             >
               
-              <Icon size={17} className={active ? "text-page" : undefined} />
-              {label}
+              <Icon size={17} className={cx("shrink-0", active && "text-page")} />
+              <span className="lg:in-data-[sidebar=slim]:sr-only">{label}</span>
             </Link>
           </li>
         );

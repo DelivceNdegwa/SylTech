@@ -58,12 +58,12 @@ function Portal({ slug }: { slug: string }) {
   }
 
   return (
-    <main className="dark-island min-h-dvh bg-black text-ink">
+    <main className="portal min-h-dvh bg-page text-ink">
       <div className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-8 pt-6">
         <header className="mb-6 flex items-center gap-3">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-white text-black"><Wifi size={20} /></span>
+          <span className="flex size-10 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-semibold text-white">{data?.isp.name ?? " "}</h1>
+            <h1 className="truncate text-lg font-semibold text-ink">{data?.isp.name ?? " "}</h1>
             <p className="text-sm text-muted">Wi-Fi</p>
           </div>
         </header>
@@ -81,7 +81,7 @@ function Portal({ slug }: { slug: string }) {
               <div role="tablist" className="mb-4 grid grid-cols-2 rounded-xl border border-line-strong bg-surface p-1">
                 {(["buy", "voucher"] as const).map((t) => (
                   <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                    className={cx("flex h-10 items-center justify-center gap-2 rounded-lg text-sm", tab === t ? "bg-white font-medium text-black" : "text-ink-2")}>
+                    className={cx("flex h-10 items-center justify-center gap-2 rounded-lg text-sm", tab === t ? "bg-teal font-medium text-teal-ink" : "text-ink-2")}>
                     {t === "buy" ? <><Smartphone size={15} /> Pay with M-Pesa</> : <><Ticket size={15} /> I have a voucher</>}
                   </button>
                 ))}
@@ -150,9 +150,9 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
         {failed ? (
           <>
             <span className="mx-auto flex size-14 items-center justify-center rounded-full bg-red-soft text-led-red"><X size={26} /></span>
-            <h2 className="mt-4 text-lg font-semibold text-white">Payment didn&rsquo;t go through</h2>
+            <h2 className="mt-4 text-lg font-semibold text-ink">Payment didn&rsquo;t go through</h2>
             <p className="mt-1 text-ink-2">{status?.failure_reason || "Please try again."}</p>
-            <button onClick={() => { setWaiting(null); setStatus(null); }} className="mt-6 h-12 w-full rounded-xl bg-white font-semibold text-black">Try again</button>
+            <button onClick={() => { setWaiting(null); setStatus(null); }} className="mt-6 h-12 w-full rounded-xl bg-teal font-semibold text-teal-ink">Try again</button>
           </>
         ) : (
           <>
@@ -160,11 +160,11 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
               <span className="absolute inset-0 animate-ping rounded-full bg-teal/20" />
               <span className="relative flex size-14 items-center justify-center rounded-full bg-teal text-teal-ink"><Smartphone size={24} /></span>
             </span>
-            <h2 className="mt-5 text-lg font-semibold text-white">Check your phone</h2>
-            <p className="mt-1 text-ink-2">Enter your M-Pesa PIN to pay <span className="font-mono text-white">{kes(waiting.charged)}</span> for {chosen?.name}.</p>
-            {waiting.test && <p className="mt-2 text-xs text-led-amber">Test mode: a token amount is charged.</p>}
+            <h2 className="mt-5 text-lg font-semibold text-ink">Check your phone</h2>
+            <p className="mt-1 text-ink-2">Enter your M-Pesa PIN to pay <span className="font-mono text-ink">{kes(waiting.charged)}</span> for {chosen?.name}.</p>
+            {waiting.test && <p className="mt-2 text-xs text-warn-ink">Test mode: a token amount is charged.</p>}
             {slug.startsWith("demo-") && (
-              <a href="/dev/phone" target="_blank" rel="noopener" className="mt-3 inline-block text-sm text-white underline underline-offset-4">
+              <a href="/dev/phone" target="_blank" rel="noopener" className="mt-3 inline-block text-sm text-ink underline underline-offset-4">
                 Demo provider: answer on the test phone
               </a>
             )}
@@ -181,10 +181,10 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
         <legend className="mb-2 text-sm text-ink-2">Choose a package</legend>
         {data.packages.map((p) => (
           <label key={p.id} className={cx("flex cursor-pointer items-center gap-4 rounded-2xl border px-4 py-3.5 transition-colors",
-            pkg === p.id ? "border-white bg-surface-2" : "border-line-strong bg-surface hover:border-white/40")}>
+            pkg === p.id ? "border-ink bg-surface-2" : "border-line-strong bg-surface hover:border-ink/40")}>
             <input type="radio" name="pkg" value={p.id} checked={pkg === p.id} onChange={() => setPkg(p.id)} className="sr-only" />
             <span className="min-w-0 flex-1">
-              <span className="block font-medium text-white">{p.name}</span>
+              <span className="block font-medium text-ink">{p.name}</span>
               <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
                 <span>{duration(p)}</span>
                 <span className="inline-flex items-center gap-1"><Gauge size={12} />{mbps(p.download_kbps)}</span>
@@ -192,16 +192,16 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
                 {p.data_limit_mb && <span>{p.data_limit_mb >= 1024 ? `${+(p.data_limit_mb / 1024).toFixed(1)} GB` : `${p.data_limit_mb} MB`}</span>}
               </span>
             </span>
-            <span className="font-mono text-lg font-medium text-white">{kes(p.price)}</span>
+            <span className="font-mono text-lg font-medium text-ink">{kes(p.price)}</span>
           </label>
         ))}
       </fieldset>
       <label className="flex flex-col gap-1.5">
         <span className="text-sm text-ink-2">M-Pesa number</span>
         <input type="tel" inputMode="tel" autoComplete="tel" placeholder="0712 345 678" value={phone} onChange={(e) => setPhone(e.target.value)}
-          className="h-12 rounded-xl border border-line-strong bg-black px-4 text-lg text-white placeholder:text-muted/70 focus:border-white focus:outline-none" />
+          className="h-12 rounded-xl border border-line-strong bg-page px-4 text-lg text-ink placeholder:text-muted/70 focus:border-ink focus:outline-none" />
       </label>
-      {err && <p role="alert" className="text-sm text-[#ffb9ae]">{err}</p>}
+      {err && <p role="alert" className="text-sm text-danger-ink">{err}</p>}
       <button type="submit" disabled={busy || !mac || !pkg || phone.replace(/\D/g, "").length < 9}
         className="h-12 rounded-xl bg-teal font-semibold text-teal-ink transition-opacity disabled:opacity-40">
         {busy ? "Sending…" : chosen ? `Pay ${kes(chosen.price)}` : "Pay"}
@@ -233,9 +233,9 @@ function Voucher({ slug, mac, onOnline }: { slug: string; mac: string; onOnline:
         <span className="text-sm text-ink-2">Voucher code</span>
         <input autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder="ABCD-EFGH" value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}
-          className="h-14 rounded-xl border border-line-strong bg-black px-4 text-center font-mono text-2xl tracking-[0.2em] text-white placeholder:text-muted/50 focus:border-white focus:outline-none" />
+          className="h-14 rounded-xl border border-line-strong bg-page px-4 text-center font-mono text-2xl tracking-[0.2em] text-ink placeholder:text-muted/50 focus:border-ink focus:outline-none" />
       </label>
-      {err && <p role="alert" className="text-sm text-[#ffb9ae]">{err}</p>}
+      {err && <p role="alert" className="text-sm text-danger-ink">{err}</p>}
       <button type="submit" disabled={busy || !mac || code.replace(/[^A-Z0-9]/g, "").length < 6}
         className="h-12 rounded-xl bg-teal font-semibold text-teal-ink disabled:opacity-40">{busy ? "Checking…" : "Use voucher"}</button>
     </form>
@@ -250,10 +250,10 @@ function Online({ status, canContinue, onContinue }: { status: Status; canContin
   }, [canContinue, onContinue]);
   return (
     <section className="rounded-2xl border border-led-green/40 bg-surface px-5 py-8 text-center" aria-live="polite">
-      <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-led-green text-black"><Check size={30} strokeWidth={3} /></span>
-      <h2 className="mt-5 text-xl font-semibold text-white">You&rsquo;re online</h2>
+      <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-led-green text-teal-ink"><Check size={30} strokeWidth={3} /></span>
+      <h2 className="mt-5 text-xl font-semibold text-ink">You&rsquo;re online</h2>
       <p className="mt-1 text-ink-2">{status.package}{status.expires_at ? ` · until ${until(status.expires_at)}` : ""}</p>
-      {canContinue && <button onClick={onContinue} className="mt-6 h-12 w-full rounded-xl bg-white font-semibold text-black">Start browsing</button>}
+      {canContinue && <button onClick={onContinue} className="mt-6 h-12 w-full rounded-xl bg-teal font-semibold text-teal-ink">Start browsing</button>}
     </section>
   );
 }
@@ -266,9 +266,9 @@ function SignInHere({ slug, name }: { slug: string; name: string }) {
   const href = slug.startsWith("demo-") ? `/dev/hotspot?join=${encodeURIComponent(slug)}` : HOTSPOT_LOGIN;
   return (
     <section className="mb-4 rounded-2xl border border-line-strong bg-surface px-4 py-4">
-      <p className="font-medium text-white">Connected to {name}&rsquo;s Wi-Fi?</p>
+      <p className="font-medium text-ink">Connected to {name}&rsquo;s Wi-Fi?</p>
       <p className="mt-1 text-sm text-ink-2">Tap below and your phone signs in to this Wi-Fi, then comes back here to pay or use a voucher.</p>
-      <a href={href} className="mt-3 flex h-12 items-center justify-center gap-2 rounded-xl bg-white font-semibold text-black">
+      <a href={href} className="mt-3 flex h-12 items-center justify-center gap-2 rounded-xl bg-teal font-semibold text-teal-ink">
         <Wifi size={17} aria-hidden /> Sign in on this phone
       </a>
       <p className="mt-2 text-xs text-muted">Not connected yet? Join the Wi-Fi in your phone&rsquo;s settings first.</p>
