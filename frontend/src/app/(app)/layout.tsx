@@ -18,6 +18,8 @@ import {
   Router as RouterIcon,
   Settings,
   Ticket,
+  TrendingUp,
+  UserCheck,
   Users,
   X,
 } from "lucide-react";
@@ -39,6 +41,8 @@ const ISP_NAV = [
 ];
 const ISP_ANALYTICS = [
   { href: "/analytics/availability", label: "Service availability", icon: Activity },
+  { href: "/analytics/customers", label: "Customers", icon: UserCheck },
+  { href: "/analytics/payments", label: "Payments", icon: TrendingUp },
 ];
 const ISP_BOTTOM = [{ href: "/settings", label: "Settings", icon: Settings }];
 const PLATFORM_NAV = [

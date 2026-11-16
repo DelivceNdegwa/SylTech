@@ -124,15 +124,86 @@ class Command(BaseCommand):
             RouterIncident.objects.create(isp_id=r.isp_id, router=r, cause="offline", customers=34,
                                           started_at=now - timedelta(minutes=25))
 
+    def _customers(self, isp, rng):
+        """Customers and 45 days of sales, so the Customers and Payments pages have something to show:
+        hotspot phones buying hours and days (mostly evenings), some failed prompts, and home customers
+        on monthly packages, a few about to run out."""
+        from apps.packages.models import Package
+        from apps.payments.models import MpesaTransaction
+        from apps.routers.models import Router
+        from apps.subscribers.models import Subscriber, Subscription
+
+        now = timezone.now()
+        hot = list(Package.objects.filter(isp=isp, kind="hotspot").order_by("price"))
+        homes = list(Package.objects.filter(isp=isp, kind="pppoe"))
+        routers = list(Router.objects.filter(isp=isp))
+        subs, periods, txs = [], [], []
+        units = {"minutes": 60, "hours": 3600, "days": 86400, "months": 30 * 86400}
+        for _ in range(rng.randint(40, 90)):
+            mac = "02:" + ":".join(f"{rng.randint(0, 255):02X}" for _ in range(5))
+            sub = Subscriber(isp=isp, kind="hotspot", mac_address=mac, phone=f"2547{rng.randint(10000000, 99999999)}")
+            sub.created_at_seed = now - timedelta(days=rng.uniform(0, 45))
+            subs.append(sub)
+        for n in range(rng.randint(5, 18) if homes else 0):
+            r = rng.choice(routers)
+            sub = Subscriber(isp=isp, kind="pppoe", username=f"home{n + 1}", full_name=f"Home customer {n + 1}",
+                             phone=f"2547{rng.randint(10000000, 99999999)}", router=r, location=r.site)
+            sub.created_at_seed = now - timedelta(days=rng.uniform(5, 90))
+            subs.append(sub)
+        Subscriber.objects.bulk_create(subs)
+        for sub in subs:
+            Subscriber.objects.filter(pk=sub.pk).update(created_at=sub.created_at_seed)
+            pool = hot if sub.kind == "hotspot" else homes
+            t = sub.created_at_seed
+            last = None
+            while t < now:
+                pkg = rng.choice(pool[:3] if sub.kind == "hotspot" and rng.random() < 0.7 else pool)
+                start = t.replace(hour=rng.choice([7, 12, 17, 18, 19, 20, 21, 22]), minute=rng.randint(0, 59))
+                if start > now:
+                    break
+                end = start + timedelta(seconds=pkg.validity_value * units[pkg.validity_unit])
+                for _ in range(1 if rng.random() < 0.8 else 2):  # some customers cancel or mistype first
+                    if rng.random() < 0.2:
+                        code = rng.choice(["1032", "1032", "1037", "2001", "1"])
+                        txs.append(MpesaTransaction(isp=isp, purpose="subscriber", phone=sub.phone, amount=pkg.price,
+                                                    charged_amount=pkg.price, status="failed", result_code=code,
+                                                    reference=pkg.name[:12]))
+                        txs[-1].created_at_seed = start - timedelta(minutes=2)
+                source = "voucher" if sub.kind == "hotspot" and rng.random() < 0.15 else "payment"
+                tx = None
+                if source == "payment":
+                    tx = MpesaTransaction(isp=isp, purpose="subscriber", phone=sub.phone, amount=pkg.price,
+                                          charged_amount=pkg.price, status="paid", result_code="0", paid_at=start,
+                                          fulfilled_at=start, reference=pkg.name[:12],
+                                          receipt="SIM" + "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+                                                                  for _ in range(7)))
+                    tx.created_at_seed = start
+                    txs.append(tx)
+                periods.append(Subscription(isp=isp, subscriber=sub, package=pkg, package_name=pkg.name,
+                                            price=pkg.price, starts_at=start, expires_at=end, source=source))
+                last = (pkg, end)
+                gap = rng.expovariate(1 / (3 if sub.kind == "hotspot" else 0.5))  # days until they buy again
+                t = end + timedelta(days=gap)
+                if sub.kind == "hotspot" and rng.random() < 0.25:
+                    break  # one-off visitors
+            if last:
+                Subscriber.objects.filter(pk=sub.pk).update(package=last[0], expires_at=last[1])
+        MpesaTransaction.objects.bulk_create(txs, batch_size=500)
+        for tx in txs:  # created_at is auto_now_add: set the real time afterwards
+            MpesaTransaction.objects.filter(pk=tx.pk).update(created_at=tx.created_at_seed)
+        Subscription.objects.bulk_create(periods, batch_size=500)
+
     def _wipe(self, isp):
         """Delete a demo ISP's rows. Order matters: several relations PROTECT their targets."""
         from apps.audit.models import AuditLog
+        from apps.billing.models import Invoice
         from apps.packages.models import Bandwidth, Package
         from apps.payments.models import MpesaTransaction
         from apps.routers.models import Router
         from apps.subscribers.models import Subscriber, Subscription, Voucher, VoucherBatch
 
         with transaction.atomic():
+            Invoice.objects.filter(isp=isp).delete()
             MpesaTransaction.objects.filter(isp=isp).delete()
             Voucher.objects.filter(isp=isp).delete()
             VoucherBatch.objects.filter(isp=isp).delete()
@@ -212,6 +283,7 @@ class Command(BaseCommand):
         payments.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
                              secrets={k: "demo-not-a-real-key" for k in ("consumer_key", "consumer_secret", "passkey")})
 
+        self._customers(isp, rng=random.Random(slug))
         first = made[next(iter(made))]
         batch = subscribers.create_batch(isp=isp, package=first, count=10, name="Demo cards")
         codes = list(Voucher.objects.filter(batch=batch).values_list("code", flat=True))

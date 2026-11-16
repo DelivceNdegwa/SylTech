@@ -15,9 +15,12 @@ from apps.payments import api as payments_api
 from apps.routers.analytics_api import router as analytics_router
 from apps.routers.api import router as routers_router
 from apps.security.api import router as security_router
+from apps.subscribers.analytics_api import customers_router as customers_analytics
+from apps.subscribers.analytics_api import payments_router as payments_analytics
 from apps.subscribers.api import router as subscribers_router
 from apps.subscribers.portal_api import router as portal_router
 from apps.subscribers.vouchers_api import router as vouchers_router
+from apps.support.api import router as tickets_router
 from apps.tenancy.api import isp_router, platform_router, public_router
 
 api = NinjaAPI(
@@ -46,7 +49,10 @@ api.add_router("/isp/billing", billing_api.isp_router)
 api.add_router("/platform/billing", billing_api.platform_router)
 api.add_router("/site", content_api.public_router)
 api.add_router("/platform/content", content_api.platform_router)
+api.add_router("/analytics/payments", payments_analytics)
+api.add_router("/analytics/customers", customers_analytics)
 api.add_router("/analytics", analytics_router)
+api.add_router("/tickets", tickets_router)
 api.add_router("/notifications", notifications_router)
 
 if settings.DEBUG:  # stand-ins for routers and phones, for trying the customer journey locally

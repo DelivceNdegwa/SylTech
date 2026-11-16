@@ -19,6 +19,10 @@ export default function SubscribersPage() {
   const { isp } = useSession();
   const [kind, setKind] = useState("");
   const [state, setState] = useState<SubState | "">("");
+  useEffect(() => { // linked from Analytics → Customers ("see who")
+    const s = new URLSearchParams(window.location.search).get("state") as SubState | null;
+    if (s && STATES.includes(s)) setState(s);
+  }, []);
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
