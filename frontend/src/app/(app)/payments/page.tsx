@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, CreditCard, Search } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { Alert, Button, cx, EmptyState, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
@@ -89,6 +90,7 @@ export default function PaymentsPage() {
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Phone, M-Pesa receipt or reference"
             className="h-10 w-full rounded-lg border border-line-strong bg-page pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
         </label>
+        <DownloadCsv table="payments" params={{ status: status !== "match" && status, needs_customer: status === "match" && "true", q }} className="sm:ml-auto" />
       </div>
 
       {!data ? <Spinner label="Loading payments" /> : data.total === 0 && !q && !status ? (

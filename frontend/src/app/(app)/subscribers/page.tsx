@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus, Search, Users } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { Alert, cx, EmptyState, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
@@ -60,6 +61,7 @@ export default function SubscribersPage() {
           <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Name, username, phone or MAC"
             className="h-10 w-full rounded-lg border border-line-strong bg-page pl-9 pr-3 text-sm text-ink placeholder:text-muted/80 focus:border-teal focus:outline-none focus:ring-3 focus:ring-teal/20" />
         </label>
+        <DownloadCsv table="subscribers" params={{ kind, state, q }} className="sm:ml-auto" />
       </div>
 
       <div data-tour="filters" className="mb-4 flex flex-wrap gap-2" aria-label="Filter by status">

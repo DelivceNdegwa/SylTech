@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { Alert, cx, Led, SectionIntro, Spinner } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { day, INVOICE_STATUS, type Invoice, monthName } from "@/lib/billing";
@@ -38,7 +39,10 @@ export default function IspBillingPage() {
         </div>
       </section>
       <section className="panel overflow-x-auto">
-        <h3 className="label-mono px-5 pt-4">Invoices</h3>
+        <div className="flex items-center justify-between gap-3 px-5 pt-4">
+          <h3 className="label-mono">Invoices</h3>
+          <DownloadCsv table="invoices" />
+        </div>
         {data.invoices.length === 0 ? <p className="px-5 py-5 text-sm text-muted">Your first invoice is issued at the end of this month.</p> : (
           <table className="mt-2 w-full min-w-[620px] text-left text-sm">
             <thead className="text-muted"><tr className="border-b border-line">

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Plus, Router as RouterIcon } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { FleetPanel } from "@/components/fleet-panel";
 import { Alert, cx, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -26,16 +27,17 @@ export default function RoutersPage() {
             ? "Every MikroTik connected to Syltech through its own secure tunnel."
             : `Every MikroTik connected to Syltech through its own secure tunnel. ${used} of ${limit} allowed.`
         }
-        actions={
-          atLimit ? (
+        actions={<>
+          <DownloadCsv table="routers" className="h-10" />
+          {atLimit ? (
             <span className="text-sm text-led-amber">Plan limit reached</span>
           ) : (
             <Link href="/routers/new"
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-teal px-4 text-[0.9rem] font-semibold text-teal-ink hover:bg-teal-hover">
               <Plus size={17} /> Add a router
             </Link>
-          )
-        }
+          )}
+        </>}
       />
 
       {error instanceof ApiError && <div className="mb-4"><Alert>{error.message}</Alert></div>}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useMemo, useState } from "react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { CustomerHealth } from "@/components/customer-health";
 import { DailyBars, DownNow, HourBars, IncidentLog } from "@/components/reliability";
 import { cx, Led, PageHeader, Segmented, Spinner } from "@/components/ui";
@@ -128,8 +129,13 @@ function RoutersView() {
       </div>
 
       <section data-tour="downtime-log" className="panel px-5 py-4">
-        <h2 className="font-medium">Downtime log</h2>
-        <p className="text-xs text-muted">Every outage, newest first. Short blips are recorded but don&rsquo;t send alerts.</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-medium">Downtime log</h2>
+            <p className="text-xs text-muted">Every outage, newest first. Short blips are recorded but don&rsquo;t send alerts.</p>
+          </div>
+          <DownloadCsv table="outages" params={{ days }} />
+        </div>
         <div className="mt-3"><IncidentLog /></div>
       </section>
     </div>

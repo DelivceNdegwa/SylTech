@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Phone, Search } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { Ranked, Tile } from "@/components/bars";
 import { Button, cx, Led, Segmented, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -144,8 +145,13 @@ function IssueList({ title, hint, group, kind, site, empty }: { title: string; h
   }
   return (
     <section className="panel px-5 py-4" data-tour={group === "unhealthy" ? "attention" : undefined}>
-      <h2 className="font-medium">{title}</h2>
-      <p className="text-xs text-muted">{hint}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-medium">{title}</h2>
+          <p className="text-xs text-muted">{hint}</p>
+        </div>
+        {group === "unhealthy" && <DownloadCsv table="customer-issues" label="Download all problems" />}
+      </div>
       {!items ? <div className="mt-3 h-16 animate-pulse rounded bg-surface-2" /> : items.length === 0 ? (
         <p className="py-4 text-sm text-muted">{empty}</p>
       ) : (
@@ -194,6 +200,7 @@ function OnlineNow({ kind, site }: { kind: Kind; site: string }) {
     <section className="panel" aria-label="Online now">
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
         <h2 className="mr-auto font-medium">Online now {data && <span className="ml-1 font-mono text-xs text-muted">{data.total}</span>}</h2>
+        <DownloadCsv table="online-now" params={{ kind: kind !== "all" && kind, site }} />
         <label className="flex items-center gap-2 text-sm text-ink-2">
           <input type="checkbox" className="size-4 accent-[var(--teal)]" checked={problems} onChange={(e) => setProblems(e.target.checked)} /> Only with a problem
         </label>

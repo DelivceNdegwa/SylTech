@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { Tile } from "@/components/bars";
 import { Alert, Button, cx, Segmented, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -77,6 +78,7 @@ export function CustomerTickets() {
             <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Customer, phone, title or #number"
               className="h-9 w-full rounded-md border border-line-strong bg-page pl-9 pr-3 text-sm text-ink placeholder:text-muted focus:border-ink/40 focus:outline-none" />
           </label>
+          <DownloadCsv table="tickets" params={{ status: status !== "all" && status }} />
           <Button data-tour="ticket-new" className="h-9" onClick={() => setCreating(true)}><Plus size={15} /> New ticket</Button>
         </div>
         <div className="overflow-x-auto">

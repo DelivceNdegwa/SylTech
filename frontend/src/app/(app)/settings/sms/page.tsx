@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, RotateCcw, Send, X } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { Alert, Button, cx, SectionIntro, SelectField, Spinner, TextField, Toggle } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -294,6 +295,7 @@ function Sent() {
   if (!items) return <Spinner />;
   return (
     <section className="panel overflow-hidden">
+      <div className="flex justify-end border-b border-line px-4 py-2.5"><DownloadCsv table="sms" /></div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[680px] text-sm">
           <thead><tr className="border-b border-line text-left text-xs text-muted">

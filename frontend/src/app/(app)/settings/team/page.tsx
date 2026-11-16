@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { InviteForm, InviteLink, ISP_ROLES } from "@/components/team";
 import { Alert, Button, cx, Led, SectionIntro, Spinner } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
@@ -72,6 +73,7 @@ function Members({ data, owner, onChange, onError, onLink }: { data: Team; owner
   }
   return (
     <section className="panel" aria-label="Team members">
+      <div className="flex justify-end border-b border-line px-5 py-2.5"><DownloadCsv table="team" /></div>
       <ul className="divide-y divide-line">
         {data.members.map((m) => {
           const locked = m.role === "owner" || m.you || (m.role === "admin" && !owner);

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Package as PackageIcon, Plus } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { SpeedsPanel } from "@/components/speeds-panel";
 import { SyncStrip } from "@/components/sync-strip";
 import { Alert, Button, cx, EmptyState, Led, PageHeader, Spinner } from "@/components/ui";
@@ -33,14 +34,15 @@ export default function PackagesPage() {
       <PageHeader
         title="Packages"
         description="What you sell: a speed, a price and how long it lasts. Syltech puts each package on your routers as a profile."
-        actions={
-          canEdit && kind ? (
+        actions={<>
+          <DownloadCsv table="packages" className="h-10" />
+          {canEdit && kind ? (
             <Link href={`/packages/new?kind=${kind}`}
               className="inline-flex h-10 items-center gap-2 rounded-lg bg-teal px-4 text-[0.9rem] font-semibold text-teal-ink hover:bg-teal-hover">
               <Plus size={17} /> New {kind === "hotspot" ? "hotspot" : "PPPoE"} package
             </Link>
-          ) : undefined
-        }
+          ) : null}
+        </>}
       />
 
       <SyncStrip />

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { Ban, Download, Plus, Ticket } from "lucide-react";
 
+import { DownloadCsv } from "@/components/download-csv";
 import { DetourLink } from "@/components/detour-banner";
 import { Alert, Button, EmptyState, PageHeader, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
@@ -52,6 +53,7 @@ export default function VouchersPage() {
       <PageHeader title="Vouchers" description="Prepaid codes for a package. Print them, sell them, and customers type the code on your hotspot page."
         actions={
           <>
+            <DownloadCsv table="vouchers" label="Download codes" className="h-10" />
             {canIssue && !issuing && <Button data-tour="voucher-issue" variant="secondary" onClick={() => { setIssuing(true); setMaking(false); }}><Ticket size={16} /> Issue one voucher</Button>}
             {canMake && !making && <Button data-tour="voucher-make" onClick={() => { setMaking(true); setIssuing(false); }}><Plus size={17} /> Make vouchers</Button>}
           </>
