@@ -87,11 +87,35 @@ def closed(router: Router, note: str = "") -> None:
                body=f"It was down for {human(now - inc.started_at)}.")
 
 
+def reconcile(now=None) -> int:
+    """Routers that are down without an open outage (down before records began, or a missed transition): open
+    one, dated from when the router was last seen. Cheap: one indexed query that is empty when all is well."""
+    from django.db.models import Exists, OuterRef
+
+    now = now or timezone.now()
+    missing = (Router.objects.filter(enabled=True, status__in=[Router.Status.OFFLINE, Router.Status.ERROR],
+                                     first_online_at__isnull=False)
+               .exclude(Exists(RouterIncident.objects.filter(router=OuterRef("pk"), ended_at__isnull=True)))[:500])
+    made = 0
+    for r in missing:
+        try:
+            with transaction.atomic():
+                RouterIncident.objects.create(isp_id=r.isp_id, router=r, started_at=min(r.last_seen_at or now, now),
+                                              cause="error" if r.status == Router.Status.ERROR else "offline",
+                                              customers=_customers_on(r))
+        except IntegrityError:
+            continue
+        bump(r.isp_id)
+        made += 1
+    return made
+
+
 def escalate(now=None) -> int:
     """Every minute: raise the severity of open outages and alert the ISP when it goes up a level."""
     from apps.notifications.services import notify
 
     now = now or timezone.now()
+    reconcile(now)
     told = 0
     for inc in RouterIncident.objects.filter(ended_at__isnull=True).select_related("router")[:5000]:
         down_for = now - inc.started_at

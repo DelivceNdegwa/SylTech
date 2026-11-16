@@ -160,3 +160,16 @@ def test_incident_log_pages_by_time_not_insert_order(client, setup):
     rest = call(client, "get", f"/analytics/incidents?limit=4&before={first['next']}", user).json()
     starts = [i["started_at"] for i in first["items"] + rest["items"]]
     assert len(starts) == 6 and starts == sorted(starts, reverse=True) and rest["next"] is None
+
+
+def test_router_already_down_gets_an_outage_dated_from_last_seen(setup):
+    _, isp = setup
+    seen = timezone.now() - timedelta(hours=19)
+    r = make_router(isp, online=False)
+    Router.objects.filter(pk=r.pk).update(status="offline", first_online_at=seen - timedelta(days=3), last_seen_at=seen)
+    incidents.escalate()
+    inc = RouterIncident.objects.get(router=r)
+    assert inc.ended_at is None and abs((inc.started_at - seen).total_seconds()) < 1
+    assert inc.severity == "critical"  # 19 h down
+    incidents.escalate()
+    assert RouterIncident.objects.filter(router=r).count() == 1
