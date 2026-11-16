@@ -37,6 +37,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     token_version = models.PositiveIntegerField(
         default=1, help_text="Increment to sign the user out everywhere.")
     date_joined = models.DateTimeField(default=timezone.now)
+    # Guided tour progress: {"seen": iso-date, "done": [chapter ids]}. Small, written only by /auth/me/tour.
+    tour = models.JSONField(default=dict, blank=True)
 
     objects = UserManager()
 

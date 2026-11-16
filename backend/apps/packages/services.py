@@ -10,7 +10,9 @@ from .models import Package
 
 def packages_for(router: Router) -> list[Package]:
     """Every package that belongs on this router (one query)."""
-    return list(Package.objects.filter(isp_id=router.isp_id)
+    from apps.core.demo import SAMPLE
+
+    return list(Package.objects.filter(isp_id=router.isp_id).exclude(description=SAMPLE)
                 .filter(Q(all_routers=True) | Q(routers=router)).distinct()
                 .select_related("bandwidth"))
 

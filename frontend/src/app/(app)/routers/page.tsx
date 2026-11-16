@@ -45,7 +45,7 @@ export default function RoutersPage() {
       ) : (
         <>
           {data.items.length > 0 && (
-            <section className="panel mb-1.5 p-1.5" aria-label="Fleet">
+            <section data-tour="fleet" className="panel mb-1.5 p-1.5" aria-label="Fleet">
               <FleetPanel routers={data.items} height="h-[440px]" />
             </section>
           )}

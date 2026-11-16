@@ -29,7 +29,7 @@ const MODES = [
 export function ThemePicker({ className = "" }: { className?: string }) {
   const [theme, set] = useTheme();
   return (
-    <div role="radiogroup" aria-label="Theme" className={cx("inline-flex gap-0.5 rounded-full border border-line p-0.5", className)}>
+    <div role="radiogroup" aria-label="Theme" data-tour="theme" className={cx("inline-flex gap-0.5 rounded-full border border-line p-0.5", className)}>
       {MODES.map(({ value, label, icon: Icon }) => (
         <button key={value} type="button" role="radio" aria-checked={theme === value} aria-label={label} title={label} onClick={() => set(value)}
           className={cx("grid size-7 place-items-center rounded-full transition-colors", theme === value ? "bg-ink text-page" : "text-sidebar-ink hover:text-ink")}>

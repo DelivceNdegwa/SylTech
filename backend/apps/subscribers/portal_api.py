@@ -64,8 +64,12 @@ def find_provider(request, q: str = ""):
     if len(term) < 2:
         return []
     check_rate_limit("portal-find", client_ip(request), limit=60, window_seconds=60)
-    return list(ISP.objects.filter(status=ISP.Status.ACTIVE, name__icontains=term)
-                .order_by("name").values("name", "slug")[:8])
+    from .listing import listable
+
+    found = list(ISP.objects.filter(status=ISP.Status.ACTIVE, name__icontains=term)
+                 .order_by("name").values("id", "name", "slug")[:30])
+    ok = listable(f["id"] for f in found)
+    return [{"name": f["name"], "slug": f["slug"]} for f in found if f["id"] in ok][:8]
 
 
 def near_version() -> int:
@@ -124,6 +128,10 @@ def near(request, lat: float, lng: float):
             e["distance_km"] = min(e["distance_km"], d)
             e["sites"].append({"lat": float(s["latitude"]), "lng": float(s["longitude"]), "area": s["site"],
                                "reach_km": float(s["reach_km"]), "online": s["status"] == Router.Status.ONLINE})
+        from .listing import listable
+
+        ok = listable(isps.keys())
+        isps = {k: v for k, v in isps.items() if k in ok}
         if isps:
             stats = {r["isp_id"]: r for r in Package.objects.filter(isp_id__in=isps.keys(), is_active=True)
                      .values("isp_id").annotate(cheapest_hotspot=Min("price", filter=Q(kind="hotspot")),

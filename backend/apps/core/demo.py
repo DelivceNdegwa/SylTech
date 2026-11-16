@@ -10,6 +10,11 @@ from django.conf import settings
 
 PREFIX = "demo-"
 
+# Sample data added to a real development workspace (`seed_demo --sample-data <slug>`). Customers carry it
+# in `notes`, packages in `description`, payments in meta["sample"]. Router syncs skip anything tagged, so
+# sample customers and packages never reach a real router.
+SAMPLE = "SAMPLE (seed_demo)"
+
 
 def enabled() -> bool:
     return bool(settings.DEBUG)

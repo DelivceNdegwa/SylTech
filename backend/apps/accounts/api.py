@@ -7,6 +7,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from ninja import Router, Schema
 from pydantic import EmailStr, Field, field_validator
 
@@ -70,6 +71,7 @@ class UserOut(Schema):
     phone: str
     is_platform_admin: bool
     memberships: list[MembershipOut]
+    tour: dict = Field(default_factory=dict)
 
 
 class SessionOut(Schema):
@@ -87,7 +89,7 @@ def user_out(user: User) -> dict:
                    .order_by("created_at"))
     return {
         "id": user.pk, "email": user.email, "full_name": user.full_name, "phone": user.phone,
-        "is_platform_admin": user.is_platform_admin,
+        "is_platform_admin": user.is_platform_admin, "tour": user.tour or {},
         "memberships": [{"isp_id": m.isp_id, "isp_name": m.isp.name, "isp_slug": m.isp.slug,
                          "role": m.role} for m in memberships],
     }
@@ -165,6 +167,60 @@ def logout(request, response: HttpResponse):
 @router.get("/me", response=UserOut, auth=jwt_auth)
 def me(request):
     return user_out(request.auth)
+
+
+class MeIn(Schema):
+    full_name: str | None = Field(default=None, min_length=2, max_length=150)
+    phone: str | None = Field(default=None, max_length=20, description=KE_PHONE_HELP)
+
+    @field_validator("full_name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        v = " ".join(v.split()) if v is not None else None
+        if v is not None and len(v) < 2:
+            raise ValueError("Enter your name.")
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        return normalize_phone(v) if v else v
+
+
+@router.patch("/me", response=UserOut, auth=jwt_auth)
+def update_me(request, data: MeIn):
+    """A person changes their own name or phone (shown in the sidebar, on tickets and in the audit log)."""
+    user = request.auth
+    changed = []
+    if data.full_name is not None and data.full_name != user.full_name:
+        user.full_name = data.full_name
+        changed.append("full_name")
+    if data.phone is not None and data.phone != user.phone:
+        user.phone = data.phone
+        changed.append("phone")
+    if changed:
+        user.save(update_fields=changed)
+        audit.record("auth.profile_updated", request=request, actor=user, payload={"fields": changed})
+    return user_out(user)
+
+
+TOUR_CHAPTERS = Literal["start", "routers", "packages", "customers", "payments", "vouchers", "analytics",
+                        "tickets", "sms", "settings"]
+
+
+class TourIn(Schema):
+    done: list[TOUR_CHAPTERS] = Field(default_factory=list, max_length=20)
+    dismissed: bool = False
+
+
+@router.put("/me/tour", response=OkOut, auth=jwt_auth)
+def save_tour(request, data: TourIn):
+    """Remember which tour chapters this person finished, so the guide greets them as a returning user."""
+    user = request.auth
+    user.tour = {"seen": timezone.localdate().isoformat(), "done": sorted(set(data.done)),
+                 "dismissed": data.dismissed}
+    user.save(update_fields=["tour"])
+    return {"ok": True}
 
 
 # ---- platform console sign-in (separate session) ----------------------------------------------

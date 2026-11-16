@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Ban, Download, Plus, Ticket } from "lucide-react";
 
+import { DetourLink } from "@/components/detour-banner";
 import { Alert, Button, EmptyState, PageHeader, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
+import { takeReturn } from "@/lib/detour";
 import { type PackageList, validity } from "@/lib/packages";
 import { usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
@@ -25,6 +27,14 @@ export default function VouchersPage() {
   const [making, setMaking] = useState(false);
   const [issuing, setIssuing] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [restore, setRestore] = useState<Draft | null>(null);
+  // Back from making a package for a voucher: reopen the form with it chosen.
+  useEffect(() => {
+    const back = takeReturn<Draft>();
+    if (!back.draft) return;
+    setRestore({ ...back.draft, pkg: back.made("package") ?? back.draft.pkg });
+    if (back.draft.form === "issue") setIssuing(true); else setMaking(true);
+  }, []);
   const canIssue = ["owner", "admin", "support"].includes(isp?.role ?? "");
 
   if (!enabled) {
@@ -42,12 +52,12 @@ export default function VouchersPage() {
       <PageHeader title="Vouchers" description="Prepaid codes for a package. Print them, sell them, and customers type the code on your hotspot page."
         actions={
           <>
-            {canIssue && !issuing && <Button variant="secondary" onClick={() => { setIssuing(true); setMaking(false); }}><Ticket size={16} /> Issue one voucher</Button>}
-            {canMake && !making && <Button onClick={() => { setMaking(true); setIssuing(false); }}><Plus size={17} /> Make vouchers</Button>}
+            {canIssue && !issuing && <Button data-tour="voucher-issue" variant="secondary" onClick={() => { setIssuing(true); setMaking(false); }}><Ticket size={16} /> Issue one voucher</Button>}
+            {canMake && !making && <Button data-tour="voucher-make" onClick={() => { setMaking(true); setIssuing(false); }}><Plus size={17} /> Make vouchers</Button>}
           </>
         } />
-      {issuing && <IssueOne onDone={refresh} onClose={() => setIssuing(false)} />}
-      {making && <MakeBatch onDone={() => { setMaking(false); refresh(); }} onCancel={() => setMaking(false)} />}
+      {issuing && <IssueOne initial={restore?.form === "issue" ? restore : null} onDone={refresh} onClose={() => setIssuing(false)} />}
+      {making && <MakeBatch initial={restore?.form === "batch" ? restore : null} onDone={() => { setMaking(false); refresh(); }} onCancel={() => setMaking(false)} />}
       {error instanceof ApiError && <Alert>{error.message}</Alert>}
       {!data ? <Spinner label="Loading vouchers" /> : data.length === 0 && !making ? (
         <EmptyState icon={<Ticket size={22} />} title="No vouchers yet" body="Make a batch for one of your packages, e.g. 100 one-hour codes."
@@ -92,14 +102,14 @@ export default function VouchersPage() {
 const PURPOSE = { sale: "Cards to sell", cash: "Paid in cash", mpesa_issue: "M-Pesa problem", goodwill: "Goodwill" } as const;
 
 /** One code for one customer: paid cash, M-Pesa didn't go through, or goodwill. Shown once, big, to pass on. */
-function IssueOne({ onDone, onClose }: { onDone: () => void; onClose: () => void }) {
+function IssueOne({ initial, onDone, onClose }: { initial: Draft | null; onDone: () => void; onClose: () => void }) {
   const { data: packages } = usePoll(() => api<PackageList>("/packages"), 120000, [], "packages");
-  const [pkg, setPkg] = useState("");
-  const [purpose, setPurpose] = useState<"cash" | "mpesa_issue" | "goodwill">("cash");
-  const [amount, setAmount] = useState("");
-  const [who, setWho] = useState("");
-  const [note, setNote] = useState("");
-  const [until, setUntil] = useState("");
+  const [pkg, setPkg] = useState(initial?.pkg ?? "");
+  const [purpose, setPurpose] = useState<"cash" | "mpesa_issue" | "goodwill">(initial?.purpose ?? "cash");
+  const [amount, setAmount] = useState(initial?.amount ?? "");
+  const [who, setWho] = useState(initial?.who ?? "");
+  const [note, setNote] = useState(initial?.note ?? "");
+  const [until, setUntil] = useState(initial?.until ?? "");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
@@ -142,7 +152,7 @@ function IssueOne({ onDone, onClose }: { onDone: () => void; onClose: () => void
   }
 
   return (
-    <form onSubmit={submit} className="panel mb-4 flex flex-col gap-4 px-6 py-5" noValidate>
+    <form data-tour="issue-form" onSubmit={submit} className="panel mb-4 flex flex-col gap-4 px-6 py-5" noValidate>
       <div>
         <h2 className="font-medium text-ink">Issue one voucher</h2>
         <p className="text-sm text-muted">For a customer who paid in cash, whose M-Pesa payment didn&rsquo;t switch on, or as goodwill. They can use it even if they&rsquo;ve never connected before.</p>
@@ -165,6 +175,8 @@ function IssueOne({ onDone, onClose }: { onDone: () => void; onClose: () => void
           <div className="flex flex-col justify-end pb-3 text-sm text-muted">Recorded as KES 0{purpose === "mpesa_issue" ? " (the M-Pesa money is already counted)" : ""}.</div>
         )}
       </div>
+      <DetourLink to="/packages/new?kind=hotspot" label="the voucher" className="-mt-2"
+        draft={() => ({ form: "issue", pkg, purpose, amount, who, note, until })}>+ New package, then come back</DetourLink>
       <div className="grid gap-4 sm:grid-cols-3">
         <TextField label="For" placeholder="Name or phone" value={who} onChange={(e) => setWho(e.target.value)} />
         <TextField label={purpose === "cash" ? "Note (optional)" : "What happened"} placeholder={purpose === "mpesa_issue" ? "e.g. Paid QKX12AB, not activated" : ""}
@@ -179,12 +191,12 @@ function IssueOne({ onDone, onClose }: { onDone: () => void; onClose: () => void
   );
 }
 
-function MakeBatch({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+function MakeBatch({ initial, onDone, onCancel }: { initial: Draft | null; onDone: () => void; onCancel: () => void }) {
   const { data: packages } = usePoll(() => api<PackageList>("/packages"), 120000, [], "packages");
-  const [pkg, setPkg] = useState("");
-  const [count, setCount] = useState("50");
-  const [name, setName] = useState("");
-  const [until, setUntil] = useState("");
+  const [pkg, setPkg] = useState(initial?.pkg ?? "");
+  const [count, setCount] = useState(initial?.count ?? "50");
+  const [name, setName] = useState(initial?.name ?? "");
+  const [until, setUntil] = useState(initial?.until ?? "");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const options = (packages?.items ?? []).filter((p) => p.is_active);
@@ -214,6 +226,8 @@ function MakeBatch({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
         <TextField label="Use by (optional)" type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)}
           hint="Unused codes stop working after this. The package time starts when a code is used." />
       </div>
+      <DetourLink to="/packages/new?kind=hotspot" label="the voucher batch" className="-mt-2"
+        draft={() => ({ form: "batch", pkg, count, name, until })}>+ New package, then come back</DetourLink>
       <TextField label="Name" placeholder="e.g. Mama Njeri's shop, November" value={name} onChange={(e) => setName(e.target.value)} hint="Optional; helps you track who sells which cards." />
       <div className="flex gap-2">
         <Button type="submit" loading={busy} disabled={!pkg || !Number(count)}>Make {Number(count) || ""} codes</Button>
@@ -253,3 +267,9 @@ function VoidButton({ batch, onDone }: { batch: Batch; onDone: () => void }) {
     </span>
   );
 }
+
+type Draft = {
+  form: "issue" | "batch"; pkg: string; until?: string;
+  purpose?: "cash" | "mpesa_issue" | "goodwill"; amount?: string; who?: string; note?: string;
+  count?: string; name?: string;
+};

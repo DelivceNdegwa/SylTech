@@ -26,7 +26,7 @@ export default function AvailabilityPage() {
       <DownNow items={down} />
 
       {/* at a glance */}
-      <section className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
+      <section data-tour="avail-summary" className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
         <Tile label="Availability" value={pctText(data?.summary.availability ?? null)} tone={pctTone(data?.summary.availability ?? null)} hint={`Across ${data?.summary.routers ?? "…"} routers`} />
         <Tile label="Down right now" value={String(down?.length ?? "…")} tone={down?.length ? "red" : "green"} hint={down?.length ? "See the list above" : "Everything is up"} />
         <Tile label="Outages" value={String(data?.summary.outages ?? "…")} hint={`${data ? dur(data.summary.down_s) : "…"} offline in total`} />
@@ -97,7 +97,7 @@ export default function AvailabilityPage() {
         </div>
       </div>
 
-      <section className="panel px-5 py-4">
+      <section data-tour="downtime-log" className="panel px-5 py-4">
         <h2 className="font-medium">Downtime log</h2>
         <p className="text-xs text-muted">Every outage, newest first. Short blips are recorded but don&rsquo;t send alerts.</p>
         <div className="mt-3"><IncidentLog /></div>

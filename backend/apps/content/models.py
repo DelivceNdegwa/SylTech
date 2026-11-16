@@ -54,3 +54,19 @@ class Post(TimeStampedModel):
 
     def __str__(self) -> str:
         return self.title
+
+
+class Directory(models.Model):
+    """How the public "find your provider" search behaves (a single row, edited in Platform → Site content)."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    show_unhealthy = models.BooleanField(
+        default=False, help_text="List ISPs whose routers are all down right now (they can't sell until one is back).")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return "provider search"
+
+    @classmethod
+    def get(cls) -> "Directory":
+        return cls.objects.get_or_create(pk=1)[0]

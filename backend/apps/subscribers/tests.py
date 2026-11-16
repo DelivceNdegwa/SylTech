@@ -380,11 +380,43 @@ def test_issue_single_voucher_for_cash_or_mpesa_problem(client, setup):
                                                          "valid_until": past}).status_code == 400
 
 
+def can_take_payments(isp, environment="production"):
+    from apps.payments import services as payments
+
+    payments.save_config(isp=isp, data={"environment": environment, "kind": "paybill", "shortcode": "600000"},
+                         secrets={k: "a-realistic-secret-value" for k in ("consumer_key", "consumer_secret", "passkey")})
+
+
 @pytest.mark.django_db
 def test_find_provider(client, setup):
     _, isp, *_ = setup
     assert client.get("/api/v1/portal?q=k").json() == []  # too short
+    assert client.get(f"/api/v1/portal?q={isp.name[:4]}").json() == []  # can't take payments yet
+    can_take_payments(isp)
     assert client.get(f"/api/v1/portal?q={isp.name[:4]}").json() == [{"name": isp.name, "slug": isp.slug}]
+
+
+@pytest.mark.django_db
+def test_public_search_lists_only_isps_customers_can_buy_from(client, setup, settings):
+    from django.core.cache import cache
+
+    from apps.content.models import Directory
+    from apps.subscribers.listing import listable
+
+    _, isp, r, *_ = setup
+    cache.clear()
+    can_take_payments(isp, "sandbox")
+    settings.DEBUG = False
+    assert listable([isp.pk]) == set()  # live sites need a live payment account
+    settings.DEBUG = True
+    assert listable([isp.pk]) == {isp.pk}  # development lists sandbox accounts
+    Router.objects.filter(pk=r.pk).update(status="offline")
+    assert listable([isp.pk]) == set()  # every router down: hidden by default
+    Directory.objects.update_or_create(pk=1, defaults={"show_unhealthy": True})
+    cache.clear()
+    assert listable([isp.pk]) == {isp.pk}
+    Router.objects.filter(pk=r.pk).update(enabled=False)
+    assert listable([isp.pk]) == set()  # no router switched on: never listed
 
 
 @pytest.mark.django_db
@@ -392,6 +424,7 @@ def test_isps_near_a_location(client, setup):
     from apps.routers.models import Router
 
     user, isp, r, home, hour = setup
+    can_take_payments(isp)
     assert client.get("/api/v1/portal/near?lat=-1.15&lng=36.96").json() == []  # no router pinned yet
     res = call(client, "patch", f"/routers/{r.pk}", user, {"latitude": -1.1466, "longitude": 36.9609})
     assert res.status_code == 200 and res.json()["latitude"] == -1.1466

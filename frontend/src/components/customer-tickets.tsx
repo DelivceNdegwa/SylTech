@@ -61,7 +61,7 @@ export function CustomerTickets() {
 
   return (
     <>
-      <section className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Ticket summary">
+      <section data-tour="ticket-summary" className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Ticket summary">
         <Tile label="Open" value={stats ? String(stats.open) : "…"} tone={stats?.high ? "red" : undefined} hint={stats?.high ? `${stats.high} high priority` : "Waiting for someone to pick up"} />
         <Tile label="Being worked on" value={stats ? String(stats.in_progress) : "…"} />
         <Tile label="Resolved in 30 days" value={stats ? String(stats.resolved) : "…"} hint={stats ? `${stats.opened} opened` : " "} />
@@ -77,7 +77,7 @@ export function CustomerTickets() {
             <input value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Customer, phone, title or #number"
               className="h-9 w-full rounded-md border border-line-strong bg-page pl-9 pr-3 text-sm text-ink placeholder:text-muted focus:border-ink/40 focus:outline-none" />
           </label>
-          <Button className="h-9" onClick={() => setCreating(true)}><Plus size={15} /> New ticket</Button>
+          <Button data-tour="ticket-new" className="h-9" onClick={() => setCreating(true)}><Plus size={15} /> New ticket</Button>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">

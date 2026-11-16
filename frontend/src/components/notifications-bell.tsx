@@ -57,7 +57,7 @@ export function NotificationsBell({ placement = "side" }: { placement?: "side" |
   }
 
   return (
-    <div ref={box} className="relative">
+    <div ref={box} data-tour="bell" className="relative">
       <button onClick={() => setOpen(!open)} aria-expanded={open} aria-label={unread ? `Alerts, ${unread} unread` : "Alerts"}
         className="relative grid size-9 place-items-center rounded-md text-sidebar-ink transition-colors hover:text-ink">
         <Bell size={17} />

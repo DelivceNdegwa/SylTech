@@ -103,6 +103,7 @@ export type User = {
   phone: string;
   is_platform_admin: boolean;
   memberships: Membership[];
+  tour?: { seen?: string; done?: string[]; dismissed?: boolean };
 };
 export type Tier = {
   id: number;

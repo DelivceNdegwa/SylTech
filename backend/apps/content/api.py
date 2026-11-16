@@ -20,7 +20,7 @@ from apps.accounts.auth import platform_auth
 from apps.audit import services as audit
 from apps.core.errors import Conflict, NotFound
 
-from .models import Faq, Post
+from .models import Directory, Faq, Post
 
 public_router = NinjaRouter(tags=["site"])
 platform_router = NinjaRouter(tags=["platform content"], auth=platform_auth)
@@ -207,3 +207,30 @@ def delete_post(request, post_id: int):
 def audience_log(request, action: str, obj) -> None:
     audit.record(action, request=request, target=obj, payload={"title": str(obj)[:120]})
     forget()
+
+
+# ---- provider search ("find your provider" on the public site) ----------------------------------------
+
+class DirectoryIO(Schema):
+    show_unhealthy: bool
+
+
+@platform_router.get("/directory", response=DirectoryIO)
+def get_directory(request):
+    return {"show_unhealthy": Directory.get().show_unhealthy}
+
+
+@platform_router.put("/directory", response=DirectoryIO)
+def put_directory(request, data: DirectoryIO):
+    """Whether ISPs whose routers are all down still appear in the public search."""
+    from apps.subscribers.listing import forget_directory
+    from apps.subscribers.portal_api import forget_near
+
+    d = Directory.get()
+    if d.show_unhealthy != data.show_unhealthy:
+        d.show_unhealthy = data.show_unhealthy
+        d.save(update_fields=["show_unhealthy", "updated_at"])
+        audit.record("content.directory_changed", request=request, payload={"show_unhealthy": d.show_unhealthy})
+        forget_directory()
+        forget_near()
+    return {"show_unhealthy": d.show_unhealthy}

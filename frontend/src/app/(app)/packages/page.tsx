@@ -49,7 +49,7 @@ export default function PackagesPage() {
         {TABS.map((t) => {
           const count = t.value === "speeds" ? null : data?.counts[t.value];
           return (
-            <button key={t.value} role="tab" aria-selected={tab === t.value} onClick={() => setTab(t.value)}
+            <button key={t.value} data-tour={`tab-${t.value}`} role="tab" aria-selected={tab === t.value} onClick={() => setTab(t.value)}
               className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors",
                 tab === t.value ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
               {t.label}
@@ -107,7 +107,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
     <>
       {err && <div className="mb-3"><Alert>{err}</Alert></div>}
       {/* Phones: one card per package */}
-      <ul className="flex flex-col gap-2 sm:hidden">
+      <ul data-tour="package-list" className="flex flex-col gap-2 sm:hidden">
         {items.map((p) => (
           <li key={p.id} className={cx("panel", !p.is_active && "opacity-60")}>
             <Link href={`/packages/${p.id}`} className="block px-4 pb-2 pt-4">
@@ -132,7 +132,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
           </li>
         ))}
       </ul>
-      <section className="panel hidden overflow-x-auto sm:block">
+      <section data-tour="package-list" className="panel hidden overflow-x-auto sm:block">
         <table className="w-full min-w-[820px] text-left text-sm">
           <thead className="text-muted">
             <tr className="border-b border-line">

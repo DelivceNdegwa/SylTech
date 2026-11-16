@@ -55,7 +55,7 @@ HOTSPOT = {  # name, price, validity, unit, Mbps, devices
 HOME = [("Home 5 Mbps", 1500, 5), ("Home 10 Mbps", 2200, 10), ("Home 20 Mbps", 3500, 20)]
 
 OUT = Path(settings.BASE_DIR) / ".demo-accounts.json"
-SAMPLE = "SAMPLE (seed_demo)"
+SAMPLE = demo.SAMPLE
 
 
 class Command(BaseCommand):
@@ -118,21 +118,70 @@ class Command(BaseCommand):
         isp = ISP.objects.filter(slug=slug).first()
         if isp is None:
             raise CommandError(f"No workspace {slug!r}.")
+        from apps.packages.models import Bandwidth, Package
+
+        sample_routers = Router.objects.filter(isp=isp, connection=Router.Connection.DEMO, name__startswith="Sample · ")
         with transaction.atomic():
             MpesaTransaction.objects.filter(isp=isp, meta__sample=True).delete()
             Subscriber.objects.filter(isp=isp, notes=SAMPLE).delete()  # their periods go with them
             RouterIncident.objects.filter(isp=isp, note=SAMPLE).delete()
+            Package.objects.filter(isp=isp, description=SAMPLE).delete()
+            Bandwidth.objects.filter(isp=isp, name__startswith="Sample ", packages__isnull=True).delete()
+            sample_routers.delete()
         if add:
             rng = random.Random(f"sample-{slug}")
             for r in Router.objects.filter(isp=isp, enabled=True):
                 self._history(r, rng, tag=SAMPLE)
-            self._customers(isp, rng, tag=SAMPLE)
+            routers, packages = self._sample_network(isp)
+            for r in routers:
+                self._history(r, rng, tag=SAMPLE)
+            self._customers(isp, rng, tag=SAMPLE, routers=routers, packages=packages)
         incidents.bump(isp.pk)
         from django.core.cache import cache
 
         for d in (7, 30, 90):
             cache.delete_many([f"an:pay:{isp.pk}:{d}", f"an:cust:{isp.pk}:{d}"])
         self.stdout.write(self.style.SUCCESS(f"Sample data {'added to' if add else 'removed from'} {isp.name}."))
+
+    def _sample_network(self, isp):
+        """Two sample routers in nearby areas (never contacted: connection "demo") and a few sample packages
+        sold only on them, so "where customers are" and "what they're on" have something to show."""
+        from apps.packages.models import Bandwidth, Package
+        from apps.routers.models import Router
+        from apps.routers.services import new_api_password
+
+        now = timezone.now()
+        routers = []
+        for i, (site, lat, lng) in enumerate([("Githurai 45", -1.2003, 36.9126), ("Kahawa Wendani", -1.1937, 36.9268)]):
+            r = Router(isp=isp, name=f"Sample · {site}", site=site,
+                       latitude=Decimal(str(lat)), longitude=Decimal(str(lng)),
+                       reach_km=Decimal("1.2"), mode=Router.Mode.BOTH, status=Router.Status.ONLINE,
+                       connection=Router.Connection.DEMO, identity=f"sample-{isp.slug}-{i + 1}", board_name="hAP ac²",
+                       model="hAP ac²", ros_version="7.16.2 (stable)", architecture="arm", uptime=f"{6 + i}d3h",
+                       cpu_load=6 + i * 4, memory_total=268435456, memory_free=150000000,
+                       ports=[{"name": f"ether{n}", "running": n <= 3} for n in range(1, 6)],
+                       stats={"sampled_at": time.time(), "clients": {"hotspot": 0, "pppoe": 0, "dhcp": 0, "wireless": 0,
+                              "total": 0}, "connections": 0, "rx_bps": 0, "tx_bps": 0, "errors_total": 0,
+                              "errors_delta": 0, "tunnel_errors_delta": 0, "interfaces": []},
+                       packages_synced_at=now, packages_changed_at=now,
+                       first_online_at=now - timedelta(days=120), last_seen_at=now)
+            r.api_password = new_api_password()
+            r.save()
+            routers.append(r)
+        made = []
+        for name, kind, price, value, unit, mbps in [
+            ("Sample · 3 Hours", "hotspot", 30, 3, "hours", 3), ("Sample · 1 Day", "hotspot", 50, 1, "days", 3),
+            ("Sample · 1 Week", "hotspot", 250, 7, "days", 5), ("Sample · Home 5 Mbps", "pppoe", 1500, 1, "months", 5),
+            ("Sample · Home 10 Mbps", "pppoe", 2500, 1, "months", 10),
+        ]:
+            bw, _ = Bandwidth.objects.get_or_create(isp=isp, name=f"Sample {mbps} Mbps", defaults={
+                "download_kbps": mbps * 1000, "upload_kbps": max(1, mbps // 2) * 1000})
+            pkg = Package.objects.create(isp=isp, kind=kind, name=name, bandwidth=bw, price=Decimal(price),
+                                         validity_value=value, validity_unit=unit, description=SAMPLE,
+                                         all_routers=False, allow_broadcasts=True)
+            pkg.routers.set(routers)
+            made.append(pkg)
+        return routers, made
 
     def _history(self, r, rng, flaky=False, tag=""):
         """A believable 90 days of outages: mostly short evening blips (power), now and then a long one.
@@ -163,7 +212,7 @@ class Command(BaseCommand):
             RouterIncident.objects.create(isp_id=r.isp_id, router=r, cause="offline", customers=34,
                                           started_at=now - timedelta(minutes=25))
 
-    def _customers(self, isp, rng, tag=""):
+    def _customers(self, isp, rng, tag="", routers=None, packages=None):
         """Customers and 45 days of sales, so the Customers and Payments pages have something to show:
         hotspot phones buying hours and days (mostly evenings), some failed prompts, and home customers
         on monthly packages, a few about to run out."""
@@ -173,15 +222,17 @@ class Command(BaseCommand):
         from apps.subscribers.models import Subscriber, Subscription
 
         now = timezone.now()
-        hot = list(Package.objects.filter(isp=isp, kind="hotspot").order_by("price"))
-        homes = list(Package.objects.filter(isp=isp, kind="pppoe"))
-        routers = list(Router.objects.filter(isp=isp))
+        if packages is None:
+            packages = list(Package.objects.filter(isp=isp))
+        hot = sorted([p for p in packages if p.kind == "hotspot"], key=lambda p: p.price)
+        homes = [p for p in packages if p.kind == "pppoe"]
+        routers = routers or list(Router.objects.filter(isp=isp))
         subs, periods, txs = [], [], []
         units = {"minutes": 60, "hours": 3600, "days": 86400, "months": 30 * 86400}
         for _ in range(rng.randint(40, 90)):
             mac = "02:" + ":".join(f"{rng.randint(0, 255):02X}" for _ in range(5))
             sub = Subscriber(isp=isp, kind="hotspot", mac_address=mac, phone=f"2547{rng.randint(10000000, 99999999)}",
-                             notes=tag)
+                             notes=tag, router=rng.choice(routers) if tag else None)
             sub.created_at_seed = now - timedelta(days=rng.uniform(0, 45))
             subs.append(sub)
         for n in range(rng.randint(5, 18) if homes else 0):
@@ -228,8 +279,28 @@ class Command(BaseCommand):
                 t = end + timedelta(days=gap)
                 if sub.kind == "hotspot" and rng.random() < 0.25:
                     break  # one-off visitors
+            if (last is None or last[1] < now) and rng.random() < (0.5 if sub.kind == "pppoe" else 0.3):
+                # paying right now: bought recently enough that it hasn't run out
+                pkg = rng.choice(pool)
+                length = timedelta(seconds=pkg.validity_value * units[pkg.validity_unit])
+                start = now - length * rng.uniform(0.05, 0.85)
+                if last is None or start > last[1]:
+                    tx = MpesaTransaction(isp=isp, purpose="subscriber", phone=sub.phone, amount=pkg.price,
+                                          charged_amount=pkg.price, status="paid", result_code="0", paid_at=start,
+                                          fulfilled_at=start, reference=pkg.name[:12],
+                                          meta={"sample": True} if tag else {},
+                                          receipt="SIM" + "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+                                                                  for _ in range(7)))
+                    tx.created_at_seed = start
+                    txs.append(tx)
+                    periods.append(Subscription(isp=isp, subscriber=sub, package=pkg, package_name=pkg.name,
+                                                price=pkg.price, starts_at=start, expires_at=start + length,
+                                                source="payment"))
+                    last = (pkg, start + length)
             if last:
-                Subscriber.objects.filter(pk=sub.pk).update(package=last[0], expires_at=last[1])
+                Subscriber.objects.filter(pk=sub.pk).update(
+                    package=last[0], expires_at=last[1],
+                    expired_handled_at=now if last[1] <= now else None)
         MpesaTransaction.objects.bulk_create(txs, batch_size=500)
         for tx in txs:  # created_at is auto_now_add: set the real time afterwards
             MpesaTransaction.objects.filter(pk=tx.pk).update(created_at=tx.created_at_seed)

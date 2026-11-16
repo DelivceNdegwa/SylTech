@@ -467,3 +467,75 @@ html[data-theme-set]:is([data-theme="dark"], [data-theme="dusk"]) .portal {
 }
 html:has(.portal) { background: #e8e3d9; }
 html[data-theme-set]:is([data-theme="dark"], [data-theme="dusk"]):has(.portal) { background: #1f2330; }
+
+/* ---- System guide (tour) ---------------------------------------------------------------------------
+   Built from the dashboard's own tokens so it feels part of the product in every theme: flat panels,
+   hairline borders, the theme's action colour. The playfulness comes from the mascot, the speech
+   bubble, the step bar and small motion (all off for reduced motion). */
+.guide-root {
+  --g-bg: var(--surface); --g-ink: var(--ink); --g-ink-2: var(--ink-2); --g-muted: var(--muted); --g-soft: var(--surface-2);
+  --g-line: var(--line-strong); --g-bubble: var(--surface-2); --g-green: var(--teal); --g-green-ink: var(--teal-ink);
+  --g-green-text: var(--ink-2); --g-tip: var(--amber-soft); --g-tip-ink: var(--warn-ink);
+  font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+}
+.guide-card { background: var(--g-bg); color: var(--g-ink); border: 1px solid var(--line); box-shadow: 0 18px 50px rgb(0 0 0 / 0.28); }
+.guide-bubble { background: var(--g-bubble); position: relative; }
+.guide-bubble::before { content: ""; position: absolute; left: -7px; top: 22px; border: 7px solid transparent; border-left: 0; border-right-color: var(--g-bubble); }
+.guide-btn {
+  display: inline-flex; height: 2.75rem; align-items: center; justify-content: center; border-radius: 0.5rem; padding: 0 1.1rem;
+  background: var(--teal); color: var(--teal-ink); font-weight: 600; transition: background-color 0.15s, transform 0.08s;
+}
+.guide-btn:hover { background: var(--teal-hover); }
+.guide-btn:active { transform: scale(0.98); }
+.guide-btn-quiet {
+  display: inline-flex; height: 2.75rem; align-items: center; justify-content: center; border-radius: 0.5rem; padding: 0 1.1rem;
+  background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--ink); transition: border-color 0.15s, transform 0.08s;
+}
+.guide-btn-quiet:hover { border-color: var(--ink-2); }
+.guide-btn-quiet:active { transform: scale(0.98); }
+.guide-chip { border: 1px solid var(--line); background: var(--surface); transition: border-color 0.15s, background-color 0.15s, transform 0.08s; }
+.guide-chip:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.guide-chip:active { transform: scale(0.99); }
+.guide-chip-done { border-color: var(--line-strong); }
+.guide-btn:focus-visible, .guide-btn-quiet:focus-visible, .guide-chip:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.guide-hole {
+  position: absolute; pointer-events: none; border-radius: 10px; box-shadow: 0 0 0 9999px rgb(10 12 18 / 0.55);
+  outline: 2px solid var(--teal); outline-offset: 0; transition: left 0.25s, top 0.25s, width 0.25s, height 0.25s;
+  animation: guide-ring 1.8s ease-in-out infinite;
+}
+.guide-pop { animation: guide-pop 0.32s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+.guide-nudge { animation: guide-nudge 1.2s ease-in-out infinite; }
+.guide-bob { animation: guide-bob 2.6s ease-in-out infinite; }
+.guide-blink { transform-box: fill-box; transform-origin: center; animation: guide-blink 4.5s infinite; }
+.guide-wave { transform-box: fill-box; transform-origin: 0% 100%; animation: guide-wave 1.1s ease-in-out infinite; }
+.guide-signal path { animation: guide-signal 1.6s ease-in-out infinite; }
+.guide-signal path:nth-child(2n) { animation-delay: 0.3s; }
+.guide-led { animation: led-blink 1.4s steps(2) infinite; }
+.guide-led-2 { animation-delay: 0.35s; }
+.guide-led-3 { animation-delay: 0.7s; }
+.guide-dots circle { animation: guide-signal 1.4s ease-in-out infinite; }
+.guide-dots circle:nth-child(2) { animation-delay: 0.2s; }
+.guide-dots circle:nth-child(3) { animation-delay: 0.4s; }
+.guide-burst { position: absolute; inset: 50% auto auto 50%; }
+.guide-burst i {
+  position: absolute; width: 9px; height: 9px; border-radius: 3px; left: -4px; top: -4px;
+  background: hsl(calc(var(--k) * 36) 75% 62%);
+  animation: guide-burst 0.9s cubic-bezier(0.1, 0.8, 0.3, 1) both; animation-delay: 0.1s;
+  --a: calc(var(--k) * 36deg);
+}
+@keyframes guide-pop { from { opacity: 0; transform: translateY(10px) scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes guide-ring { 50% { outline-color: color-mix(in srgb, var(--teal) 35%, transparent); outline-offset: 4px; } }
+@keyframes guide-nudge { 50% { transform: translateX(4px); } }
+@keyframes guide-bob { 50% { transform: translateY(-3px); } }
+@keyframes guide-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
+@keyframes guide-wave { 50% { transform: rotate(-14deg); } }
+@keyframes guide-signal { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+@keyframes guide-burst {
+  from { transform: rotate(var(--a)) translateY(0) scale(0.4); opacity: 1; }
+  to { transform: rotate(var(--a)) translateY(-78px) scale(1); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-hole, .guide-pop, .guide-nudge, .guide-bob, .guide-blink, .guide-wave, .guide-signal path, .guide-led, .guide-dots circle, .guide-burst i { animation: none; }
+  .guide-burst { display: none; }
+}
+.guide-still, .guide-still * { animation: none !important; }

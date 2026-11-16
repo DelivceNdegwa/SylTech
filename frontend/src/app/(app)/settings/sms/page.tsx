@@ -26,9 +26,9 @@ export default function SmsSettings() {
   const [tab, setTab] = useState<Tab>("config");
   return (
     <div className="flex flex-col gap-6">
-      <div role="tablist" aria-label="SMS" className="inline-flex w-fit rounded-lg border border-line-strong bg-page p-1">
+      <div data-tour="sms-tabs" role="tablist" aria-label="SMS" className="inline-flex w-fit rounded-lg border border-line-strong bg-page p-1">
         {TABS.map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+          <button key={k} data-tour={`sms-tab-${k}`} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={cx("h-8 rounded-md px-3.5 text-sm transition-colors", tab === k ? "bg-ink font-medium text-page" : "text-ink-2 hover:text-ink")}>{label}</button>
         ))}
       </div>
@@ -95,7 +95,7 @@ function Configuration() {
         {!cfg.sms_addon && (
           <Alert tone="amber">SMS is switched off for your business, so automatic messages and broadcasts won&rsquo;t go out. Switch it on in <Link href="/settings" className="underline underline-offset-4">General</Link>. Alerts to you still work once set up.</Alert>
         )}
-        <section className="panel px-5 py-5">
+        <section data-tour="sms-config" className="panel px-5 py-5">
           <SectionIntro title="Your SMS provider" body="Syltech sends your messages through your own account with an SMS company. Pick yours and enter the details from their dashboard." />
           {providers.length === 0 ? (
             <p className="text-sm text-ink-2">No providers are available yet. Syltech is setting them up; check back soon.</p>

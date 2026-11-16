@@ -11,7 +11,7 @@ export function SettingsTabs({ title, tabs }: { title: string; tabs: { href: str
   return (
     <div className="mb-6">
       <h1 className="text-2xl font-semibold text-ink">{title}</h1>
-      <nav aria-label={`${title} sections`} className="mt-4 flex gap-1 overflow-x-auto border-b border-line">
+      <nav data-tour="settings-tabs" aria-label={`${title} sections`} className="mt-4 flex gap-1 overflow-x-auto border-b border-line">
         {tabs.map((t, i) => {
           const active = i === 0 ? pathname === t.href : pathname === t.href || pathname.startsWith(t.href + "/");
           return (

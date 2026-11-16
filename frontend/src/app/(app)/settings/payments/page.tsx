@@ -10,7 +10,7 @@ export default function IspPaymentSettingsPage() {
   return (
     <>
       <SectionIntro title="Customer payments" body="Choose how customers pay you (M-Pesa direct or Kopo Kopo) and connect it. Customers then pay for packages from their phones." />
-      <PaymentSettings base="/isp/payments" who="isp" canEdit={["owner", "admin"].includes(isp.role)} />
+      <div data-tour="mpesa"><PaymentSettings base="/isp/payments" who="isp" canEdit={["owner", "admin"].includes(isp.role)} /></div>
     </>
   );
 }

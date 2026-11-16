@@ -23,7 +23,10 @@ def desired(router) -> dict[str, list[Subscriber]]:
     from apps.routers.models import Router
 
     out: dict[str, list[Subscriber]] = {Subscriber.Kind.PPPOE: [], Subscriber.Kind.HOTSPOT: []}
-    base = Subscriber.objects.filter(isp_id=router.isp_id, package__isnull=False).select_related("package")
+    from apps.core.demo import SAMPLE
+
+    base = (Subscriber.objects.filter(isp_id=router.isp_id, package__isnull=False).exclude(notes=SAMPLE)
+            .select_related("package"))
     if router.mode in (Router.Mode.PPPOE, Router.Mode.BOTH):
         out[Subscriber.Kind.PPPOE] = list(base.filter(kind=Subscriber.Kind.PPPOE, router=router))
     if router.mode in (Router.Mode.HOTSPOT, Router.Mode.BOTH):

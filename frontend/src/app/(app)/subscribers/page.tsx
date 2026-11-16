@@ -62,7 +62,7 @@ export default function SubscribersPage() {
         </label>
       </div>
 
-      <div className="mb-4 flex flex-wrap gap-2" aria-label="Filter by status">
+      <div data-tour="filters" className="mb-4 flex flex-wrap gap-2" aria-label="Filter by status">
         <Chip on={state === ""} onClick={() => { setState(""); setPage(1); }} label="Everyone" count={data?.counts.total} />
         {STATES.map((s) => (
           <Chip key={s} on={state === s} onClick={() => { setState(s); setPage(1); }} label={STATE_LABEL[s]} count={data?.counts[s]} led={STATE_LED[s]} />
@@ -81,7 +81,7 @@ export default function SubscribersPage() {
         <section className="panel px-6 py-10 text-center text-ink-2">Nobody matches. Try another search or status.</section>
       ) : (
         <>
-          <ul className="flex flex-col gap-2 sm:hidden">
+          <ul data-tour="sub-list" className="flex flex-col gap-2 sm:hidden">
             {data.items.map((s) => (
               <li key={s.id} className="panel">
                 <Link href={`/subscribers/${s.id}`} className="block px-4 py-3.5">
@@ -96,7 +96,7 @@ export default function SubscribersPage() {
               </li>
             ))}
           </ul>
-          <section className="panel hidden overflow-x-auto sm:block">
+          <section data-tour="sub-list" className="panel hidden overflow-x-auto sm:block">
             <table className="w-full min-w-[880px] text-left text-sm">
               <thead className="text-muted">
                 <tr className="border-b border-line">

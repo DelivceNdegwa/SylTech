@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft } from "lucide-react";
 
+import { DetourLink } from "@/components/detour-banner";
 import { SpeedForm } from "@/components/speeds-panel";
 import { Alert, Button, cx, PageHeader, Segmented, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { detourParams, returnTo, takeReturn } from "@/lib/detour";
 import { type Bandwidth, type Kind, KIND_LABEL, type Package, speed, type Unit, UNITS } from "@/lib/packages";
 import { forget, MODE_LABEL, type RouterPage, usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
@@ -55,13 +57,29 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // Came back from adding a router for this package: restore what was typed and pick the new router.
+  useEffect(() => {
+    if (initial) return;
+    const back = takeReturn<Draft>();
+    const d = back.draft;
+    if (d) {
+      setKind(d.kind); setName(d.name); setDescription(d.description); setBandwidthId(d.bandwidthId); setPrice(d.price);
+      setVValue(d.vValue); setVUnit(d.vUnit); setDevices(d.devices); setDataCap(d.dataCap); setPool(d.pool);
+      setAllRouters(d.allRouters); setRouterIds(d.routerIds); setActive(d.active); setBroadcasts(d.broadcasts);
+    }
+    const made = back.made("router");
+    if (made) { setAllRouters(false); setRouterIds((ids) => (ids.includes(made) ? ids : [...ids, made])); }
+  }, [initial]);
+
+  const draft = (): Draft => ({ kind, name, description, bandwidthId, price, vValue, vUnit, devices, dataCap, pool, allRouters, routerIds, active, broadcasts });
   const eligible = (routers?.items ?? []).filter((r) => r.mode === "both" || r.mode === kind);
   const chosenSpeed = speeds?.find((s) => s.id === bandwidthId);
 
-  function done() {
+  function done(id?: string) {
     forget("packages");
     forget("package-sync");
-    nav.push("/packages");
+    const { then } = detourParams();
+    nav.push((then && id ? returnTo(then, `package:${id}`) : "/packages") as never);
   }
 
   async function submit(e: FormEvent) {
@@ -86,8 +104,8 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
       router_ids: allRouters ? [] : routerIds,
     };
     try {
-      await api<Package>(initial ? `/packages/${initial.id}` : "/packages", { method: initial ? "PUT" : "POST", body });
-      done();
+      const saved = await api<Package>(initial ? `/packages/${initial.id}` : "/packages", { method: initial ? "PUT" : "POST", body });
+      done(saved.id);
     } catch (err) {
       if (err instanceof ApiError) {
         const f = err.fieldErrors();
@@ -220,6 +238,9 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
           {!allRouters && (
             <div className="ml-6 flex flex-col gap-2">
               {eligible.length === 0 && <p className="text-sm text-muted">None of your routers serve {KIND_LABEL[kind]} customers.</p>}
+              {canEdit && !initial && (
+                <DetourLink to="/routers/new" label={`the ${KIND_LABEL[kind]} package`} draft={draft}>+ Add a router, then come back</DetourLink>
+              )}
               {eligible.map((r) => (
                 <label key={r.id} className="flex items-center gap-2.5 text-sm text-ink-2">
                   <input type="checkbox" className="size-4 accent-[var(--teal)]" disabled={!canEdit} checked={routerIds.includes(r.id)}
@@ -261,3 +282,8 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
     </div>
   );
 }
+
+type Draft = {
+  kind: Kind; name: string; description: string; bandwidthId: string; price: string; vValue: string; vUnit: Unit;
+  devices: string; dataCap: string; pool: string; allRouters: boolean; routerIds: string[]; active: boolean; broadcasts: boolean;
+};

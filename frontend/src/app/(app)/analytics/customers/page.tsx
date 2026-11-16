@@ -30,7 +30,7 @@ function Customers() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title="Customers" description="Who's paying, who's about to run out, where they are, and messages to them." />
-      <div role="tablist" aria-label="Customers" className="flex gap-1 border-b border-line">
+      <div data-tour="cust-tabs" role="tablist" aria-label="Customers" className="flex gap-1 border-b border-line">
         {([["stats", "Statistics"], ["broadcasts", "Broadcasts"]] as const).map(([k, label]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => router.replace(k === "stats" ? "/analytics/customers" : "/analytics/customers?tab=broadcasts")}
             className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors", tab === k ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
@@ -51,7 +51,7 @@ function Statistics() {
   const c = d?.counts;
   return (
     <>
-      <section className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
+      <section data-tour="cust-summary" className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
         <Tile label="Paying right now" value={c ? String(c.active) : "…"} hint={c ? `${c.active_pppoe} home (PPPoE) · ${c.active_hotspot} hotspot` : " "} />
         <Tile label="Home customers running out (24 h)" value={c ? String(c.expiring_24h) : "…"} tone={c?.expiring_24h ? "amber" : undefined}
           hint={c ? <>{c.expiring_3d} within 3 days · <Link href="/subscribers?state=expiring" className="underline underline-offset-4">see who</Link></> : " "} />

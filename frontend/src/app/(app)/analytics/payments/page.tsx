@@ -43,7 +43,7 @@ export default function PaymentsAnalytics() {
         </Alert>
       )}
 
-      <section className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
+      <section data-tour="paya-summary" className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
         <Tile label="Sales" value={d ? money(d.revenue.total) : "…"} hint={d ? `${d.revenue.sales} packages sold` : " "} />
         <Tile label="Collected by M-Pesa" value={d ? money(d.payments.collected) : "…"} hint={d?.payments.average ? `${money(d.payments.average)} on average` : "No payments yet"} />
         <Tile label="Payments that went through" value={rate === null ? "—" : `${rate}%`} tone={rate === null ? undefined : rate >= 80 ? "green" : rate >= 60 ? "amber" : "red"}

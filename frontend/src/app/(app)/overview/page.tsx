@@ -85,7 +85,7 @@ function Overview() {
 
       <div className="grid gap-1.5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         {/* hero: the 3D router */}
-        <section className="panel flex flex-col xl:row-span-2" aria-label="Network">
+        <section data-tour="network" className="panel flex flex-col xl:row-span-2" aria-label="Network">
           {(() => {
             const mode = view ?? (routers.length > 1 ? "fleet" : "router");
             const fs = focus ? statsOf(focus) : null;
@@ -230,7 +230,7 @@ function Overview() {
       </div>
 
       {/* setup sequence */}
-      <ol className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Setup steps">
+      <ol data-tour="setup" className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Setup steps">
         {steps.map((s, i) => {
           const cur = i === next;
           return (

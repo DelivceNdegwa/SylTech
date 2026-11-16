@@ -4,8 +4,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Send } from "lucide-react";
 
+import { DetourLink } from "@/components/detour-banner";
 import { Alert, Button, cx, SelectField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { takeReturn } from "@/lib/detour";
 import { usePoll } from "@/lib/routers";
 
 type Broadcast = { id: number; body: string; audience_label: string; status: "queued" | "sending" | "done" | "failed"; total: number; sent: number; failed: number; created_at: string; finished_at: string | null };
@@ -35,6 +37,12 @@ export function Broadcasts() {
   const { data: history, refresh } = usePoll(() => api<{ items: Broadcast[] }>("/isp/sms/broadcasts?limit=20").then((p) => p.items), fast ? 3000 : 30000, [fast], "broadcasts");
   useEffect(() => setFast(sending(history)), [history]);
 
+  // Back from setting up SMS: keep the message they were writing.
+  useEffect(() => {
+    const d = takeReturn<{ kind: keyof typeof WHO; state: keyof typeof STATE; routerId: string; packageId: string; body: string }>().draft;
+    if (d) { setKind(d.kind); setState(d.state); setRouterId(d.routerId); setPackageId(d.packageId); setBody(d.body); }
+  }, []);
+
   useEffect(() => {
     api<{ items: Option[] }>("/routers?page_size=100&enabled=true").then((p) => setRouters(p.items)).catch(() => {});
     api<{ items: Option[] }>("/packages?page_size=100").then((p) => setPackages(p.items)).catch(() => {});
@@ -61,12 +69,17 @@ export function Broadcasts() {
 
   return (
     <div className="grid gap-1.5 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-      <section className="panel flex flex-col gap-4 px-5 py-5">
+      <section data-tour="broadcast-form" className="panel flex flex-col gap-4 px-5 py-5">
         <div>
           <h2 className="font-medium">New broadcast</h2>
           <p className="text-sm text-ink-2">One SMS to many customers: an offer, planned maintenance, new packages.</p>
         </div>
-        {ready === false && <Alert tone="amber">Set up SMS first in <Link href="/settings/sms" className="underline underline-offset-4">Settings → SMS</Link> (and switch SMS on in General).</Alert>}
+        {ready === false && (
+          <Alert tone="amber">
+            SMS isn&rsquo;t set up yet. Your message is kept while you do it.{" "}
+            <DetourLink to="/settings/sms" label="your broadcast" draft={() => ({ kind, state, routerId, packageId, body })}>Set up SMS, then come back</DetourLink>
+          </Alert>
+        )}
         <div className="grid gap-3 sm:grid-cols-2">
           <SelectField label="Who" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
             {Object.entries(WHO).map(([k, v]) => <option key={k} value={k}>{v}</option>)}

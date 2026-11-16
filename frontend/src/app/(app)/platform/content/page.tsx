@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
 
-import { Alert, Button, cx, Led, PageHeader, SelectField, Spinner, TextField } from "@/components/ui";
+import { Alert, Button, cx, Led, PageHeader, SelectField, Spinner, TextField, Toggle } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
 import { fmtDate } from "@/lib/subscribers";
@@ -15,20 +15,20 @@ const AUDIENCE = { isp: "ISPs", customer: "Internet customers", both: "Everyone"
 const CATEGORY: Record<string, string> = { setup: "Setup guide", gotcha: "Gotcha", howto: "How-to", news: "News" };
 
 export default function ContentPage() {
-  const [tab, setTab] = useState<"guides" | "faqs">("guides");
+  const [tab, setTab] = useState<"guides" | "faqs" | "search">("guides");
   return (
     <>
-      <PageHeader title="Site content" description="Guides and FAQs on the public website. Changes show on the site within seconds."
+      <PageHeader title="Site content" description="Guides, FAQs and provider search on the public website. Changes show on the site within seconds."
         actions={<a href="/" target="_blank" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 text-sm text-ink hover:border-ink/50"><ExternalLink size={15} /> View site</a>} />
       <div role="tablist" className="mb-5 flex gap-1 border-b border-line">
-        {(["guides", "faqs"] as const).map((t) => (
+        {(["guides", "faqs", "search"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
             className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm", tab === t ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
-            {t === "guides" ? "Guides" : "FAQs"}
+            {t === "guides" ? "Guides" : t === "faqs" ? "FAQs" : "Provider search"}
           </button>
         ))}
       </div>
-      {tab === "guides" ? <GuidesTab /> : <FaqsTab />}
+      {tab === "guides" ? <GuidesTab /> : tab === "faqs" ? <FaqsTab /> : <SearchTab />}
     </>
   );
 }
@@ -125,5 +125,38 @@ function FaqForm({ faq, nextPosition, onDone, onCancel }: { faq: Faq | null; nex
       </div>
       <div className="flex gap-2"><Button loading={busy} disabled={question.trim().length < 5 || !answer.trim()} onClick={save}>{faq ? "Save" : "Add question"}</Button><Button variant="ghost" onClick={onCancel}>Cancel</Button></div>
     </section>
+  );
+}
+
+/** Who customers can find on "Find your provider" and "Internet near you". */
+function SearchTab() {
+  const { data, refresh } = usePoll(() => api<{ show_unhealthy: boolean }>("/platform/content/directory"), 600000, [], "content-directory");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function set(v: boolean) {
+    setBusy(true); setErr("");
+    try { await api("/platform/content/directory", { method: "PUT", body: { show_unhealthy: v } }); refresh(); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't save."); } finally { setBusy(false); }
+  }
+  return (
+    <div className="flex max-w-2xl flex-col gap-4">
+      <section className="panel px-5 py-5">
+        <h2 className="font-medium text-ink">Who appears in the search</h2>
+        <p className="mt-1 text-sm text-ink-2">An ISP is listed only when a customer who finds it can actually buy from it:</p>
+        <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2">
+          <li>· The workspace is active (not suspended or expired).</li>
+          <li>· At least one router is switched on.</li>
+          <li>· A payment method is set up. On the live site it must be a live account; sandbox accounts only count while testing.</li>
+        </ul>
+      </section>
+      <section className="panel px-5 py-5">
+        {err && <div className="mb-3"><Alert>{err}</Alert></div>}
+        {!data ? <Spinner label="Loading" /> : (
+          <Toggle checked={data.show_unhealthy} disabled={busy} onChange={set}
+            label="Also show ISPs whose routers are all down"
+            hint="Off by default: an ISP with every router offline right now is hidden until one comes back, so customers aren't sent somewhere that can't connect them." />
+        )}
+      </section>
+    </div>
   );
 }

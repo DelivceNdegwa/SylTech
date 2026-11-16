@@ -46,7 +46,7 @@ export default function PaymentsPage() {
       <PageHeader title="Payments" description="Every M-Pesa payment from your customers, as it happens. Paid packages switch on by themselves." />
       {error instanceof ApiError && <div className="mb-4"><Alert>{error.message}</Alert></div>}
       {s && (
-        <section className="mb-4 grid gap-1.5 sm:grid-cols-4">
+        <section data-tour="pay-summary" className="mb-4 grid gap-1.5 sm:grid-cols-4">
           <Tile label="Collected today" value={money(s.today_amount ?? 0)} sub={`${s.today_count} payment${s.today_count === 1 ? "" : "s"}`} />
           <Tile label="This month" value={money(s.month_amount ?? 0)} sub={`${s.month_count} payment${s.month_count === 1 ? "" : "s"}`} />
           <Tile label="Failed today" value={String(s.failed_today)} sub="wrong PIN, cancelled, no funds" tone={s.failed_today ? "amber" : undefined} />
@@ -57,7 +57,7 @@ export default function PaymentsPage() {
         <div className="mb-4"><Alert tone="amber">{s.undelivered} paid payment{s.undelivered === 1 ? "" : "s"} couldn&rsquo;t switch the package on automatically. Syltech keeps retrying; check the rows marked below.</Alert></div>
       )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <div className="inline-flex rounded-lg border border-line-strong bg-page p-1" role="tablist" aria-label="Status">
+        <div data-tour="pay-status" className="inline-flex rounded-lg border border-line-strong bg-page p-1" role="tablist" aria-label="Status">
           {FILTERS.map((f) => (
             <button key={f.v} role="tab" aria-selected={status === f.v} onClick={() => { setStatus(f.v); setPage(1); }}
               className={cx("h-8 rounded-md px-3.5 text-sm", status === f.v ? "bg-ink font-medium text-page" : "text-ink-2 hover:text-ink")}>{f.l}</button>

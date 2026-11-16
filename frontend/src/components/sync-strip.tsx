@@ -36,7 +36,7 @@ export function SyncStrip() {
   }
 
   return (
-    <section className="panel mb-6 px-5 py-4" aria-label="Packages on your routers">
+    <section data-tour="sync" className="panel mb-6 px-5 py-4" aria-label="Packages on your routers">
       <h2 className="label-mono mb-3">On your routers</h2>
       <ul className="flex flex-col gap-2.5">
         {data.map((r) => {

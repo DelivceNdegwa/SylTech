@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ArrowLeft } from "lucide-react";
 
+import { DetourLink } from "@/components/detour-banner";
 import { Alert, Button, PageHeader, Segmented, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
+import { takeReturn } from "@/lib/detour";
 import { type PackageList, validity } from "@/lib/packages";
 import { forget, type RouterPage, usePoll } from "@/lib/routers";
 import type { SubscriberDetail } from "@/lib/subscribers";
@@ -31,6 +33,21 @@ export default function NewSubscriberPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // Back from adding a router or package for this customer: restore the form and pick the new one.
+  useEffect(() => {
+    const back = takeReturn<Draft>();
+    const d = back.draft;
+    if (d) {
+      setKind(d.kind); setName(d.name); setPhone(d.phone); setLocation(d.location); setRouterId(d.routerId);
+      setUsername(d.username); setUsernameTouched(d.usernameTouched); setMac(d.mac); setPackageId(d.packageId);
+    }
+    const r = back.made("router");
+    const p = back.made("package");
+    if (r) setRouterId(r);
+    if (p) setPackageId(p);
+  }, []);
+  const draft = (): Draft => ({ kind, name, phone, location, routerId, username, usernameTouched, mac, packageId });
 
   const eligibleRouters = (routers?.items ?? []).filter((r) => r.mode === "both" || r.mode === kind);
   const eligiblePackages = useMemo(() => (packages?.items ?? []).filter((p) => p.kind === kind && p.is_active), [packages, kind]);
@@ -76,6 +93,12 @@ export default function NewSubscriberPage() {
             hint="Used for M-Pesa prompts and reminders." />
         </div>
 
+        {kind === "pppoe" && eligibleRouters.length === 0 && (
+          <Alert tone="amber">
+            PPPoE customers log in through a router, and none of yours serve PPPoE yet.{" "}
+            <DetourLink to="/routers/new" label="the new subscriber" draft={draft}>Add a router, then come back</DetourLink>
+          </Alert>
+        )}
         {kind === "pppoe" ? (
           <>
             <div className="grid gap-5 sm:grid-cols-2">
@@ -112,9 +135,12 @@ export default function NewSubscriberPage() {
             <option value="">No package yet</option>
             {eligiblePackages.map((p) => <option key={p.id} value={p.id}>{p.name} · {money(p.price)} · {validity(p)}</option>)}
           </SelectField>
-          {eligiblePackages.length === 0 && (
-            <p className="text-sm text-muted">No {kind === "pppoe" ? "PPPoE" : "hotspot"} packages on sale. <Link href={`/packages/new?kind=${kind}`} className="text-ink underline underline-offset-4">Create one</Link>.</p>
-          )}
+          <p className="flex flex-wrap gap-x-1.5 text-sm text-muted">
+            {eligiblePackages.length === 0 && <span>No {kind === "pppoe" ? "PPPoE" : "hotspot"} packages on sale yet.</span>}
+            <DetourLink to={`/packages/new?kind=${kind}`} label="the new subscriber" draft={draft}>
+              {eligiblePackages.length === 0 ? "Create one, then come back" : "+ New package"}
+            </DetourLink>
+          </p>
         </fieldset>
 
         <div className="flex items-center justify-end gap-3 border-t border-line pt-5">
@@ -124,3 +150,8 @@ export default function NewSubscriberPage() {
     </div>
   );
 }
+
+type Draft = {
+  kind: "pppoe" | "hotspot"; name: string; phone: string; location: string; routerId: string;
+  username: string; usernameTouched: boolean; mac: string; packageId: string;
+};

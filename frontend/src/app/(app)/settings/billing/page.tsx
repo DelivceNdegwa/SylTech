@@ -18,7 +18,7 @@ export default function IspBillingPage() {
   const owed = Number(data.outstanding);
   const firstOpen = data.invoices.find((i) => ["due", "partially_paid", "failed"].includes(i.status));
   return (
-    <div className="flex flex-col gap-4">
+    <div data-tour="billing" className="flex flex-col gap-4">
       <SectionIntro title="Your Syltech bill" body="Syltech charges monthly by your active customers: the PPPoE tariff for PPPoE customers plus the hotspot tariff for hotspot users. You only pay for what you serve." />
       {owed > 0 && firstOpen && (
         <Link href={`/settings/billing/${firstOpen.id}`} className="panel flex flex-wrap items-center justify-between gap-3 border-led-amber/50! bg-amber-soft/40 px-5 py-4 hover:border-led-amber!">

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
+import { YourDetails } from "@/components/your-details";
 import { Alert, Button, SectionIntro, TextField } from "@/components/ui";
 import { ADDONS, api, ApiError, type CurrentISP } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -28,7 +29,7 @@ export default function SettingsPage() {
     setAddons(isp.addons);
   }, [isp]);
 
-  if (!isp) return <SectionIntro title="Business profile" body="Platform staff accounts have no business profile." />;
+  if (!isp) return <><YourDetails /><SectionIntro title="Business profile" body="Platform staff accounts have no business profile." /></>;
 
   const canEdit = EDITORS.includes(isp.role);
   const addonsDirty = ADDONS.some((a) => addons[a.key] !== isp.addons[a.key]);
@@ -62,7 +63,8 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="max-w-2xl">
+    <div data-tour="workspace" className="max-w-2xl">
+      <YourDetails />
       <SectionIntro title="Business profile" body="Your business details. The name appears across your dashboard and, later, on customer receipts and the hotspot login page." />
 
 

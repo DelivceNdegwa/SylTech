@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   Activity,
   Banknote,
@@ -28,6 +28,9 @@ import {
   X,
 } from "lucide-react";
 
+import { Mascot } from "@/components/guide/mascot";
+import { TourProvider, useTour } from "@/components/guide/tour";
+import { DetourBanner } from "@/components/detour-banner";
 import { NotificationsBell } from "@/components/notifications-bell";
 import { ThemePicker } from "@/components/theme-toggle";
 import { Alert, Button, cx, Led, Logo, Spinner } from "@/components/ui";
@@ -88,7 +91,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         )
       }
     >
-      <Shell scope={scope}>{children}</Shell>
+      {scope === "isp" ? <TourProvider><Shell scope={scope}>{children}</Shell></TourProvider> : <Shell scope={scope}>{children}</Shell>}
     </SessionProvider>
   );
 }
@@ -105,7 +108,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
   }
 
   const nav = (
-    <nav className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 lg:in-data-[sidebar=slim]:gap-3 lg:in-data-[sidebar=slim]:px-2.5" aria-label="Main">
+    <nav data-tour="nav" className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 lg:in-data-[sidebar=slim]:gap-3 lg:in-data-[sidebar=slim]:px-2.5" aria-label="Main">
       {scope === "isp" && isp && (
         <NavGroup items={ISP_NAV.filter((i) => !("addon" in i && i.addon) || isp.addons[i.addon])} pathname={pathname} onNavigate={() => setOpen(false)} />
       )}
@@ -129,6 +132,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
       )}
       {/* Configuration lives at the bottom, apart from day-to-day work */}
       <div className="mt-auto border-t border-line pb-3 pt-3">
+        {scope === "isp" && isp && <TakeTour onOpen={() => setOpen(false)} />}
         {scope === "isp" && isp && <NavGroup items={ISP_BOTTOM} pathname={pathname} onNavigate={() => setOpen(false)} />}
         {scope === "platform" && user.is_platform_admin && <NavGroup items={PLATFORM_BOTTOM} pathname={pathname} onNavigate={() => setOpen(false)} />}
       </div>
@@ -137,10 +141,11 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
 
   const footer = (
     <div className="border-t border-line px-5 py-4 lg:in-data-[sidebar=slim]:px-2.5">
-      <div className="lg:in-data-[sidebar=slim]:hidden">
-        <p className="truncate text-sm font-medium text-ink">{user.full_name}</p>
+      <Link href={(scope === "isp" ? "/settings#you" : "/platform/overview") as never} onClick={() => setOpen(false)} title="Your details"
+        className="block rounded-md lg:in-data-[sidebar=slim]:hidden [&:hover_p:first-child]:underline">
+        <p className="truncate text-sm font-medium text-ink underline-offset-4">{user.full_name}</p>
         <p className="truncate text-xs text-sidebar-ink/70">{user.email}</p>
-      </div>
+      </Link>
       <div className="mt-3 flex flex-col items-start gap-3 lg:in-data-[sidebar=slim]:mt-0 lg:in-data-[sidebar=slim]:items-center">
         <button
           onClick={signOut}
@@ -176,7 +181,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
         <div className="flex items-center gap-1">
           {scope === "isp" && isp && <NotificationsBell placement="top" />}
           <ThemePicker />
-          <Button variant="ghost" className="h-9 px-2.5" onClick={() => setOpen(true)} aria-label="Open menu">
+          <Button data-tour="menu" variant="ghost" className="h-9 px-2.5" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu size={20} />
           </Button>
         </div>
@@ -209,6 +214,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
           </div>
         )}
         <TestModeBanner scope={scope} />
+        <Suspense fallback={null}><DetourBanner /></Suspense>
         <div className="mx-auto max-w-[1520px]">{children}</div>
       </main>
     </div>
@@ -226,7 +232,7 @@ function SidebarToggle() {
     setSlim(next);
   }
   return (
-    <button onClick={flip} aria-label={slim ? "Expand the sidebar" : "Collapse the sidebar to icons"} title={slim ? "Expand" : "Collapse"}
+    <button data-tour="slim" onClick={flip} aria-label={slim ? "Expand the sidebar" : "Collapse the sidebar to icons"} title={slim ? "Expand" : "Collapse"}
       className="grid size-9 place-items-center rounded-md text-sidebar-ink transition-colors hover:text-ink">
       {slim ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
     </button>
@@ -291,6 +297,7 @@ function NavGroup({
           <li key={href}>
             <Link
               href={href}
+              data-tour={`nav:${href}`}
               onClick={onNavigate}
               aria-current={active ? "page" : undefined}
               title={label}
@@ -307,5 +314,17 @@ function NavGroup({
         );
       })}
     </ul>
+  );
+}
+
+/** Opens the system guide: the first time from "Hi", afterwards with a choice of sections. */
+function TakeTour({ onOpen }: { onOpen: () => void }) {
+  const { open } = useTour();
+  return (
+    <button data-tour="tour" onClick={() => { onOpen(); open(); }} title="Take a tour"
+      className="group mb-0.5 flex w-full items-center gap-3 rounded-[5px] px-3 py-1.5 text-[0.92rem] text-sidebar-ink transition-colors hover:bg-ink/[0.04] hover:text-ink lg:in-data-[sidebar=slim]:justify-center lg:in-data-[sidebar=slim]:px-0">
+      <span className="-my-1 -ml-1 shrink-0 transition-transform group-hover:-rotate-6 lg:in-data-[sidebar=slim]:m-0"><Mascot mood="wave" size={26} still /></span>
+      <span className="lg:in-data-[sidebar=slim]:sr-only">Take a tour</span>
+    </button>
   );
 }

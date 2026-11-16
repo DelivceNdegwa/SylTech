@@ -103,3 +103,53 @@ def test_sample_data_comes_off_cleanly(free_tier, settings, django_capture_on_co
     call_command("seed_demo", "--remove-sample-data", isp.slug, stdout=mock.Mock())
     assert list(Subscriber.objects.filter(isp=isp)) == [real]
     assert not MpesaTransaction.objects.filter(isp=isp).exists()
+
+
+def test_sample_data_never_reaches_a_real_router(free_tier, settings):
+    """Sample customers, packages and routers stay in the database: a real router's sync skips them."""
+    from apps.packages.models import Bandwidth
+    from apps.packages.services import packages_for
+    from apps.routers.tests import make_isp
+    from apps.subscribers import mikrotik
+    from apps.subscribers.analytics_api import customers_for
+
+    settings.DEBUG = True
+    _, isp = make_isp(free_tier)
+    real_router = Router.objects.create(isp=isp, name="Real", site="Home", mode="both", connection="direct",
+                                        host="192.0.2.10", api_password="x")
+    bw = Bandwidth.objects.create(isp=isp, name="5", download_kbps=5000, upload_kbps=2000)
+    Package.objects.create(isp=isp, kind="hotspot", name="1 Hour", bandwidth=bw, price=20, validity_value=1,
+                           validity_unit="hours")
+    call_command("seed_demo", "--sample-data", isp.slug, stdout=mock.Mock())
+    wanted = mikrotik.desired(real_router)
+    assert not any(s.notes == demo.SAMPLE for subs in wanted.values() for s in subs)
+    assert [p.name for p in packages_for(real_router)] == ["1 Hour"]
+    stats = customers_for(isp.pk, 30)
+    assert stats["counts"]["active"] > 0 and stats["by_area"] and stats["packages"]
+    call_command("seed_demo", "--remove-sample-data", isp.slug, stdout=mock.Mock())
+    assert list(Router.objects.filter(isp=isp)) == [real_router]
+    assert list(Package.objects.filter(isp=isp).values_list("name", flat=True)) == ["1 Hour"]
+
+
+def test_people_can_change_their_own_name_and_phone(client, free_tier):
+    from apps.routers.tests import make_isp
+
+    user, _ = make_isp(free_tier)
+    res = call(client, "patch", "/auth/me", user, {"full_name": "  Jane   Wanjiku ", "phone": "0712345678"})
+    assert res.status_code == 200, res.content
+    assert res.json()["full_name"] == "Jane Wanjiku"
+    user.refresh_from_db()
+    assert (user.full_name, user.phone) == ("Jane Wanjiku", "+254712345678")
+    assert call(client, "patch", "/auth/me", user, {"full_name": " "}).status_code in (400, 422)
+    assert call(client, "patch", "/auth/me", user, {"phone": "12"}).status_code in (400, 422)
+
+
+def test_tour_progress_is_remembered(client, free_tier):
+    from apps.routers.tests import make_isp
+
+    user, _ = make_isp(free_tier)
+    assert call(client, "get", "/auth/me", user).json()["tour"] == {}
+    assert call(client, "put", "/auth/me/tour", user, {"done": ["start", "routers", "start"]}).status_code == 200
+    tour = call(client, "get", "/auth/me", user).json()["tour"]
+    assert tour["done"] == ["routers", "start"] and tour["seen"]
+    assert call(client, "put", "/auth/me/tour", user, {"done": ["<script>"]}).status_code in (400, 422)
