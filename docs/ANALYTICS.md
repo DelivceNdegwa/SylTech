@@ -71,12 +71,19 @@ Stored as incidents and a per-customer baseline only. Raw readings are never sto
 - **Development**: demo providers send SMS to the test phone (/dev/phone); `seed_demo --sample-data
   <workspace>` fills a real development workspace with tagged sample data.
 
-## Still to do
+## Still to do (order agreed with the client, 2026-11-16)
 
-- A guided tour ("Hi, I'm your system guide"): first-run and "glad to see you again" modes, by section,
-  on desktop and phone, and "Take a tour" in the sidebar.
-- Create-on-the-way: e.g. a package without a speed profile offers "Create a speed" and returns.
-- Platform tickets inbox, and ISP-to-Syltech tickets.
-- Phase 3 (customer device health) needs the per-customer collector.
-- HostPinnacle and Crossgate templates: add them from Platform → SMS once you have their API docs.
+1. Live sessions and customer device health (phase 3): who's online on PPPoE and hotspot, devices,
+   unhealthy and anomalies. Needs the per-customer collector (docs/MONITORING.md).
+2. M-Pesa Paybill / C2B: customers paying to the paybill with an account number, matched to them.
+3. Email notifications, alongside SMS.
+4. Downloadable reports: a CSV download on every table in the ISP dashboard.
+5. More than one package per customer at the same time.
+6. Router location editor on the router page; restyle /find and /guides.
+7. Privacy notice and data-protection text, provided by the client and editable under Platform.
+8. Platform tickets inbox: ISP-to-Syltech tickets, and "Report issue" from a failed SMS test.
+9. Staging and production deployment, plus a backup and restore guide (when a server is ready).
 
+Paused: staff roles with role-based dashboards and a platform tour (Network admin, Tech, Customer
+support, Finance, Super admin). Skipped for now: technician jobs, branches and equipment records.
+Waiting on the client: HostPinnacle and Crossgate SMS API docs.

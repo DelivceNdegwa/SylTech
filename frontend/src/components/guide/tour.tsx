@@ -282,7 +282,11 @@ function StepView({ step, index, total, chapterTitle, onBack, onNext, onClose }:
           setSearching(false);
           const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
           const r = hit.getBoundingClientRect();
-          if (r.top < 70 || r.bottom > window.innerHeight * (window.innerWidth < 640 ? 0.5 : 0.8)) hit.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+          const tall = r.height > window.innerHeight * 0.6; // long lists: show their top, not their middle
+          if (r.top < 70 || r.bottom > window.innerHeight * (window.innerWidth < 640 ? 0.5 : 0.8)) {
+            hit.style.scrollMarginTop = "80px";
+            hit.scrollIntoView({ block: tall ? "start" : "center", behavior: reduce ? "auto" : "smooth" });
+          }
           return;
         }
       }
@@ -302,7 +306,10 @@ function StepView({ step, index, total, chapterTitle, onBack, onNext, onClose }:
       const key = `${r.x}|${r.y}|${r.width}|${r.height}|${window.innerWidth}|${window.innerHeight}`;
       if (key !== last) {
         last = key;
-        setBox({ x: r.x - PAD, y: r.y - PAD, w: r.width + PAD * 2, h: r.height + PAD * 2 });
+        // Clip to the screen, so a list taller than the window is outlined only where it can be seen.
+        const top = Math.max(r.y - PAD, 6);
+        const bottom = Math.min(r.y + r.height + PAD, window.innerHeight - 6);
+        setBox({ x: r.x - PAD, y: top, w: r.width + PAD * 2, h: Math.max(0, bottom - top) });
         setVw(window.innerWidth);
         setVh(window.innerHeight);
       }
