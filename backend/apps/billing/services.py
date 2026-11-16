@@ -1,5 +1,5 @@
 import calendar
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -31,13 +31,30 @@ def _number(isp: ISP, start: date) -> str:
     return f"SYL-{start:%Y-%m}-{n:04d}"
 
 
+def _sms(inv: Invoice) -> tuple[int, Decimal, Decimal]:
+    """SMS parts the ISP sent through Syltech this month (customer messages and broadcasts; alerts to the ISP
+    and tests are free) and Syltech's fee for them. One indexed aggregate."""
+    from django.db.models import Sum
+
+    from apps.sms.models import Message, Pricing
+
+    tz = timezone.get_current_timezone()
+    start = datetime.combine(inv.period_start, time.min, tz)
+    end = datetime.combine(inv.period_end + timedelta(days=1), time.min, tz)
+    units = Message.objects.filter(isp_id=inv.isp_id, status="sent", sent_at__gte=start, sent_at__lt=end,
+                                   purpose__in=["action", "broadcast"]).aggregate(n=Sum("units"))["n"] or 0
+    rate = Pricing.objects.filter(pk=1).values_list("fee_per_unit", flat=True).first() or Decimal(0)
+    return units, rate, (rate * units).quantize(Decimal("0.01"))
+
+
 def _price(inv: Invoice, counts: dict | None = None) -> None:
     counts = counts or tariff.active_counts([inv.isp_id])[inv.isp_id]
     b = tariff.bill(counts)
     inv.pppoe_count, inv.pppoe_fee, inv.pppoe_band = counts["pppoe"], b["pppoe"]["fee"], _band(b["pppoe"]["band"])
     inv.hotspot_count, inv.hotspot_fee = counts["hotspot"], b["hotspot"]["fee"]
     inv.hotspot_band = _band(b["hotspot"]["band"])
-    inv.amount, inv.currency = b["monthly_fee"], b["currency"]
+    inv.sms_units, inv.sms_rate, inv.sms_fee = _sms(inv)  # only priced while accruing and at close
+    inv.amount, inv.currency = b["monthly_fee"] + inv.sms_fee, b["currency"]
 
 
 def current_invoice(isp: ISP, today: date | None = None) -> Invoice:
@@ -63,6 +80,7 @@ def current_invoice(isp: ISP, today: date | None = None) -> Invoice:
         Invoice.objects.filter(pk=inv.pk).update(
             pppoe_count=inv.pppoe_count, pppoe_fee=inv.pppoe_fee, pppoe_band=inv.pppoe_band,
             hotspot_count=inv.hotspot_count, hotspot_fee=inv.hotspot_fee, hotspot_band=inv.hotspot_band,
+            sms_units=inv.sms_units, sms_rate=inv.sms_rate, sms_fee=inv.sms_fee,
             amount=inv.amount, updated_at=timezone.now())
     return inv
 

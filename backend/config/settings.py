@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "apps.audit",
     "apps.notifications",
     "apps.support",
+    "apps.sms",
 ]
 
 MIDDLEWARE = [
@@ -159,6 +160,7 @@ CELERY_TASK_ROUTES = {
     "apps.payments.*": {"queue": "payments"},
     "apps.billing.*": {"queue": "payments"},
     "apps.notifications.*": {"queue": "notify"},
+    "apps.sms.*": {"queue": "notify"},
 }
 CELERY_TIMEZONE = "Africa/Nairobi"
 
@@ -198,6 +200,8 @@ CELERY_BEAT_SCHEDULE = {
                                    "options": {"expires": 55}},
     "routers-prune-incidents": {"task": "apps.routers.prune_incidents", "schedule": crontab(hour=3, minute=40)},
     "notifications-prune": {"task": "apps.notifications.prune", "schedule": crontab(hour=3, minute=50)},
+    "sms-expiry-reminders": {"task": "apps.sms.expiry_reminders", "schedule": crontab(minute=5)},
+    "sms-prune": {"task": "apps.sms.prune", "schedule": crontab(hour=4, minute=10)},
 }
 
 # --- i18n / static ----------------------------------------------------------

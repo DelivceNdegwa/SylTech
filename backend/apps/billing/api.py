@@ -36,6 +36,9 @@ class InvoiceOut(Schema):
     hotspot_count: int
     hotspot_fee: Decimal
     hotspot_band: str
+    sms_units: int = 0
+    sms_rate: Decimal = Decimal(0)
+    sms_fee: Decimal = Decimal(0)
     amount: Decimal
     amount_paid: Decimal
     balance: Decimal

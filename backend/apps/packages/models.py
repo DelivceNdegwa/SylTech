@@ -89,6 +89,7 @@ class Package(TenantModel):
                                     help_text="Router IP pool for customers; empty = router default.")
     is_active = models.BooleanField(default=True, help_text="Inactive packages aren't offered to new buyers.")
     all_routers = models.BooleanField(default=True)
+    allow_broadcasts = models.BooleanField(default=True, help_text="Customers on this package can get broadcasts.")
     routers = models.ManyToManyField(Router, blank=True, related_name="packages")
 
     class Meta:

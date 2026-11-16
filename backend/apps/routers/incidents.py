@@ -136,6 +136,11 @@ def escalate(now=None) -> int:
             notify(inc.isp_id, kind="router_down", severity=level, link=f"/routers/{r.pk}",
                    title=f"{r.name} is down" if not inc.notified else f"{r.name} still down ({human(down_for)})",
                    body=f"{r.site + ': ' if r.site else ''}not answering for {human(down_for)}.{who}")
+            if level == "critical":
+                from apps.sms.services import alert_isp
+
+                alert_isp(inc.isp_id, f"Syltech: {r.name}{' (' + r.site + ')' if r.site else ''} has been down "
+                          f"{human(down_for)}.{who}", dedupe=f"inc:{inc.pk}")
             told += 1
     return told
 

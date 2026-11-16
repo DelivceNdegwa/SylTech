@@ -123,6 +123,15 @@ def fulfil_payment(tx) -> None:
         return
     assign_package(sub, package, source=Subscription.Source.PAYMENT, price=tx.amount, payment=tx)
 
+    def text():  # after the package is saved: tell the customer (if the ISP uses SMS)
+        from apps.payments.services import kes
+        from apps.sms import services as sms
+
+        fresh = Subscriber.objects.select_related("isp", "package").get(pk=sub.pk)
+        sms.send_action(fresh, "payment_received", dedupe=f"pay:{tx.pk}", amount=kes(tx.amount),
+                        receipt=tx.receipt or "")
+    transaction.on_commit(text)
+
 
 # ---- vouchers ------------------------------------------------------------------------------------
 

@@ -32,4 +32,16 @@ def expire_due(batch: int = 2000) -> int:
         online = list(Router.objects.filter(pk__in=ids, status=Router.Status.ONLINE, enabled=True)
                       .values_list("id", flat=True))
         transaction.on_commit(lambda: queue_sync(online))
+        homes = [d[0] for d in due if d[3] == Subscriber.Kind.PPPOE]
+        if homes:
+            transaction.on_commit(lambda: _tell_expired(homes))
     return len(due)
+
+
+def _tell_expired(ids) -> None:
+    """Home customers whose package just ended get the "package ended" SMS (if their ISP uses SMS)."""
+    from apps.sms import services as sms
+
+    for sub in Subscriber.objects.filter(pk__in=ids, isp__addons__sms=True).exclude(phone="").select_related(
+            "isp", "package"):
+        sms.send_action(sub, "expired", dedupe=f"exp:{sub.pk}:{int(sub.expires_at.timestamp())}")

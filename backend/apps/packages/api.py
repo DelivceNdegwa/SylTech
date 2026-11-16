@@ -145,6 +145,7 @@ class PackageIn(Schema):
     address_pool: str = Field(default="", max_length=40, pattern=r"^[A-Za-z0-9_.-]*$")
     is_active: bool = True
     all_routers: bool = True
+    allow_broadcasts: bool = True
     router_ids: list[UUID] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode="after")
@@ -173,6 +174,7 @@ class PackageOut(Schema):
     address_pool: str
     is_active: bool
     all_routers: bool
+    allow_broadcasts: bool
     router_ids: list[UUID]
     created_at: datetime
 
