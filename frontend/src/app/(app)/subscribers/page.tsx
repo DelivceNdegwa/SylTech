@@ -114,7 +114,7 @@ export default function SubscribersPage() {
                   <tr key={s.id} className="transition-colors hover:bg-teal-soft/40">
                     <td className="px-5 py-3.5">
                       <Link href={`/subscribers/${s.id}`} className="font-medium text-ink hover:text-teal">{displayName(s)}</Link>
-                      <div className="font-mono text-xs text-muted">{s.kind === "pppoe" ? "PPPoE" : "Hotspot"} · {login(s)}</div>
+                      <div className="font-mono text-xs text-muted">{s.kind === "pppoe" ? "PPPoE" : "Hotspot"} · {login(s)}{(s.services ?? 1) > 1 && <span className="font-sans"> · {s.services} services</span>}</div>
                     </td>
                     <td className="px-5 py-3.5"><Led color={STATE_LED[s.state]}>{STATE_LABEL[s.state]}</Led></td>
                     <td className="px-5 py-3.5 text-ink-2">{s.package ? <>{s.package.name} <span className="text-muted">· {money(s.package.price)}</span></> : <span className="text-muted">–</span>}</td>

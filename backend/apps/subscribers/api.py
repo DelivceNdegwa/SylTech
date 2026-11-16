@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.utils import timezone
 from ninja import Field, Query, Schema
 from ninja import Router as NinjaRouter
@@ -58,6 +58,7 @@ class SubscriberIn(Schema):
     mac_address: str = Field(default="", max_length=20)
     notes: str = Field(default="", max_length=255)
     package_id: UUID | None = None
+    same_customer_as: UUID | None = None  # another service for the customer who owns this subscriber
 
     _p = field_validator("phone")(classmethod(lambda cls, v: _phone(v)))
     _m = field_validator("mac_address")(classmethod(lambda cls, v: _mac(v)))
@@ -103,6 +104,12 @@ class SubscriberOut(Schema):
     state: str
     is_disabled: bool
     created_at: datetime
+    services: int = 1  # how many services this customer has (more than 1 once grouped)
+
+    @staticmethod
+    def resolve_services(obj) -> int:
+        v = obj.get("services") if isinstance(obj, dict) else getattr(obj, "n_services", None)
+        return v or 1
 
     @staticmethod
     def resolve_state(obj) -> str:
@@ -131,6 +138,8 @@ class SubscriberDetailOut(SubscriberOut):
     sync_error: str
     credit: Decimal = Decimal(0)
     paybill: dict | None = None  # {"number": "123456", "kind": "paybill", "account": "jane.w"} once paybill is on
+    account: dict | None = None  # {"id", "name"} when this service belongs to a customer with several
+    siblings: list[dict] = []  # the customer's other services: {"id", "kind", "login", "package", "state"}
 
 
 class ListQuery(Schema):
@@ -202,6 +211,14 @@ def _detail(sub: Subscriber) -> dict:
         data["sync_state"] = r.package_sync_state if r else "n/a"
         data["sync_error"] = r.package_sync_error if r else ""
     data["credit"] = sub.credit
+    if sub.account_id:
+        others = list(Subscriber.objects.filter(account_id=sub.account_id).exclude(pk=sub.pk)
+                      .select_related("package").order_by("created_at")[:20])
+        data["account"] = {"id": sub.account_id, "name": sub.account.name}
+        data["siblings"] = [{"id": o.pk, "kind": o.kind, "login": o.username or o.mac_address,
+                             "package": o.package.name if o.package else "", "state": o.state(),
+                             "expires_at": o.expires_at} for o in others]
+        data["services"] = len(others) + 1
     from apps.payments import services as payments
 
     cfg = payments.active_config(sub.isp)
@@ -233,7 +250,10 @@ def list_subscribers(request, f: Query[ListQuery]):
         qs = qs.filter(cond)
     total = qs.count() if (f.state or f.q or f.router_id) else counts["total"]
     start = (f.page - 1) * f.page_size
-    items = list(qs.select_related("router", "package").order_by("-created_at")[start:start + f.page_size])
+    services = (Subscriber.objects.filter(account_id=OuterRef("account_id")).order_by().values("account_id")
+                .annotate(n=Count("id")).values("n"))
+    items = list(qs.select_related("router", "package").annotate(n_services=Subquery(services))
+                 .order_by("-created_at")[start:start + f.page_size])
     return {"items": items, "total": total, "page": f.page, "page_size": f.page_size, "counts": counts}
 
 
@@ -244,6 +264,8 @@ def create_subscriber(request, data: SubscriberIn):
     sub = Subscriber(isp=ctx.isp, kind=data.kind, full_name=data.full_name.strip(), phone=data.phone or "",
                      email=data.email.strip(), location=data.location.strip(), router=r,
                      notes=data.notes.strip(), mac_address=data.mac_address or "")
+    if data.same_customer_as:
+        sub.account = _account_for(_get(ctx, data.same_customer_as))
     password = None
     if data.kind == Subscriber.Kind.PPPOE:
         if r is None:
@@ -262,6 +284,34 @@ def create_subscriber(request, data: SubscriberIn):
     if package:
         services.assign_package(sub, package, user=request.auth, request=request)
     return 201, _detail(_get(ctx, sub.pk))
+
+
+def _account_for(owner: Subscriber):
+    """The customer account `owner` belongs to, created from their details the first time."""
+    from .models import CustomerAccount
+
+    if owner.account_id is None:
+        owner.account = CustomerAccount.objects.create(isp_id=owner.isp_id, name=owner.full_name, phone=owner.phone,
+                                                       email=owner.email)
+        Subscriber.objects.filter(pk=owner.pk).update(account=owner.account)
+    return owner.account
+
+
+@router.post("/{sub_id}/separate", response=SubscriberDetailOut)
+def separate(request, sub_id: UUID):
+    """Take this service out of the customer's group (e.g. it was linked to the wrong person)."""
+    from .models import CustomerAccount
+
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    sub = _get(ctx, sub_id)
+    account_id = sub.account_id
+    if account_id:
+        Subscriber.objects.filter(pk=sub.pk).update(account=None)
+        left = Subscriber.objects.filter(account_id=account_id)
+        if left.count() <= 1:  # a group of one is no group
+            left.update(account=None)
+            CustomerAccount.objects.filter(pk=account_id).delete()
+    return _detail(_get(ctx, sub.pk))
 
 
 @router.get("/{sub_id}", response=SubscriberDetailOut)

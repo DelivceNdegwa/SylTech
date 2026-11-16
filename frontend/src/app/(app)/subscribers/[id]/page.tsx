@@ -47,6 +47,7 @@ function Detail({ id }: { id: string }) {
         </div>
         <div className="flex flex-col gap-4">
           <SubscriberLive id={s.id} />
+          <Services s={s} canEdit={canEdit} onChange={changed} />
           {s.kind === "pppoe" && <Credentials s={s} canEdit={canEdit} autoShow={isNew} />}
           <Details s={s} canEdit={canEdit} onChange={changed} />
           <RouterStatus s={s} />
@@ -395,6 +396,46 @@ function Danger({ s, onChange, canDelete }: { s: SubscriberDetail; onChange: (d:
       ) : (
         <button onClick={() => setConfirm(true)} className="self-start text-sm text-danger-ink hover:text-led-red">Delete subscriber</button>
       ))}
+    </section>
+  );
+}
+
+/** One customer, several services (home + shop, PPPoE + a hotspot phone): each with its own package. */
+function Services({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boolean; onChange: (d: SubscriberDetail) => void }) {
+  const [busy, setBusy] = useState(false);
+  const owner = s.account?.name || s.full_name || "this customer";
+  return (
+    <section className="panel px-5 py-4" aria-label="Services">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="font-medium">{s.siblings.length ? `${owner.split(" ")[0]}’s services` : "Services"}</h2>
+        {s.siblings.length > 0 && <span className="text-xs text-muted">{s.siblings.length + 1} in all</span>}
+      </div>
+      {s.siblings.length > 0 ? (
+        <ul className="mt-2 divide-y divide-line">
+          {s.siblings.map((o) => (
+            <li key={o.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+              <Link href={`/subscribers/${o.id}`} className="min-w-0 hover:underline">
+                <span className="block truncate text-ink">{o.kind === "pppoe" ? o.login : `Hotspot · ${o.login}`}</span>
+                <span className="block truncate text-xs text-muted">{o.package || "No package"}</span>
+              </Link>
+              <Led color={STATE_LED[o.state]}>{STATE_LABEL[o.state]}</Led>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-sm text-ink-2">A second line (a shop, another house) or a phone on your hotspot can belong to the same customer, each with its own package.</p>
+      )}
+      {canEdit && (
+        <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1">
+          <Link href={`/subscribers/new?for=${s.id}`} className="text-sm text-ink underline underline-offset-4">+ Add another service for {owner.split(" ")[0]}</Link>
+          {s.account && (
+            <button disabled={busy} className="text-sm text-ink-2 underline underline-offset-4 hover:text-ink disabled:opacity-50"
+              onClick={async () => { setBusy(true); try { onChange(await api<SubscriberDetail>(`/subscribers/${s.id}/separate`, { method: "POST" })); } finally { setBusy(false); } }}>
+              Separate this one
+            </button>
+          )}
+        </div>
+      )}
     </section>
   );
 }

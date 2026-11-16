@@ -16,11 +16,15 @@ export type Subscriber = {
   state: SubState;
   is_disabled: boolean;
   created_at: string;
+  services?: number;
 };
+export type Sibling = { id: string; kind: "pppoe" | "hotspot"; login: string; package: string; state: SubState; expires_at: string | null };
 export type Period = { package_name: string; price: string; starts_at: string; expires_at: string; source: string; created_by: string };
 export type SubscriberDetail = Subscriber & {
   history: Period[]; sync_state: string; sync_error: string; credit: string;
   paybill: { number: string; kind: "paybill" | "till"; account: string } | null;
+  account: { id: string; name: string } | null;
+  siblings: Sibling[];
 };
 export type SubscriberPage = {
   items: Subscriber[];

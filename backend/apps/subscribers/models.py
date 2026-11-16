@@ -21,6 +21,20 @@ def normalize_mac(raw: str) -> str | None:
     return ":".join(m.groups()) if m else None
 
 
+class CustomerAccount(TenantModel):
+    """One person or business with more than one service: e.g. home internet and a shop line, or a PPPoE line
+    and a hotspot phone. Each service (Subscriber) keeps its own login, package, expiry and router; the account
+    only groups them under one name. Created when a second service is added for someone."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    name = models.CharField(max_length=120, blank=True)
+    phone = models.CharField(max_length=12, blank=True)
+    email = models.EmailField(blank=True)
+
+    def __str__(self) -> str:
+        return self.name or self.phone or str(self.pk)
+
+
 class Subscriber(TenantModel):
     """Someone who buys internet from the ISP: a PPPoE account or a hotspot device (by MAC)."""
 
@@ -47,6 +61,8 @@ class Subscriber(TenantModel):
     package = models.ForeignKey(Package, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     expires_at = models.DateTimeField(null=True, blank=True)
     is_disabled = models.BooleanField(default=False, help_text="Switched off by the ISP regardless of expiry.")
+    account = models.ForeignKey(CustomerAccount, null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="services", help_text="Groups several services of one customer.")
     credit = models.DecimalField(max_digits=12, decimal_places=2, default=0,
                                  help_text="Paybill money not yet used for a package (part payments, extra paid).")
     expired_handled_at = models.DateTimeField(null=True, blank=True,

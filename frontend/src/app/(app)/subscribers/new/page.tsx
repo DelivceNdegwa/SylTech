@@ -34,6 +34,19 @@ export default function NewSubscriberPage() {
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  // "Add another service for Jane": start from her details and link the new service to her.
+  const [forSub, setForSub] = useState<SubscriberDetail | null>(null);
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("for");
+    if (!id) return;
+    api<SubscriberDetail>(`/subscribers/${id}`).then((o) => {
+      setForSub(o);
+      setName((n) => n || o.account?.name || o.full_name);
+      setPhone((p) => p || (o.phone ? `0${o.phone.slice(3)}` : ""));
+      setLocation((l) => l || o.location);
+    }).catch(() => {});
+  }, []);
+
   // Back from adding a router or package for this customer: restore the form and pick the new one.
   useEffect(() => {
     const back = takeReturn<Draft>();
@@ -59,7 +72,8 @@ export default function NewSubscriberPage() {
     setErrors({});
     setFormError("");
     setSaving(true);
-    const body: Record<string, unknown> = { kind, full_name: name, phone, location, router_id: routerId || null, package_id: packageId || null };
+    const body: Record<string, unknown> = { kind, full_name: name, phone, location, router_id: routerId || null, package_id: packageId || null,
+      same_customer_as: forSub?.id ?? null };
     if (kind === "pppoe") Object.assign(body, { username: shownUsername, password, mac_address: mac });
     else body.mac_address = mac;
     try {
@@ -81,7 +95,10 @@ export default function NewSubscriberPage() {
   return (
     <div className="max-w-3xl">
       <Link href="/subscribers" className="mb-6 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink"><ArrowLeft size={15} /> Subscribers</Link>
-      <PageHeader title="Add a subscriber" description="Syltech creates their login on your router. Give them a package now (e.g. paid in cash) or later." />
+      <PageHeader title={forSub ? `Another service for ${(forSub.account?.name || forSub.full_name || "this customer").split(" ")[0]}` : "Add a subscriber"}
+        description={forSub
+          ? "A second line or a hotspot device for the same customer. It gets its own login, package and expiry, and shows under their services."
+          : "Syltech creates their login on your router. Give them a package now (e.g. paid in cash) or later."} />
       <form onSubmit={submit} className="panel flex flex-col gap-6 px-6 py-6" noValidate>
         {formError && <Alert>{formError}</Alert>}
         <Segmented label="Type" value={kind} onChange={(k) => { setKind(k); setPackageId(""); setRouterId(""); }}

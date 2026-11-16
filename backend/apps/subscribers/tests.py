@@ -439,3 +439,32 @@ def test_isps_near_a_location(client, setup):
     assert len(near[0]["sites"]) == 1  # Mombasa is out of range
     assert client.get("/api/v1/portal/near?lat=51.5&lng=0.1").json() == []  # outside Kenya
     del far
+
+
+# ---- one customer, several services -------------------------------------------------------------------
+
+@pytest.mark.django_db
+def test_a_customer_can_have_several_services(client, setup):
+    user, isp, r, home, hour = setup
+    first = call(client, "post", "/subscribers", user, pppoe(r, home)).json()
+    second = call(client, "post", "/subscribers", user, {
+        "kind": "pppoe", "full_name": "Jane Wanjiku", "phone": "0712 345 678", "router_id": str(r.pk),
+        "username": "jane.shop", "package_id": str(home.pk), "same_customer_as": first["id"]})
+    assert second.status_code == 201, second.content
+    phone = call(client, "post", "/subscribers", user, {
+        "kind": "hotspot", "mac_address": "02:11:22:33:44:55", "package_id": str(hour.pk), "same_customer_as": first["id"]})
+    assert phone.status_code == 201
+    d = call(client, "get", f"/subscribers/{first['id']}", user).json()
+    assert d["services"] == 3 and {s["login"] for s in d["siblings"]} == {"jane.shop", "02:11:22:33:44:55"}
+    assert d["account"]["name"] == "Jane Wanjiku"
+    page = call(client, "get", "/subscribers?q=jane", user).json()
+    assert {i["services"] for i in page["items"]} == {3}
+    # each keeps its own package and expiry
+    assert Subscriber.objects.get(pk=second.json()["id"]).package_id == home.pk
+    assert Subscriber.objects.get(pk=phone.json()["id"]).package_id == hour.pk
+    # separating: the group shrinks; a group of one disappears
+    call(client, "post", f"/subscribers/{phone.json()['id']}/separate", user)
+    assert call(client, "get", f"/subscribers/{first['id']}", user).json()["services"] == 2
+    call(client, "post", f"/subscribers/{second.json()['id']}/separate", user)
+    last = call(client, "get", f"/subscribers/{first['id']}", user).json()
+    assert last["services"] == 1 and last["account"] is None
