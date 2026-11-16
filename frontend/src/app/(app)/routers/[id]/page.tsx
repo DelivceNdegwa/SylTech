@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, KeyRound, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, KeyRound, Power, RefreshCw, Trash2 } from "lucide-react";
 
 import { Sparkline } from "@/components/sparkline";
 import { Crops, Readout, TileHead } from "@/components/telemetry";
 import { CLIENT_KINDS, RouterScene, type TunnelStage } from "@/components/three/router-scene";
-import { Alert, Button, cx, Led, Spinner } from "@/components/ui";
+import { DailyBars, HourBars, IncidentLog } from "@/components/reliability";
+import { Alert, Button, cx, Led, Segmented, Spinner } from "@/components/ui";
+import { dur, pctText, type Reliability } from "@/lib/analytics";
 import { api, ApiError } from "@/lib/api";
 import {
   bytes,
@@ -33,7 +35,7 @@ export default function RouterDetailPage() {
   const { data: r, error, refresh, setData } = usePoll(() => api<RouterDetail>(`/routers/${id}`), fast ? 2000 : 10000, [id], `router:${id}`);
 
   useEffect(() => {
-    if (r) setFast(r.status !== "online");
+    if (r) setFast(r.enabled && r.status !== "online");
   }, [r]);
 
   if (error instanceof ApiError && error.status === 404) {
@@ -62,7 +64,11 @@ export default function RouterDetailPage() {
             {r.site && <span>{r.site}</span>}
             <span>{MODE_LABEL[r.mode]}</span>
             <span className="tabular-nums">TUNNEL {r.vpn_ip ?? r.host}</span>
+            {r.enabled && r.down_since && <span className="text-danger-ink">DOWN {dur((Date.now() - new Date(r.down_since).getTime()) / 1000).toUpperCase()}</span>}
           </div>
+          {!r.enabled && (
+            <p className="mt-2 text-sm text-warn-ink">Switched off: Syltech isn&rsquo;t checking this router, recording downtime or sending alerts for it, and it&rsquo;s hidden from the dashboard and the public map.</p>
+          )}
         </div>
         <Actions r={r} onChange={(next) => (next ? setData(next) : refresh())} />
       </header>
@@ -188,6 +194,8 @@ function Connected({ r }: { r: RouterDetail }) {
           </section>
         </div>
       </div>
+
+      <RouterReliability id={r.id} />
 
       {/* trends */}
       <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4">
@@ -353,7 +361,7 @@ function Actions({ r, onChange }: { r: RouterDetail; onChange: (next?: RouterDet
   const router = useRouter();
   const { reload, isp } = useSession();
   const [busy, setBusy] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<"rotate" | "delete" | null>(null);
+  const [confirm, setConfirm] = useState<"rotate" | "delete" | "disable" | null>(null);
   const [err, setErr] = useState("");
   const canAdmin = isp && ["owner", "admin"].includes(isp.role);
 
@@ -368,6 +376,19 @@ function Actions({ r, onChange }: { r: RouterDetail; onChange: (next?: RouterDet
       setBusy(null);
       setConfirm(null);
     }
+  }
+
+  if (confirm === "disable") {
+    return (
+      <div className="panel flex flex-wrap items-center gap-3 px-4 py-3" role="alertdialog" aria-label="Confirm">
+        <p className="max-w-sm text-sm text-ink">Switch {r.name} off? Use this for a router you no longer use: no health checks, downtime records or alerts, and it leaves the dashboard and the public map. Its settings and history stay.</p>
+        <Button variant="ghost" className="h-9" onClick={() => setConfirm(null)}>Cancel</Button>
+        <Button className="h-9" loading={busy === "disable"}
+          onClick={() => run("disable", async () => onChange(await api<RouterDetail>(`/routers/${r.id}`, { method: "PATCH", body: { enabled: false } })))}>
+          Switch off
+        </Button>
+      </div>
+    );
   }
 
   if (confirm) {
@@ -405,10 +426,64 @@ function Actions({ r, onChange }: { r: RouterDetail; onChange: (next?: RouterDet
       </Button>
       {canAdmin && (
         <>
+          {r.enabled ? (
+            <Button variant="secondary" className="h-9" onClick={() => setConfirm("disable")}><Power size={15} /> Switch off</Button>
+          ) : (
+            <Button className="h-9" loading={busy === "enable"}
+              onClick={() => run("enable", async () => onChange(await api<RouterDetail>(`/routers/${r.id}`, { method: "PATCH", body: { enabled: true } })))}>
+              <Power size={15} /> Switch on
+            </Button>
+          )}
           <Button variant="secondary" className="h-9" onClick={() => setConfirm("rotate")}><KeyRound size={15} /> Replace credentials</Button>
           <Button variant="danger" className="h-9" onClick={() => setConfirm("delete")}><Trash2 size={15} /> Remove</Button>
         </>
       )}
     </div>
+  );
+}
+
+
+/* =============================================================================================== */
+/* Reliability: availability and outages from the downtime log                                     */
+/* =============================================================================================== */
+
+function RouterReliability({ id }: { id: string }) {
+  const [days, setDays] = useState<"7" | "30" | "90">("30");
+  const { data } = usePoll(() => api<Reliability>(`/routers/${id}/reliability?days=${days}`), 60_000, [id, days], `rel:${id}:${days}`);
+  const facts: [string, string][] = data ? [
+    ["Outages", String(data.outages)],
+    ["Time down", data.down_s ? dur(data.down_s) : "none"],
+    ["Longest", data.longest_s ? dur(data.longest_s) : "—"],
+    ["Typical recovery", data.outages ? dur(data.mttr_s) : "—"],
+  ] : [];
+  return (
+    <section className="panel px-5 py-5" aria-labelledby="rel-h">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <TileHead id="rel-h" title="Reliability" note="from recorded outages" />
+        <Segmented label="Period" value={days} onChange={setDays} options={[{ value: "7", label: "7 d" }, { value: "30", label: "30 d" }, { value: "90", label: "90 d" }]} />
+      </div>
+      <div className="mt-4 grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div>
+          <Readout value={pctText(data?.availability ?? null)} unit="available" />
+          <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 font-mono text-[0.72rem]">
+            {facts.map(([k, v]) => (
+              <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd className="text-right text-ink">{v}</dd></div>
+            ))}
+          </dl>
+        </div>
+        <div>
+          <p className="mb-2 font-mono text-[0.68rem] text-muted">DOWNTIME BY DAY</p>
+          {data ? <DailyBars days={data.daily} /> : <div className="h-16 animate-pulse rounded bg-surface-2" />}
+        </div>
+        <div>
+          <p className="mb-2 font-mono text-[0.68rem] text-muted">WHEN OUTAGES START</p>
+          {data ? <HourBars hours={data.hours} /> : <div className="h-12 animate-pulse rounded bg-surface-2" />}
+        </div>
+      </div>
+      <details className="mt-5 border-t border-line pt-4">
+        <summary className="cursor-pointer list-none font-mono text-xs text-ink-2 hover:text-ink">DOWNTIME LOG</summary>
+        <div className="mt-3"><IncidentLog routerId={id} showRouter={false} /></div>
+      </details>
+    </section>
   );
 }

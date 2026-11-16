@@ -3,17 +3,19 @@
 import { useEffect, useState } from "react";
 
 /**
- * Light and dark for the public site. The choice lives on <html data-theme> (set before first paint
- * by the script in app/layout.tsx, so there is no flash), and in localStorage once the visitor picks.
- * Until they pick, it follows their device.
+ * Light, dusk and dark. The choice lives on <html data-theme> (set before first paint by the script in
+ * app/layout.tsx, so there is no flash), and in localStorage once the visitor picks. Until they pick, it
+ * follows their device. Dusk is a softer, friendlier dark for the dashboard; the public site shows its
+ * light look for it.
  */
-export type Theme = "light" | "dark";
+export type Theme = "light" | "dusk" | "dark";
 export const THEME_KEY = "syltech-theme";
 
-export const THEME_SCRIPT = `try{var t=localStorage.getItem("${THEME_KEY}");if(t!=="light"&&t!=="dark")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}`;
+export const THEME_SCRIPT = `try{var t=localStorage.getItem("${THEME_KEY}");if(t!=="light"&&t!=="dark"&&t!=="dusk")t=matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.theme=t}catch(e){}`;
 
 export function currentTheme(): Theme {
-  return typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  const t = typeof document !== "undefined" ? document.documentElement.dataset.theme : "";
+  return t === "dark" || t === "dusk" ? t : "light";
 }
 
 export function useTheme(): [Theme, (t: Theme) => void] {

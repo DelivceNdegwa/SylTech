@@ -44,7 +44,14 @@ function Join() {
   const [providers, setProviders] = useState<Provider[] | null>(null);
   const [err, setErr] = useState("");
   const [mac, fresh] = useDevice();
+  const want = useSearchParams().get("join");
   useEffect(() => { dev<Provider[]>("providers").then(setProviders).catch((e) => setErr(e.message)); }, []);
+  // "Sign in on this phone" from a demo provider's page: join its Wi-Fi straight away, as a real hotspot would
+  useEffect(() => {
+    const p = want && mac ? providers?.find((x) => x.slug === want) : undefined;
+    if (p) join(p);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [want, mac, providers]);
 
   function join(p: Provider) {
     const here = window.location.origin;

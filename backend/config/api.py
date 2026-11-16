@@ -9,8 +9,10 @@ from apps.content import api as content_api
 from apps.core.api import router as core_router
 from apps.core.errors import ApiError
 from apps.core.renderers import ORJSONRenderer
+from apps.notifications.api import router as notifications_router
 from apps.packages.api import router as packages_router
 from apps.payments import api as payments_api
+from apps.routers.analytics_api import router as analytics_router
 from apps.routers.api import router as routers_router
 from apps.security.api import router as security_router
 from apps.subscribers.api import router as subscribers_router
@@ -44,6 +46,8 @@ api.add_router("/isp/billing", billing_api.isp_router)
 api.add_router("/platform/billing", billing_api.platform_router)
 api.add_router("/site", content_api.public_router)
 api.add_router("/platform/content", content_api.platform_router)
+api.add_router("/analytics", analytics_router)
+api.add_router("/notifications", notifications_router)
 
 if settings.DEBUG:  # stand-ins for routers and phones, for trying the customer journey locally
     from apps.core.demo_api import router as dev_router

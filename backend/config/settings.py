@@ -44,6 +44,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.content",
     "apps.audit",
+    "apps.notifications",
 ]
 
 MIDDLEWARE = [
@@ -150,6 +151,8 @@ CELERY_RESULT_EXPIRES = 3600
 # Separate queues so a slow/offline router never delays payment processing.
 CELERY_TASK_ROUTES = {
     # Anything that talks to routers runs only in the router-gateway container (inside the tunnel).
+    "apps.routers.escalate_incidents": {"queue": "default"},  # database only: keep off the router worker
+    "apps.routers.prune_incidents": {"queue": "default"},
     "apps.routers.*": {"queue": "router"},
     "apps.packages.sync_router": {"queue": "router"},
     "apps.payments.*": {"queue": "payments"},
@@ -190,6 +193,10 @@ CELERY_BEAT_SCHEDULE = {
     "payments-retry-fulfilment": {"task": "apps.payments.retry_fulfilment", "schedule": crontab(minute="*/3")},
     "billing-roll-invoices": {"task": "apps.billing.roll_invoices", "schedule": crontab(minute=10)},
     "routers-prune-samples": {"task": "apps.routers.prune_samples", "schedule": crontab(minute=17)},
+    "routers-escalate-incidents": {"task": "apps.routers.escalate_incidents", "schedule": 60.0,
+                                   "options": {"expires": 55}},
+    "routers-prune-incidents": {"task": "apps.routers.prune_incidents", "schedule": crontab(hour=3, minute=40)},
+    "notifications-prune": {"task": "apps.notifications.prune", "schedule": crontab(hour=3, minute=50)},
 }
 
 # --- i18n / static ----------------------------------------------------------

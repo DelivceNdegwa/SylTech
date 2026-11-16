@@ -42,6 +42,18 @@ The router fills in `$(mac)`, `$(ip)`, `$(link-login-only)` and `$(link-orig-esc
 portal sends the device back to `link-login-only` with its MAC as the username, which signs it in, and
 then on to the page it originally asked for.
 
+## 3b. Let customers start from the website
+
+Give the hotspot the name every Syltech hotspot uses, so a phone already on this Wi-Fi can open the
+sign-in from the Syltech website ("Sign in on this phone" on the provider's page) instead of waiting
+for the sign-in pop-up:
+
+```
+/ip hotspot profile set [find] dns-name=login.wifi
+```
+
+The router answers `login.wifi` only inside its own Wi-Fi, so the same link works for every ISP.
+
 ## 4. Check
 
 1. Join the Wi-Fi with a phone: the Syltech portal should open with the ISP's hotspot packages.

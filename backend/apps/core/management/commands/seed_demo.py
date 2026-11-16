@@ -10,8 +10,10 @@ backend/.demo-accounts.json (git-ignored), not printed.
 """
 
 import json
+import random
 import secrets
 import time
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -93,9 +95,34 @@ class Command(BaseCommand):
         owners = [i.owner_id for i in isps]
         for isp in isps:
             self._wipe(isp)
-        User.objects.filter(pk__in=owners, email__endswith=".demo.syltech.test").delete()
+        User.objects.filter(pk__in=owners, email__endswith=".demo.example.com").delete()
         OUT.unlink(missing_ok=True)
         self.stdout.write(self.style.SUCCESS(f"Removed {len(isps)} demo providers."))
+
+    def _history(self, r, rng, flaky=False):
+        """A believable 90 days of outages: mostly short evening blips (power), now and then a long one.
+        The last router of "Eastlands Air" is down right now, so the dashboard has something urgent."""
+        from datetime import timedelta
+
+        from apps.routers.models import Router, RouterIncident
+
+        now = timezone.now()
+        rows = []
+        for _ in range(rng.randint(4, 9) * (3 if flaky else 1)):
+            start = now - timedelta(days=rng.uniform(0.5, 89))
+            start = start.replace(hour=rng.choice([6, 7, 18, 19, 19, 20, 21, 2, 13]), minute=rng.randint(0, 59))
+            if start >= now - timedelta(hours=2):
+                continue
+            mins = rng.choice([2, 4, 6, 9, 14, 22, 35, 50, 95, 240]) if rng.random() < 0.9 else rng.randint(300, 900)
+            sev = "critical" if mins >= 60 else "high" if mins >= 15 else "low"
+            rows.append(RouterIncident(isp_id=r.isp_id, router=r, cause="offline", started_at=start,
+                                       ended_at=start + timedelta(minutes=mins), customers=rng.randint(0, 40),
+                                       severity=sev, notified=sev if mins >= 3 else ""))
+        RouterIncident.objects.bulk_create(rows)
+        if flaky and r.isp.slug == "demo-eastlands-air":
+            Router.objects.filter(pk=r.pk).update(status=Router.Status.OFFLINE)
+            RouterIncident.objects.create(isp_id=r.isp_id, router=r, cause="offline", customers=34,
+                                          started_at=now - timedelta(minutes=25))
 
     def _wipe(self, isp):
         """Delete a demo ISP's rows. Order matters: several relations PROTECT their targets."""
@@ -130,7 +157,7 @@ class Command(BaseCommand):
 
         slug = demo.PREFIX + name.lower().replace(" ", "-").replace("é", "e").replace("--", "-")
         slug = "".join(c for c in slug if c.isalnum() or c == "-")
-        email = f"owner@{slug.removeprefix(demo.PREFIX)}.demo.syltech.test"
+        email = f"owner@{slug.removeprefix(demo.PREFIX)}.demo.example.com"
         password = secrets.token_urlsafe(12)
         now = timezone.now()
         old = ISP.objects.filter(slug=slug).first()
@@ -175,9 +202,11 @@ class Command(BaseCommand):
                            stats={"sampled_at": time.time(), "clients": {"hotspot": 0, "pppoe": 0, "dhcp": 0,
                                   "wireless": 0, "total": 0}, "connections": 0, "rx_bps": 0, "tx_bps": 0,
                                   "errors_total": 0, "errors_delta": 0, "tunnel_errors_delta": 0, "interfaces": []},
-                           packages_synced_at=now, packages_changed_at=now)
+                           packages_synced_at=now, packages_changed_at=now,
+                           first_online_at=now - timedelta(days=120), last_seen_at=now)
                 r.api_password = new_api_password()
                 r.save()
+                self._history(r, rng=random.Random(f"{slug}-{i}"), flaky=(i == len(sites) - 1))
 
         # simulated M-Pesa: the keys are placeholders; prompts never leave this machine (apps.core.demo)
         payments.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},

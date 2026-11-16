@@ -36,7 +36,8 @@ def changed(sub: Subscriber, extra_router_ids=()) -> None:
     if not ids:
         return
     Router.objects.filter(pk__in=ids).update(packages_changed_at=timezone.now())
-    online = list(Router.objects.filter(pk__in=ids, status=Router.Status.ONLINE).values_list("id", flat=True))
+    online = list(Router.objects.filter(pk__in=ids, status=Router.Status.ONLINE, enabled=True)
+                  .values_list("id", flat=True))
     if online:
         transaction.on_commit(lambda: queue_sync(online))
 
@@ -106,7 +107,7 @@ def delete(sub: Subscriber, request=None) -> None:
         sub.delete()
         if router_ids:
             Router.objects.filter(pk__in=router_ids).update(packages_changed_at=timezone.now())
-            online = list(Router.objects.filter(pk__in=router_ids, status=Router.Status.ONLINE)
+            online = list(Router.objects.filter(pk__in=router_ids, status=Router.Status.ONLINE, enabled=True)
                           .values_list("id", flat=True))
             transaction.on_commit(lambda: queue_sync(online))
 

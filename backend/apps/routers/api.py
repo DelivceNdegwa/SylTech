@@ -2,7 +2,7 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from django.conf import settings
-from django.db.models import Count, Q
+from django.db.models import Count, OuterRef, Q, Subquery
 from django.utils import timezone
 from ninja import Field, Query, Schema
 from ninja import Router as NinjaRouter
@@ -11,7 +11,7 @@ from apps.accounts.auth import get_tenant, jwt_auth
 from apps.core.errors import NotFound
 
 from . import script, services, tasks
-from .models import Router, RouterEvent, RouterSample
+from .models import Router, RouterEvent, RouterIncident, RouterSample
 
 router = NinjaRouter(tags=["routers"], auth=jwt_auth)
 
@@ -38,6 +38,7 @@ class RouterPatch(Schema):
     latitude: float | None = Field(default=None, ge=-5.5, le=5.5)    # Kenya and a margin
     longitude: float | None = Field(default=None, ge=33.5, le=42.5)
     reach_km: float | None = Field(default=None, ge=0.2, le=30)
+    enabled: bool | None = None
 
 
 class RouterOut(Schema):
@@ -50,6 +51,8 @@ class RouterOut(Schema):
     mode: str
     status: str
     connection: str
+    enabled: bool
+    down_since: datetime | None = None
     vpn_ip: str | None
     host: str
     identity: str
@@ -83,6 +86,7 @@ class RouterDetailOut(RouterOut):
 
 class RouterListQuery(Schema):
     status: Router.Status | None = None
+    enabled: bool | None = None
     q: str | None = None
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=50, ge=1, le=MAX_PAGE_SIZE)
@@ -119,11 +123,16 @@ def _get(request, router_id: UUID, roles=None) -> Router:
 def list_routers(request, filters: Query[RouterListQuery]):
     ctx = get_tenant(request)
     base = Router.objects.filter(isp=ctx.isp)
+    on = Q(enabled=True)
     counts = base.aggregate(
-        total=Count("id"),
-        **{s: Count("id", filter=Q(status=s)) for s in Router.Status.values},
+        total=Count("id", filter=on),
+        disabled=Count("id", filter=Q(enabled=False)),
+        **{s: Count("id", filter=on & Q(status=s)) for s in Router.Status.values},
     )
-    qs = base
+    qs = base.annotate(down_since=Subquery(RouterIncident.objects.filter(router=OuterRef("pk"), ended_at__isnull=True)
+                                           .values("started_at")[:1]))
+    if filters.enabled is not None:
+        qs = qs.filter(enabled=filters.enabled)
     if filters.status:
         qs = qs.filter(status=filters.status)
     if filters.q:
@@ -146,6 +155,8 @@ def create_router(request, data: RouterIn):
 
 
 def _detail(obj: Router) -> dict:
+    obj.down_since = (RouterIncident.objects.filter(router=obj, ended_at__isnull=True)
+                      .values_list("started_at", flat=True).first())
     data = RouterOut.from_orm(obj).dict()
     data["events"] = list(RouterEvent.objects.filter(router=obj).order_by("-created_at")[:20])
     return data
@@ -160,9 +171,14 @@ def get_router(request, router_id: UUID):
 def update_router(request, router_id: UUID, data: RouterPatch):
     obj = _get(request, router_id, roles=WRITE_ROLES)
     changes = data.dict(exclude_unset=True)
+    if "enabled" in changes:
+        enabled = changes.pop("enabled")
+        if enabled is not None:
+            services.set_enabled(obj, enabled, request=request)
     for field, value in changes.items():
         setattr(obj, field, value.strip() if isinstance(value, str) else value)
-    obj.save()
+    if changes:
+        obj.save(update_fields=[*changes.keys(), "updated_at"])
     if changes.keys() & {"latitude", "longitude", "reach_km"}:
         from apps.subscribers.portal_api import forget_near
 
@@ -227,3 +243,21 @@ def samples(request, router_id: UUID, hours: int = Query(6, ge=1, le=48)):
         step = len(rows) / MAX_POINTS
         rows = [rows[int(i * step)] for i in range(MAX_POINTS - 1)] + [rows[-1]]
     return rows
+
+
+@router.get("/{router_id}/reliability")
+def reliability(request, router_id: UUID, days: int = Query(30, ge=1, le=90)):
+    """Availability, outages and when they happen, for one router (cached a minute; see analytics_api)."""
+    from django.core.cache import cache
+
+    from . import incidents
+    from .analytics_api import reliability_for
+
+    obj = _get(request, router_id)
+    days = min((7, 30, 90), key=lambda d: abs(d - days))
+    key = f"avail:r:{obj.pk}:{incidents.version(obj.isp_id)}:{days}"
+    data = cache.get(key)
+    if data is None:
+        data = reliability_for(obj, days)
+        cache.set(key, data, 60)
+    return data

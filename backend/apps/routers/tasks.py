@@ -79,7 +79,7 @@ def poll_handshakes() -> None:
         return
     states = wireguard.peer_states()
     now = timezone.now()
-    routers = Router.objects.filter(connection=Router.Connection.VPN).only(
+    routers = Router.objects.filter(connection=Router.Connection.VPN, enabled=True).only(
         "id", "status", "wg_public_key", "last_handshake_at", "wg_endpoint", "name")
     for router in routers:
         state = states.get(router.wg_public_key)
@@ -152,7 +152,7 @@ def verify_router(router_id: str) -> str:
 @shared_task(name="apps.routers.refresh_health")
 def refresh_health() -> int:
     """Every minute: refresh CPU/memory/uptime for routers that are up. Fans out one task each."""
-    ids = list(Router.objects.filter(status__in=[Router.Status.ONLINE, Router.Status.CONNECTING])
+    ids = list(Router.objects.filter(status__in=[Router.Status.ONLINE, Router.Status.CONNECTING], enabled=True)
                .values_list("id", flat=True))
     for rid in ids:
         verify_router.delay(str(rid))
@@ -172,3 +172,25 @@ def prune_samples(batch: int = 5000) -> int:
         if not ids:
             return removed
         removed += RouterSample.objects.filter(id__in=ids).delete()[0]
+
+
+@shared_task(name="apps.routers.escalate_incidents")
+def escalate_incidents() -> int:
+    """Every minute: raise the urgency of ongoing outages and alert the ISP (see incidents.py)."""
+    from . import incidents
+
+    return incidents.escalate()
+
+
+@shared_task(name="apps.routers.prune_incidents")
+def prune_incidents(batch: int = 5000) -> int:
+    """Daily: drop outage records older than ~13 months (enough for a year-on-year view)."""
+    from .incidents import KEEP
+    from .models import RouterIncident
+
+    cutoff, done = timezone.now() - KEEP, 0
+    while True:
+        ids = list(RouterIncident.objects.filter(ended_at__lt=cutoff).values_list("id", flat=True)[:batch])
+        if not ids:
+            return done
+        done += RouterIncident.objects.filter(id__in=ids).delete()[0]

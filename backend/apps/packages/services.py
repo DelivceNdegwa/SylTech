@@ -39,7 +39,7 @@ def packages_changed(isp_id) -> None:
     slug = ISP.objects.filter(pk=isp_id).values_list("slug", flat=True).first()
     if slug:
         transaction.on_commit(lambda: forget_portal(slug))
-    online = list(Router.objects.filter(isp_id=isp_id, status=Router.Status.ONLINE)
+    online = list(Router.objects.filter(isp_id=isp_id, status=Router.Status.ONLINE, enabled=True)
                   .values_list("id", flat=True))
     if online:
         transaction.on_commit(lambda: queue_sync(online))

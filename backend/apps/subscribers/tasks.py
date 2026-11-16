@@ -29,6 +29,7 @@ def expire_due(batch: int = 2000) -> int:
             isp_id__in=isps_all_hotspot, mode__in=[Router.Mode.HOTSPOT, Router.Mode.BOTH])
         ids = list(routers.values_list("id", flat=True).distinct())
         Router.objects.filter(pk__in=ids).update(packages_changed_at=now)
-        online = list(Router.objects.filter(pk__in=ids, status=Router.Status.ONLINE).values_list("id", flat=True))
+        online = list(Router.objects.filter(pk__in=ids, status=Router.Status.ONLINE, enabled=True)
+                      .values_list("id", flat=True))
         transaction.on_commit(lambda: queue_sync(online))
     return len(due)

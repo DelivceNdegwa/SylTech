@@ -6,6 +6,7 @@ import { Plus, Router as RouterIcon } from "lucide-react";
 import { FleetPanel } from "@/components/fleet-panel";
 import { Alert, cx, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { dur } from "@/lib/analytics";
 import { MODE_LABEL, type RouterPage, shortModel, STATUS_LABEL, STATUS_LED, statsOf, timeAgo, usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
 
@@ -89,7 +90,12 @@ export default function RoutersPage() {
                         <div className="text-muted">{[r.site, MODE_LABEL[r.mode]].filter(Boolean).join(", ")}</div>
                       </td>
                       <td className="px-5 py-3.5">
-                        <Led color={STATUS_LED[r.status]} blink={r.status === "connecting"}>{STATUS_LABEL[r.status]}</Led>
+                        {r.enabled ? (
+                          <>
+                            <Led color={STATUS_LED[r.status]} blink={r.status === "connecting"}>{STATUS_LABEL[r.status]}</Led>
+                            {r.down_since && <div className="text-xs text-danger-ink">for {dur((Date.now() - new Date(r.down_since).getTime()) / 1000)}</div>}
+                          </>
+                        ) : <Led color="off">Switched off</Led>}
                       </td>
                       <td className="px-5 py-3.5 tabular-nums text-ink-2">{r.vpn_ip ?? r.host}</td>
                       <td className="px-5 py-3.5 text-ink-2">

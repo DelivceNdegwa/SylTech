@@ -102,7 +102,7 @@ def near(request, lat: float, lng: float):
     body = cache.get(key)
     if body is None:
         dlat, dlng = NEAR_KM / 111.0, NEAR_KM / (111.0 * max(0.2, math.cos(math.radians(lat))))
-        sites = (Router.objects.filter(isp__status=ISP.Status.ACTIVE, latitude__isnull=False,
+        sites = (Router.objects.filter(isp__status=ISP.Status.ACTIVE, enabled=True, latitude__isnull=False,
                                        latitude__range=(lat - dlat, lat + dlat),
                                        longitude__range=(lng - dlng, lng + dlng))
                  .values("isp_id", "isp__name", "isp__slug", "latitude", "longitude", "status", "site",

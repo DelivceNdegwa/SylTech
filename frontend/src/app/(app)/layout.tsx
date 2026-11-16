@@ -22,7 +22,8 @@ import {
   X,
 } from "lucide-react";
 
-import { ThemeToggle } from "@/components/theme-toggle";
+import { NotificationsBell } from "@/components/notifications-bell";
+import { ThemePicker } from "@/components/theme-toggle";
 import { Alert, Button, cx, Led, Logo, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
@@ -35,6 +36,9 @@ const ISP_NAV = [
   { href: "/subscribers", label: "Subscribers", icon: Users },
   { href: "/payments", label: "Payments", icon: CreditCard },
   { href: "/vouchers", label: "Vouchers", icon: Ticket, addon: "vouchers" as const },
+];
+const ISP_ANALYTICS = [
+  { href: "/analytics/availability", label: "Service availability", icon: Activity },
 ];
 const ISP_BOTTOM = [{ href: "/settings", label: "Settings", icon: Settings }];
 const PLATFORM_NAV = [
@@ -93,6 +97,12 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
       {scope === "isp" && isp && (
         <NavGroup items={ISP_NAV.filter((i) => !("addon" in i && i.addon) || isp.addons[i.addon])} pathname={pathname} onNavigate={() => setOpen(false)} />
       )}
+      {scope === "isp" && isp && (
+        <div>
+          <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60">Analytics</p>
+          <NavGroup items={ISP_ANALYTICS} pathname={pathname} onNavigate={() => setOpen(false)} />
+        </div>
+      )}
       {scope === "platform" && user.is_platform_admin && (
         <div>
           <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60">Syltech platform</p>
@@ -118,7 +128,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
         >
           <LogOut size={15} aria-hidden /> Sign out
         </button>
-        <ThemeToggle className="-mr-2 rounded-md text-sidebar-ink" />
+        <ThemePicker />
       </div>
     </div>
   );
@@ -126,9 +136,10 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
       {/* Desktop sidebar */}
-      <aside className="sticky top-0 hidden h-dvh flex-col border-r border-line bg-sidebar text-sidebar-ink backdrop-blur-xl lg:flex">
-        <div className="px-6 pb-6 pt-6">
+      <aside className="sticky top-0 z-30 hidden h-dvh flex-col border-r border-line bg-sidebar text-sidebar-ink backdrop-blur-xl lg:flex">
+        <div className="flex items-center justify-between px-6 pb-6 pt-6 pr-3">
           <Logo tone="light" />
+          {scope === "isp" && isp && <NotificationsBell />}
         </div>
         {isp && <WorkspaceBadge />}
         {nav}
@@ -136,10 +147,11 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
       </aside>
 
       {/* Mobile top bar + drawer */}
-      <div className="flex items-center justify-between border-b border-line bg-sidebar px-4 py-3 backdrop-blur-xl lg:hidden">
+      <div className="relative z-30 flex items-center justify-between border-b border-line bg-sidebar px-4 py-3 backdrop-blur-xl lg:hidden">
         <Logo />
         <div className="flex items-center gap-1">
-          <ThemeToggle className="rounded-md" />
+          {scope === "isp" && isp && <NotificationsBell placement="top" />}
+          <ThemePicker />
           <Button variant="ghost" className="h-9 px-2.5" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu size={20} />
           </Button>

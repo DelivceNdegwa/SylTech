@@ -10,7 +10,9 @@ export type RouterRow = {
   site: string;
   mode: "hotspot" | "pppoe" | "both";
   status: RouterStatus;
-  connection: "vpn" | "direct";
+  connection: "vpn" | "direct" | "demo";
+  enabled: boolean;
+  down_since: string | null;
   vpn_ip: string | null;
   host: string;
   identity: string;
@@ -77,7 +79,7 @@ export type RouterPage = {
   total: number;
   page: number;
   page_size: number;
-  counts: Record<RouterStatus | "total", number>;
+  counts: Record<RouterStatus | "total" | "disabled", number>;
 };
 
 export const STATUS_LABEL: Record<RouterStatus, string> = {

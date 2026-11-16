@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { FleetPanel } from "@/components/fleet-panel";
+import { DownNow } from "@/components/reliability";
+import type { Incident } from "@/lib/analytics";
 import { RouterScene } from "@/components/three/router-scene";
 import { Crops, Readout, TileHead, Ticks } from "@/components/telemetry";
 import { cx, Led } from "@/components/ui";
@@ -35,7 +37,8 @@ function memPct(r: RouterRow) {
 function Overview() {
   const { isp } = useSession();
   const now = useClock();
-  const { data } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000, [], "routers");
+  const { data } = usePoll(() => api<RouterPage>("/routers?page_size=100&enabled=true"), 8000, [], "routers");
+  const { data: downNow } = usePoll(() => api<Incident[]>("/analytics/down-now"), 15_000, [], "down-now");
   const routers = useMemo(() => data?.items ?? [], [data]);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [view, setView] = useState<"fleet" | "router" | null>(null);
@@ -66,6 +69,7 @@ function Overview() {
 
   return (
     <div className="flex flex-col gap-1.5">
+      <DownNow items={downNow} />
       {/* status bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 pb-3">
         <h1 className="font-mono text-[0.95rem] font-medium tracking-tight text-ink">

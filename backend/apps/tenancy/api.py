@@ -293,7 +293,7 @@ def platform_stats(request):
     by_tier = [{"code": c, "name": n, "isps": k} for c, n, k in
                Tier.objects.annotate(isp_count=Count("isps")).order_by("sort_order")
                .values_list("code", "name", "isp_count")]
-    r = Router.objects.aggregate(
+    r = Router.objects.filter(enabled=True).aggregate(
         total=Count("id"),
         online=Count("id", filter=Q(status=Router.Status.ONLINE)),
         down=Count("id", filter=Q(status__in=[Router.Status.OFFLINE, Router.Status.ERROR])),

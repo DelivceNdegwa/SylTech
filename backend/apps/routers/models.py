@@ -39,6 +39,8 @@ class Router(TenantModel):
     mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.BOTH)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
     connection = models.CharField(max_length=8, choices=Connection.choices, default=Connection.VPN)
+    # Off = no longer in use: not health-checked, no downtime records or alerts, left off the dashboard and map.
+    enabled = models.BooleanField(default=True)
 
     # WireGuard (connection = vpn)
     vpn_ip = models.GenericIPAddressField(protocol="IPv4", null=True, blank=True, unique=True)
@@ -166,3 +168,42 @@ class RouterSample(models.Model):
 
     def __str__(self) -> str:
         return f"{self.router_id} @ {self.at:%H:%M}"
+
+
+class RouterIncident(models.Model):
+    """One outage: when a router stopped answering and when it came back. One small row per outage (not per
+    check), so a year of history for a large fleet stays tiny. Availability is computed from these.
+
+    `severity` is the highest level the outage reached (see incidents.severity_of); `notified` the highest one
+    the ISP was told about.
+    """
+
+    class Severity(models.TextChoices):
+        LOW = "low", "Low"
+        HIGH = "high", "High"
+        CRITICAL = "critical", "Critical"
+
+    id = models.BigAutoField(primary_key=True)
+    isp = models.ForeignKey("tenancy.ISP", on_delete=models.CASCADE, related_name="+")
+    router = models.ForeignKey(Router, on_delete=models.CASCADE, related_name="incidents")
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+    cause = models.CharField(max_length=16)  # offline (stopped answering) | error (answers, refuses Syltech)
+    customers = models.PositiveIntegerField(default=0, help_text="Customers on this router when it went down.")
+    severity = models.CharField(max_length=8, choices=Severity.choices, default=Severity.LOW)
+    notified = models.CharField(max_length=8, blank=True)
+    note = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["isp", "-started_at"], name="incident_isp_started_idx"),
+            models.Index(fields=["router", "-started_at"], name="incident_router_started_idx"),
+            models.Index(fields=["isp"], condition=models.Q(ended_at__isnull=True), name="incident_isp_open_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["router"], condition=models.Q(ended_at__isnull=True),
+                                    name="incident_one_open_per_router"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.router_id} down {self.started_at:%Y-%m-%d %H:%M}"

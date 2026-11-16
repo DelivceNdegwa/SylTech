@@ -102,7 +102,10 @@ def delete_router(router: Router, request=None) -> None:
 
 
 def set_status(router: Router, status: str, message: str = "", **fields) -> None:
-    """Update status (+ fields) and log an event only when the status actually changes."""
+    """Update status (+ fields) and log an event only when the status actually changes. Opens or closes the
+    router's downtime record (incidents.py) on the way."""
+    from . import incidents
+
     changed = router.status != status
     router.status = status
     for k, v in fields.items():
@@ -114,3 +117,33 @@ def set_status(router: Router, status: str, message: str = "", **fields) -> None
     router.save()
     if changed and message:
         event(router, status, message)
+    if changed and status in (Router.Status.OFFLINE, Router.Status.ERROR):
+        incidents.opened(router, cause="error" if status == Router.Status.ERROR else "offline")
+    elif changed and status == Router.Status.ONLINE:
+        incidents.closed(router)
+
+
+def set_enabled(router: Router, enabled: bool, request=None) -> Router:
+    """Switch monitoring off for a router that's no longer in use (and back on). Off: no health checks, no
+    downtime records or alerts, and it leaves the dashboard and the public map."""
+    from . import incidents
+
+    if router.enabled == enabled:
+        return router
+    with transaction.atomic():
+        Router.objects.filter(pk=router.pk).update(enabled=enabled)
+        router.enabled = enabled
+        if not enabled:
+            incidents.closed(router, note="Router switched off in Syltech")
+        event(router, "enabled" if enabled else "disabled",
+              "Monitoring switched on." if enabled else "Switched off: no checks or alerts until it's switched on.")
+        audit.record("router.enabled" if enabled else "router.disabled", request=request, isp=router.isp,
+                     target=router, payload={"name": router.name})
+    from apps.subscribers.portal_api import forget_near
+
+    transaction.on_commit(forget_near)
+    if enabled:
+        from . import tasks
+
+        transaction.on_commit(lambda: tasks.verify_router.delay(str(router.pk)))
+    return router

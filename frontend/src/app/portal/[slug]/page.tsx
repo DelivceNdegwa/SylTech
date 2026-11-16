@@ -76,7 +76,7 @@ function Portal({ slug }: { slug: string }) {
           <Online status={online} canContinue={!!loginUrl} onContinue={goOnline} />
         ) : (
           <>
-            {!mac && <Note>Open this page from the Wi-Fi sign-in screen so we can recognise your device.</Note>}
+            {!mac && <SignInHere slug={slug} name={data.isp.name} />}
             {data.vouchers && (
               <div role="tablist" className="mb-4 grid grid-cols-2 rounded-xl border border-line-strong bg-surface p-1">
                 {(["buy", "voucher"] as const).map((t) => (
@@ -254,6 +254,24 @@ function Online({ status, canContinue, onContinue }: { status: Status; canContin
       <h2 className="mt-5 text-xl font-semibold text-white">You&rsquo;re online</h2>
       <p className="mt-1 text-ink-2">{status.package}{status.expires_at ? ` · until ${until(status.expires_at)}` : ""}</p>
       {canContinue && <button onClick={onContinue} className="mt-6 h-12 w-full rounded-xl bg-white font-semibold text-black">Start browsing</button>}
+    </section>
+  );
+}
+
+// Every Syltech hotspot answers on this name inside its own Wi-Fi (hotspot dns-name, docs/HOTSPOT_PORTAL.md).
+const HOTSPOT_LOGIN = process.env.NEXT_PUBLIC_HOTSPOT_LOGIN || "http://login.wifi/login";
+
+/** Opened from the website rather than the Wi-Fi: send the phone to its hotspot, which comes back with its device. */
+function SignInHere({ slug, name }: { slug: string; name: string }) {
+  const href = slug.startsWith("demo-") ? `/dev/hotspot?join=${encodeURIComponent(slug)}` : HOTSPOT_LOGIN;
+  return (
+    <section className="mb-4 rounded-2xl border border-line-strong bg-surface px-4 py-4">
+      <p className="font-medium text-white">Connected to {name}&rsquo;s Wi-Fi?</p>
+      <p className="mt-1 text-sm text-ink-2">Tap below and your phone signs in to this Wi-Fi, then comes back here to pay or use a voucher.</p>
+      <a href={href} className="mt-3 flex h-12 items-center justify-center gap-2 rounded-xl bg-white font-semibold text-black">
+        <Wifi size={17} aria-hidden /> Sign in on this phone
+      </a>
+      <p className="mt-2 text-xs text-muted">Not connected yet? Join the Wi-Fi in your phone&rsquo;s settings first.</p>
     </section>
   );
 }

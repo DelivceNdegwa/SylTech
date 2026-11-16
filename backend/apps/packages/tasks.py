@@ -51,7 +51,7 @@ def sync_router(self, router_id: str) -> str:
 
 def pending_router_ids(limit: int = 500) -> list:
     """Online routers whose profiles are out of date."""
-    return list(Router.objects.filter(status=Router.Status.ONLINE)
+    return list(Router.objects.filter(status=Router.Status.ONLINE, enabled=True)
                 .filter(Q(packages_synced_at__isnull=True)
                         | Q(packages_synced_at__lt=F("packages_changed_at")))
                 .values_list("id", flat=True)[:limit])

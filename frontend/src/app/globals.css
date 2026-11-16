@@ -67,6 +67,42 @@ html[data-theme="light"] {
   --warn-ink: #9a5b00;
   color-scheme: light;
 }
+/*
+  Dusk: the dashboard for people who don't live in terminals. A soft blue-grey evening instead of
+  black, warm off-white text, a friendly green for actions, plain type instead of code type, and
+  rounder corners. Same layout and meanings; status colours unchanged.
+*/
+html[data-theme="dusk"] {
+  --page: #1f2330;
+  --surface: #282d3c;
+  --surface-solid: #282d3c;
+  --surface-2: #313748;
+  --ink: #f4f1ea;
+  --ink-2: #c4c8d4;
+  --muted: #9298aa;
+  --line: #363c4e;
+  --line-strong: #464d62;
+  --teal: #7fd6b4;
+  --teal-hover: #98e2c5;
+  --teal-ink: #0f2a20;
+  --teal-soft: rgb(127 214 180 / 0.08);
+  --led-off: #4a5064;
+  --amber-soft: rgb(245 165 36 / 0.12);
+  --red-soft: rgb(240 68 56 / 0.12);
+  --sidebar: #1b1f2a;
+  --sidebar-ink: #aab0c0;
+  --sidebar-active: #f4f1ea;
+  --focus: #7fd6b4;
+  --danger-ink: #ffb3a7;
+  --warn-ink: #ffd391;
+  color-scheme: dark;
+}
+html[data-theme="dusk"] body:not(:has(.site)) {
+  --font-jetbrains: var(--font-instrument);
+}
+html[data-theme="dusk"] .panel { border-radius: 14px; }
+html[data-theme="dusk"] .readout { letter-spacing: -0.02em; font-weight: 600; }
+html[data-theme="dusk"] ::selection { background: #7fd6b4; color: #0f2a20; }
 html[data-theme="light"] .crop { border-color: #b5b5b0; }
 html[data-theme="light"] ::selection { background: #0d0d0d; color: #fff; }
 .dark-island {
