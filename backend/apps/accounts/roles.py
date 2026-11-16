@@ -48,7 +48,8 @@ ISP_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
     "packages": (("/packages", "/bandwidths", "/package-sync"), ALL, {OWNER, ADMIN}),
     "subscribers": (("/subscribers",), {OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE, TECHNICIAN},
                     {OWNER, ADMIN, ISP_SUPPORT}),
-    "payments": (("/isp/payments/transactions",), {OWNER, ADMIN, ISP_FINANCE, ISP_SUPPORT}, {OWNER, ADMIN}),
+    "payments": (("/isp/payments/transactions",), {OWNER, ADMIN, ISP_FINANCE, ISP_SUPPORT},
+                 {OWNER, ADMIN, ISP_FINANCE, ISP_SUPPORT}),  # write = match paybill payments to customers
     "payment_settings": (("/isp/payments",), {OWNER, ADMIN, ISP_FINANCE}, {OWNER, ADMIN}),
     "vouchers": (("/vouchers",), {OWNER, ADMIN, ISP_SUPPORT, ISP_FINANCE}, {OWNER, ADMIN, ISP_SUPPORT}),
     "availability": (("/analytics/availability", "/analytics/incidents", "/analytics/live"),

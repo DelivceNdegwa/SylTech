@@ -80,6 +80,11 @@ class MpesaConfig(GatewayConfig):
     consumer_key_enc = models.TextField(blank=True)
     consumer_secret_enc = models.TextField(blank=True)
     passkey_enc = models.TextField(blank=True)
+    # Paybill / till payments made without a prompt (Daraja C2B). The token is the secret part of the
+    # confirmation address Safaricom calls; registered_at says Safaricom accepted the addresses.
+    c2b_token = models.CharField(max_length=40, null=True, blank=True, unique=True)
+    c2b_registered_at = models.DateTimeField(null=True, blank=True)
+    c2b_error = models.CharField(max_length=255, blank=True)
 
     class Meta:
         constraints = [
@@ -166,6 +171,7 @@ class MpesaTransaction(TimeStampedModel):
         TEST = "test", "Test payment"
         ISP_INVOICE = "isp_invoice", "ISP pays Syltech"
         SUBSCRIBER = "subscriber", "Customer pays ISP"
+        PAYBILL = "c2b", "Customer paid the paybill"  # no prompt: matched to a customer by account number
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     gateway = models.CharField(max_length=10, choices=Gateway.choices, default=Gateway.MPESA)

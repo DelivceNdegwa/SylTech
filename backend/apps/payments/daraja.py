@@ -151,3 +151,27 @@ RESULT_TEXT = {
 
 def result_text(code: str, desc: str = "") -> str:
     return RESULT_TEXT.get(str(code), desc or f"M-Pesa error {code}.")
+
+
+# Words Safaricom refuses in C2B callback addresses (their URL filter).
+C2B_BANNED_WORDS = ("mpesa", "m-pesa", "safaricom", "exe", "exec", "cmd", "sql", "query")
+
+
+def register_c2b(config, *, confirmation_url: str, validation_url: str) -> None:
+    """Tell Safaricom where to send payments made straight to this paybill or till (no prompt).
+
+    ResponseType "Completed": if our validation address can't be reached, Safaricom completes the payment
+    anyway (customers are never turned away because Syltech had a hiccup).
+    """
+    lowered = (confirmation_url + validation_url).lower()
+    banned = [w for w in C2B_BANNED_WORDS if w in lowered]
+    if banned:
+        raise DarajaError(f"Safaricom refuses callback addresses containing \"{banned[0]}\". Change PUBLIC_BASE_URL.",
+                          code="c2b_url")
+    body = _post(config, "/mpesa/c2b/v2/registerurl", {
+        "ShortCode": config.party_b, "ResponseType": "Completed",
+        "ConfirmationURL": confirmation_url, "ValidationURL": validation_url,
+    })
+    if str(body.get("ResponseCode", "0")) not in ("0", "00000000"):
+        raise DarajaError(str(body.get("ResponseDescription") or "Safaricom didn't accept the addresses.")[:200],
+                          code=str(body.get("ResponseCode", "")))

@@ -20,6 +20,8 @@ type Config = {
   last_test_ok: boolean | null;
   last_test_message: string;
   callback_ready: boolean;
+  c2b_registered_at?: string | null;
+  c2b_error?: string;
 };
 type Mode = { mode: "dev" | "prod"; charge: number };
 type Overview = { gateway: GatewayId; modes: Record<GatewayId, Mode>; mpesa: Config; kopokopo: Config };
@@ -110,6 +112,9 @@ export function PaymentSettings({ base, who, canEdit }: { base: string; who: "is
       {revealOnce && <RevealOnce values={revealOnce} onDone={() => setRevealOnce(null)} />}
       <Setup key={`${shown}:${String(data[shown].secrets_set_at)}`} gateway={shown} cfg={data[shown]} base={base} who={who}
         canEdit={canEdit} onSaved={() => refresh()} onKeysSaved={setRevealOnce} mode={data.modes[shown]} />
+      {who === "isp" && shown === "mpesa" && data.gateway === "mpesa" && data.mpesa.ready && (
+        <Paybill cfg={data.mpesa} canEdit={canEdit} onDone={(c) => setData({ ...data, mpesa: c })} />
+      )}
     </div>
   );
 }
@@ -473,5 +478,42 @@ function PromptProgress({ tx }: { tx: Tx }) {
       {tx.status === "paid" && <p className="mt-3 text-sm text-led-green">Received KES {Number(tx.charged_amount ?? tx.amount)} · receipt <span className="font-mono">{tx.receipt}</span></p>}
       {tx.status === "failed" && <p className="mt-3 text-sm text-danger-ink">{tx.failure_reason}</p>}
     </div>
+  );
+}
+
+/** Customers can also pay from the M-Pesa menu (Paybill → account number) without a prompt (Daraja C2B). */
+function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDone: (c: Config) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(cfg.c2b_error ?? "");
+  const on = Boolean(cfg.c2b_registered_at);
+  const number = cfg.fields.kind === "till" ? cfg.fields.till_number : cfg.fields.shortcode;
+  async function enable() {
+    setBusy(true); setErr("");
+    try { onDone(await api<Config>("/isp/payments/c2b", { method: "POST" })); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech."); } finally { setBusy(false); }
+  }
+  return (
+    <section className="panel flex flex-col gap-3 px-6 py-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-xl">
+          <h3 className="font-medium text-ink">Paybill payments from the M-Pesa menu</h3>
+          <p className="mt-1 text-sm text-ink-2">
+            Home customers can pay any time without a prompt: <span className="text-ink">Lipa na M-Pesa → {cfg.fields.kind === "till" ? "Buy Goods" : "Paybill"} → {number}</span>
+            {cfg.fields.kind !== "till" && <>, account <span className="text-ink">their PPPoE username</span> (or the phone number on their account)</>}.
+            The money goes to their credit and renews their package when it covers it. Payments that match nobody wait under Payments for you to assign.
+          </p>
+        </div>
+        {on ? <span className="label-mono text-led-green">on</span> : <span className="label-mono text-muted">off</span>}
+      </div>
+      {err && <Alert>{err}</Alert>}
+      {on ? (
+        <p className="text-xs text-muted">Registered with Safaricom {timeAgo(cfg.c2b_registered_at!)}. Changed your keys or number? Register again.</p>
+      ) : !cfg.callback_ready ? (
+        <Alert tone="amber">Syltech needs a public https address before Safaricom can send paybill payments (set when Syltech goes live).</Alert>
+      ) : null}
+      {canEdit && (
+        <div><Button variant={on ? "secondary" : "primary"} loading={busy} onClick={enable}>{on ? "Register again" : "Accept paybill payments"}</Button></div>
+      )}
+    </section>
   );
 }

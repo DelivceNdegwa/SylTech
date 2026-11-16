@@ -88,6 +88,8 @@ class ConfigOut(Schema):
     last_test_ok: bool | None = None
     last_test_message: str = ""
     callback_ready: bool = False
+    c2b_registered_at: datetime | None = None  # paybill payments from the M-Pesa menu reach Syltech
+    c2b_error: str = ""
 
 
 PUBLIC_FIELDS = {Gateway.MPESA: ("kind", "shortcode", "till_number", "account_label"),
@@ -113,6 +115,7 @@ def _out(cfg, gateway: str) -> dict:
         "secrets_set_at": cfg.secrets_set_at, "secrets_set_by": (by.full_name or by.email) if by else "",
         "last_test_at": cfg.last_test_at, "last_test_ok": cfg.last_test_ok,
         "last_test_message": cfg.last_test_message, "callback_ready": _callback_ready(),
+        "c2b_registered_at": getattr(cfg, "c2b_registered_at", None), "c2b_error": getattr(cfg, "c2b_error", ""),
     }
 
 
@@ -176,6 +179,7 @@ class TxRow(TxOut):
     customer: dict | None = None
     package: str = ""
     fulfil_error: str = ""
+    paybill: dict | None = None  # {"account", "payer", "needs_customer", "renewed", "credit_after"} for C2B
 
 
 class TxPage(Schema):
@@ -190,6 +194,7 @@ class TxQuery(Schema):
     status: Literal["queued", "prompted", "paid", "failed"] | None = None
     purpose: MpesaTransaction.Purpose | None = None
     q: str | None = Field(default=None, max_length=40)
+    needs_customer: bool = False
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=50, ge=1, le=100)
 
@@ -210,15 +215,20 @@ def _tx_page(isp, f: TxQuery) -> dict:
         failed_today=Count("id", filter=Q(status=MpesaTransaction.Status.FAILED, created_at__gte=today)),
         waiting=Count("id", filter=Q(status__in=["queued", "prompted"])),
         undelivered=Count("id", filter=paid & Q(fulfilled_at__isnull=True) & ~Q(fulfil_error="")))
+    summary["needs_customer"] = base.filter(paid, purpose=MpesaTransaction.Purpose.PAYBILL,
+                                            meta__needs_customer=True).count()
     qs = base
     if f.status:
         qs = qs.filter(status=f.status)
     if f.purpose:
         qs = qs.filter(purpose=f.purpose)
+    if f.needs_customer:
+        qs = qs.filter(purpose=MpesaTransaction.Purpose.PAYBILL, meta__needs_customer=True)
     if f.q:
         term = f.q.strip()
         phone = normalize_phone(term)
-        qs = qs.filter(Q(receipt__iexact=term) | Q(phone=phone or term) | Q(reference__icontains=term))
+        qs = qs.filter(Q(receipt__iexact=term) | Q(phone=phone or term) | Q(reference__icontains=term)
+                       | Q(meta__payer__icontains=term))
     total = qs.count()
     start = (f.page - 1) * f.page_size
     rows = list(qs.order_by("-created_at")[start:start + f.page_size])
@@ -237,7 +247,10 @@ def _tx_page(isp, f: TxQuery) -> dict:
         items.append({**TxOut.from_orm(r).dict(), "reference": r.reference, "fulfil_error": r.fulfil_error,
                       "customer": {"id": str(s.pk), "name": s.full_name or s.username or s.mac_address,
                                    "kind": s.kind} if s else None,
-                      "package": pkgs.get(UUID(r.meta["package_id"]), "") if r.meta.get("package_id") else ""})
+                      "package": pkgs.get(UUID(r.meta["package_id"]), "") if r.meta.get("package_id") else "",
+                      "paybill": {k: r.meta.get(k) for k in ("account", "payer", "needs_customer", "renewed",
+                                                              "credit_after")}
+                      if r.purpose == MpesaTransaction.Purpose.PAYBILL else None})
     return {"items": items, "total": total, "page": f.page, "page_size": f.page_size,
             "summary": {k: (str(v) if v is not None and "amount" in k else (v or 0)) for k, v in summary.items()}}
 
@@ -354,3 +367,53 @@ def kopokopo_callback(request, token: str):
     ok = services.handle_kopokopo_callback(token, request.body or b"",
                                            request.headers.get("X-KopoKopo-Signature", ""), _json(request))
     return (200, {"ok": True}) if ok else (401, {"ok": False})
+
+
+
+# ---- paybill payments (C2B) -----------------------------------------------------------------------
+
+@isp_router.post("/c2b", response=ConfigOut)
+def enable_c2b(request):
+    """Settings → Payments: "Accept paybill payments". Registers the paybill with Safaricom."""
+    ctx = get_tenant(request, roles=EDIT_ROLES)
+    return _out(services.enable_c2b(ctx.isp, request=request), Gateway.MPESA)
+
+
+class AssignIn(Schema):
+    subscriber_id: UUID
+
+
+@isp_router.post("/transactions/{tx_id}/assign", response=TxOut)
+def assign_paybill(request, tx_id: UUID, data: AssignIn):
+    """A paybill payment whose account number matched nobody: the ISP says whose it is."""
+    from apps.subscribers import paybill
+    from apps.subscribers.models import Subscriber
+
+    ctx = get_tenant(request)
+    tx = MpesaTransaction.objects.filter(pk=tx_id, isp=ctx.isp, purpose=MpesaTransaction.Purpose.PAYBILL,
+                                         status=MpesaTransaction.Status.PAID).first()
+    sub = Subscriber.objects.filter(pk=data.subscriber_id, isp=ctx.isp).first()
+    if tx is None or sub is None:
+        raise NotFound("Payment or customer not found.")
+    paybill.assign(tx, sub, user=ctx.user, request=request)
+    tx.refresh_from_db()
+    return tx
+
+
+c2b_router = NinjaRouter(tags=["paybill callbacks"])
+
+
+@c2b_router.post("/c2b/{token}/confirm", response=Ack, auth=None)
+def c2b_confirm(request, token: str):
+    """Safaricom posts every payment made to the paybill here. The address carries the ISP's unguessable
+    token; receipts are recorded once. Always acknowledge: a non-zero answer only makes Safaricom retry."""
+    if len(token) <= 40:
+        services.handle_c2b(token, _json(request))
+    return {"ResultCode": 0, "ResultDesc": "Accepted"}
+
+
+@c2b_router.post("/c2b/{token}/validate", response=Ack, auth=None)
+def c2b_validate(request, token: str):
+    """Only called if Safaricom enabled validation for the paybill. We never turn a customer away here:
+    a payment with an unknown account is kept for the ISP to assign."""
+    return {"ResultCode": 0, "ResultDesc": "Accepted"}

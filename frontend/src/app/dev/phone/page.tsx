@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { Alert, Button, cx } from "@/components/ui";
+import { Alert, Button, cx, SelectField, TextField } from "@/components/ui";
 import { dev } from "../bench";
 
 type Prompt = { id: string; provider: string; phone: string; amount: string; charged: string; reference: string;
@@ -64,6 +64,8 @@ export default function PhonePage() {
         ))}
       </section>
 
+      <PayBill />
+
       <section className="mt-8">
         <h2 className="text-sm font-medium text-ink-2">Messages</h2>
         <p className="text-xs text-muted">SMS sent by demo providers: receipts, reminders, broadcasts and alerts.</p>
@@ -92,5 +94,55 @@ export default function PhonePage() {
         </section>
       )}
     </>
+  );
+}
+
+/** "Lipa na M-Pesa → Paybill" from this phone: pays a demo provider's paybill with an account number, no prompt. */
+function PayBill() {
+  const [providers, setProviders] = useState<{ name: string; slug: string; demo: boolean }[]>([]);
+  const [slug, setSlug] = useState("");
+  const [account, setAccount] = useState("");
+  const [amount, setAmount] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [out, setOut] = useState<{ receipt: string; paybill: string; matched: boolean; renewed: number; credit_after: string } | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    dev<{ name: string; slug: string; demo: boolean }[]>("providers").then((p) => {
+      const demos = p.filter((x) => x.demo);
+      setProviders(demos);
+      setSlug((s) => s || demos[0]?.slug || "");
+    }).catch(() => {});
+  }, []);
+  async function pay(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr(""); setOut(null);
+    try { setOut(await dev("paybill", { slug, account: account.trim(), amount: Number(amount) })); }
+    catch (e2) { setErr((e2 as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <section className="mt-8">
+      <h2 className="text-sm font-medium text-ink-2">Pay bill (no prompt)</h2>
+      <form onSubmit={pay} className="panel mt-2 flex flex-col gap-4 px-5 py-5">
+        <p className="text-sm text-ink-2">Like Lipa na M-Pesa → Paybill → business number → account → amount. Use a home customer&rsquo;s PPPoE username as the account, or anything else to see an unmatched payment.</p>
+        {err && <Alert>{err}</Alert>}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <SelectField label="Business" value={slug} onChange={(e) => setSlug(e.target.value)}>
+            {providers.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
+          </SelectField>
+          <TextField label="Account number" value={account} onChange={(e) => setAccount(e.target.value)} placeholder="e.g. home3" />
+          <TextField label="Amount (KES)" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" loading={busy} disabled={!slug || !amount}>Send money</Button>
+          {out && (
+            <span className="text-sm text-ink-2" aria-live="polite">
+              {out.receipt} confirmed to paybill {out.paybill}. {out.matched
+                ? `${out.renewed ? `Renewed ${out.renewed}×` : "Added to credit"}; credit now KES ${Number(out.credit_after).toLocaleString()}.`
+                : "No customer has that account: it waits under Payments → Needs a customer."}
+            </span>
+          )}
+        </div>
+      </form>
+    </section>
   );
 }

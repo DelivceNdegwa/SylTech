@@ -8,7 +8,7 @@ from apps.audit import services as audit
 from apps.security import mode
 
 from . import daraja, kopokopo, vault
-from .models import Gateway, KopoKopoConfig, MpesaConfig, MpesaTransaction, PaymentProfile
+from .models import Gateway, KopoKopoConfig, MpesaConfig, MpesaTransaction, PaymentProfile, new_callback_token
 
 MODELS = {Gateway.MPESA: MpesaConfig, Gateway.KOPOKOPO: KopoKopoConfig}
 CLIENTS = {Gateway.MPESA: daraja, Gateway.KOPOKOPO: kopokopo}
@@ -237,3 +237,68 @@ def handle_kopokopo_callback(token: str, raw: bytes, signature: str, body: dict)
 
 # Backwards-compatible name used by the M-Pesa callback route
 handle_callback = handle_mpesa_callback
+
+
+# ---- paybill / till payments without a prompt (Daraja C2B) ---------------------------------------------
+
+def c2b_urls(cfg: MpesaConfig) -> tuple[str, str]:
+    base = settings.PUBLIC_BASE_URL.rstrip("/")
+    return f"{base}/api/v1/pay/c2b/{cfg.c2b_token}/confirm", f"{base}/api/v1/pay/c2b/{cfg.c2b_token}/validate"
+
+
+def enable_c2b(isp, request=None) -> MpesaConfig:
+    """Register this ISP's paybill (or till) with Safaricom so payments made from the M-Pesa menu reach
+    Syltech. Safe to repeat (e.g. after changing keys)."""
+    from apps.core import demo
+    from apps.core.errors import ApiError
+
+    cfg = active_config(isp)
+    if not isinstance(cfg, MpesaConfig):
+        raise ApiError("Paybill payments need M-Pesa (Daraja) set up as your payment method.", code="c2b_needs_mpesa")
+    if not cfg.c2b_token:
+        cfg.c2b_token = new_callback_token()
+        cfg.save(update_fields=["c2b_token"])
+    if not demo.is_demo_isp(isp):  # demo ISPs pay from the test phone; nothing to register
+        confirm, validate = c2b_urls(cfg)
+        try:
+            daraja.register_c2b(cfg, confirmation_url=confirm, validation_url=validate)
+        except daraja.DarajaError as exc:
+            MpesaConfig.objects.filter(pk=cfg.pk).update(c2b_error=exc.message[:255])
+            raise ApiError(f"Safaricom didn't accept it: {exc.message}", code="c2b_register_failed") from exc
+    cfg.c2b_registered_at, cfg.c2b_error = timezone.now(), ""
+    cfg.save(update_fields=["c2b_registered_at", "c2b_error"])
+    audit.record("payments.c2b_enabled", request=request, isp=isp, target=cfg, payload={"shortcode": cfg.party_b})
+    return cfg
+
+
+def handle_c2b(token: str, body: dict) -> bool:
+    """A payment made straight to the paybill/till. Recorded once per M-Pesa receipt (Safaricom may retry),
+    then matched to a customer by the account number they typed (see subscribers.paybill)."""
+    from django.db import IntegrityError
+
+    cfg = MpesaConfig.objects.filter(c2b_token=token).exclude(isp__isnull=True).first() if token else None
+    if cfg is None or not isinstance(body, dict):
+        return False
+    receipt = str(body.get("TransID") or "")[:20]
+    try:
+        amount = Decimal(str(body.get("TransAmount") or "0"))
+    except ArithmeticError:
+        return False
+    if not receipt or amount <= 0:
+        return False
+    msisdn = str(body.get("MSISDN") or "")
+    phone = msisdn if msisdn.isdigit() and len(msisdn) == 12 else ""  # newer APIs send a hash, not the number
+    name = " ".join(p for p in (str(body.get(k) or "").strip() for k in ("FirstName", "MiddleName", "LastName")) if p)
+    try:
+        with transaction.atomic():
+            tx = MpesaTransaction.objects.create(
+                gateway=Gateway.MPESA, config=cfg, isp_id=cfg.isp_id, purpose=MpesaTransaction.Purpose.PAYBILL,
+                reference=str(body.get("BillRefNumber") or "")[:64], phone=phone, amount=amount,
+                charged_amount=amount, status=MpesaTransaction.Status.PAID, result_code="0", receipt=receipt,
+                paid_at=timezone.now(), raw_callback=body, checkout_request_id=None,
+                meta={"account": str(body.get("BillRefNumber") or "")[:64], "payer": name[:80],
+                      "msisdn": msisdn[:80], "type": str(body.get("TransactionType") or "")[:30]})
+            transaction.on_commit(lambda: fulfil(tx.pk))
+    except IntegrityError:
+        return True  # this receipt was already recorded: Safaricom retried
+    return True

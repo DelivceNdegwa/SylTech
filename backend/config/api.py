@@ -49,6 +49,7 @@ api.add_router("/", packages_router)
 api.add_router("/isp/payments", payments_api.isp_router)
 api.add_router("/platform/payments", payments_api.platform_router)
 api.add_router("/payments", payments_api.public_router)
+api.add_router("/pay", payments_api.c2b_router)  # Safaricom refuses callback paths containing "mpesa"
 api.add_router("/platform/security", security_router)
 api.add_router("/subscribers", subscribers_router)
 api.add_router("/vouchers", vouchers_router)

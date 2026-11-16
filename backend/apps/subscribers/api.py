@@ -129,6 +129,8 @@ class SubscriberDetailOut(SubscriberOut):
     history: list[PeriodOut]
     sync_state: str
     sync_error: str
+    credit: Decimal = Decimal(0)
+    paybill: dict | None = None  # {"number": "123456", "kind": "paybill", "account": "jane.w"} once paybill is on
 
 
 class ListQuery(Schema):
@@ -199,6 +201,12 @@ def _detail(sub: Subscriber) -> dict:
     else:
         data["sync_state"] = r.package_sync_state if r else "n/a"
         data["sync_error"] = r.package_sync_error if r else ""
+    data["credit"] = sub.credit
+    from apps.payments import services as payments
+
+    cfg = payments.active_config(sub.isp)
+    if getattr(cfg, "c2b_registered_at", None) and sub.kind == Subscriber.Kind.PPPOE:
+        data["paybill"] = {"number": cfg.party_b, "kind": cfg.kind, "account": sub.username}
     return data
 
 

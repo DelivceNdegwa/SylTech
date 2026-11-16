@@ -47,6 +47,8 @@ class Subscriber(TenantModel):
     package = models.ForeignKey(Package, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     expires_at = models.DateTimeField(null=True, blank=True)
     is_disabled = models.BooleanField(default=False, help_text="Switched off by the ISP regardless of expiry.")
+    credit = models.DecimalField(max_digits=12, decimal_places=2, default=0,
+                                 help_text="Paybill money not yet used for a package (part payments, extra paid).")
     expired_handled_at = models.DateTimeField(null=True, blank=True,
                                               help_text="When the expiry sweep cut the service off.")
     last_seen_at = models.DateTimeField(null=True, blank=True,

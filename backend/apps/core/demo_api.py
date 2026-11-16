@@ -2,6 +2,7 @@
 
 - /dev/phone      the customer's phone: M-Pesa prompts for demo providers wait here to be answered
 - /dev/hotspot    the MikroTik hotspot: which providers to join, and whether a device is let online
+- /dev/paybill    the phone's "Lipa na M-Pesa → Paybill": a payment to a demo provider's paybill (C2B)
 
 Mounted only when DEBUG is on (config/api.py).
 """
@@ -143,3 +144,44 @@ def device(request, slug: str, mac: str):
         return {"provider": isp.name, "allowed": False}
     return {"provider": isp.name, "allowed": True, "package": sub.package.name if sub.package else "",
             "expires_at": sub.expires_at.isoformat()}
+
+
+class PayBillIn(Schema):
+    slug: str
+    account: str
+    amount: int
+    name: str = "Test Customer"
+
+
+class PayBillOut(Schema):
+    receipt: str
+    paybill: str
+    matched: bool
+    renewed: int
+    credit_after: str
+
+
+@router.post("/paybill", response=PayBillOut, auth=None)
+def pay_bill(request, data: PayBillIn):
+    """The phone's "Lipa na M-Pesa → Paybill": a payment to a demo provider's paybill, delivered the way
+    Safaricom would deliver it (the same confirmation handler, no prompt)."""
+    _guard()
+    isp = ISP.objects.filter(slug=data.slug).first()
+    if isp is None or not demo.is_demo_isp(isp) or not 1 <= data.amount <= 150000:
+        raise HttpError(400, "Only demo providers, and KES 1 to 150,000.")
+    cfg = payments.active_config(isp)
+    if not getattr(cfg, "c2b_token", None):
+        cfg = payments.enable_c2b(isp)
+    receipt = "SIM" + "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(7))
+    first, _, last = data.name.partition(" ")
+    payments.handle_c2b(cfg.c2b_token, {
+        "TransactionType": "Pay Bill", "TransID": receipt,
+        "TransTime": timezone.localtime().strftime("%Y%m%d%H%M%S"),
+        "TransAmount": str(data.amount), "BusinessShortCode": cfg.party_b, "BillRefNumber": data.account,
+        "MSISDN": "2547" + "".join(secrets.choice("0123456789") for _ in range(8)),
+        "FirstName": first, "LastName": last,
+    })
+    tx = MpesaTransaction.objects.get(receipt=receipt)
+    meta = tx.meta or {}
+    return {"receipt": receipt, "paybill": cfg.party_b, "matched": not meta.get("needs_customer"),
+            "renewed": meta.get("renewed", 0), "credit_after": meta.get("credit_after") or "0"}

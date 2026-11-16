@@ -88,7 +88,16 @@ function Service({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
 
   return (
     <section className="panel px-6 py-5">
-      <h2 className="label-mono">Service</h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="label-mono">Service</h2>
+        {Number(s.credit) > 0 && <span className="text-sm text-ink-2">Credit <span className="font-mono text-ink">{money(s.credit)}</span>{s.package ? ` · renews when it reaches ${money(s.package.price)}` : ""}</span>}
+      </div>
+      {s.paybill && (
+        <p className="mt-2 text-xs text-muted">
+          Pays from the M-Pesa menu: {s.paybill.kind === "till" ? "Buy Goods" : "Paybill"} <span className="font-mono text-ink-2">{s.paybill.number}</span>
+          {s.paybill.kind !== "till" && <>, account <span className="font-mono text-ink-2">{s.paybill.account}</span></>}
+        </p>
+      )}
       {s.package ? (
         <div className="mt-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">

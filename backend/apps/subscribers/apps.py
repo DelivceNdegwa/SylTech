@@ -48,3 +48,6 @@ class SubscribersConfig(AppConfig):
         from .services import fulfil_payment
 
         payments.register_fulfilment("subscriber", fulfil_payment)
+        from .paybill import apply as paybill_payment
+
+        payments.register_fulfilment("c2b", paybill_payment)

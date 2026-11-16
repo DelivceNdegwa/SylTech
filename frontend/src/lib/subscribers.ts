@@ -18,7 +18,10 @@ export type Subscriber = {
   created_at: string;
 };
 export type Period = { package_name: string; price: string; starts_at: string; expires_at: string; source: string; created_by: string };
-export type SubscriberDetail = Subscriber & { history: Period[]; sync_state: string; sync_error: string };
+export type SubscriberDetail = Subscriber & {
+  history: Period[]; sync_state: string; sync_error: string; credit: string;
+  paybill: { number: string; kind: "paybill" | "till"; account: string } | null;
+};
 export type SubscriberPage = {
   items: Subscriber[];
   total: number;
