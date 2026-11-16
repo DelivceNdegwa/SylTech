@@ -9,6 +9,7 @@ from apps.content import api as content_api
 from apps.core.api import router as core_router
 from apps.core.errors import ApiError
 from apps.core.renderers import ORJSONRenderer
+from apps.devices import api as devices_api
 from apps.notifications.api import router as notifications_router
 from apps.packages.api import router as packages_router
 from apps.payments import api as payments_api
@@ -51,6 +52,7 @@ api.add_router("/platform/billing", billing_api.platform_router)
 api.add_router("/site", content_api.public_router)
 api.add_router("/platform/content", content_api.platform_router)
 api.add_router("/analytics/payments", payments_analytics)
+api.add_router("/analytics/live", devices_api.router)
 api.add_router("/analytics/customers", customers_analytics)
 api.add_router("/analytics", analytics_router)
 api.add_router("/tickets", tickets_router)

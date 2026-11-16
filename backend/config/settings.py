@@ -1,6 +1,7 @@
 """Django settings for Syltech Telecom. All deploy-specific values come from the environment."""
 
 import os
+import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -47,6 +48,7 @@ INSTALLED_APPS = [
     "apps.notifications",
     "apps.support",
     "apps.sms",
+    "apps.devices",
 ]
 
 MIDDLEWARE = [
@@ -103,10 +105,14 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # --- Cache / Redis --------------------------------------------------------
 REDIS_URL = env("REDIS_URL", "redis://redis:6379/0")
+TESTING = "pytest" in sys.modules
+
 CACHES = {
     "default": {
         "BACKEND": "apps.core.cache.FastRedisCache",  # reuses one client; see apps/core/cache.py
-        "LOCATION": env("REDIS_CACHE_URL", "redis://redis:6379/1"),
+        # Tests get their own Redis database: they clear the cache, which must never wipe a running dev stack.
+        "LOCATION": (env("REDIS_TEST_CACHE_URL", "redis://redis:6379/15") if TESTING
+                     else env("REDIS_CACHE_URL", "redis://redis:6379/1")),
         "TIMEOUT": 300,
         "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2, "health_check_interval": 30,
                     "max_connections": 64},
@@ -157,6 +163,8 @@ CELERY_TASK_ROUTES = {
     "apps.routers.prune_incidents": {"queue": "default"},
     "apps.routers.*": {"queue": "router"},
     "apps.packages.sync_router": {"queue": "router"},
+    "apps.devices.collect_router": {"queue": "router"},  # talks to the router; the rest is database only
+    "apps.devices.*": {"queue": "default"},
     "apps.payments.*": {"queue": "payments"},
     "apps.billing.*": {"queue": "payments"},
     "apps.notifications.*": {"queue": "notify"},
@@ -202,6 +210,8 @@ CELERY_BEAT_SCHEDULE = {
     "notifications-prune": {"task": "apps.notifications.prune", "schedule": crontab(hour=3, minute=50)},
     "sms-expiry-reminders": {"task": "apps.sms.expiry_reminders", "schedule": crontab(minute=5)},
     "sms-prune": {"task": "apps.sms.prune", "schedule": crontab(hour=4, minute=10)},
+    "devices-collect": {"task": "apps.devices.collect_all", "schedule": 60.0, "options": {"expires": 55}},
+    "devices-prune": {"task": "apps.devices.prune", "schedule": crontab(hour=4, minute=25)},
 }
 
 # --- i18n / static ----------------------------------------------------------

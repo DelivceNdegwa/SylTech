@@ -34,7 +34,22 @@ external calls (SMS) never inside a database transaction.
   packages where broadcasts are switched on. Queued in Celery, sent in batches, delivery tracked.
   Needs phase 4.
 
-## Phase 3: customer devices (Service availability → Customer analytics)
+## Phase 3: customer devices (Service availability → Customers) (first version done)
+
+Built in Python (`apps/devices`), as planned before a Go collector:
+- **Collector**: once a minute, one task per online router reads PPPoE and hotspot sessions, the Wi-Fi
+  registration table (signal, access point), DHCP hostnames and simple-queue rates in one API session with
+  `.proplist`. It skips the router if a sync holds it. Demo and sample routers get generated readings.
+- **Stored**: live state per router in Redis (5 minutes), `Subscriber.last_seen_at` (at most every 5
+  minutes), and `CustomerIssue` rows only when something is wrong (one open per customer and kind).
+- **Rules**: weak Wi-Fi (< -75 dBm, 3 readings), reconnects (3 in an hour, home customers), no speed
+  limit, more than 125% of the plan, online after expiry, one login in two places, paid but not seen for
+  2 hours (only once the router has been watched for 2 hours).
+- **Screens**: Service availability → Customers (health, needs attention, set up wrong, Wi-Fi signal,
+  device makers, by area, everyone online), and "Right now" on each subscriber.
+- Later: "Check now" (ping the device), speed vs plan under demand, per-customer baselines, alerts.
+
+### Original plan
 
 Needs the per-customer collector designed in `docs/MONITORING.md`, first in Python in the router
 gateway. Hotspot and PPPoE tabs, with the joint numbers at the top: health %, unhealthy, anomalies,
@@ -75,6 +90,8 @@ Stored as incidents and a per-customer baseline only. Raw readings are never sto
 
 1. Live sessions and customer device health (phase 3): who's online on PPPoE and hotspot, devices,
    unhealthy and anomalies. Needs the per-customer collector (docs/MONITORING.md).
+1b. Staff profiles and roles (moved up by the client, 2026-11-16): invite staff with a role (Network
+   admin, Tech, Customer support, Finance, Super admin) and a dashboard and tour per role.
 2. M-Pesa Paybill / C2B: customers paying to the paybill with an account number, matched to them.
 3. Email notifications, alongside SMS.
 4. Downloadable reports: a CSV download on every table in the ISP dashboard.
@@ -84,6 +101,5 @@ Stored as incidents and a per-customer baseline only. Raw readings are never sto
 8. Platform tickets inbox: ISP-to-Syltech tickets, and "Report issue" from a failed SMS test.
 9. Staging and production deployment, plus a backup and restore guide (when a server is ready).
 
-Paused: staff roles with role-based dashboards and a platform tour (Network admin, Tech, Customer
-support, Finance, Super admin). Skipped for now: technician jobs, branches and equipment records.
+Skipped for now: technician jobs, branches and equipment records.
 Waiting on the client: HostPinnacle and Crossgate SMS API docs.

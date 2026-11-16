@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, KeyRound, Power, RefreshCw, Smartphone, Ticket } from "lucide-react";
 
+import { SubscriberLive } from "@/components/customer-health";
 import { Alert, Button, cx, Led, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { type PackageList, validity } from "@/lib/packages";
@@ -45,6 +46,7 @@ function Detail({ id }: { id: string }) {
           <History s={s} />
         </div>
         <div className="flex flex-col gap-4">
+          <SubscriberLive id={s.id} />
           {s.kind === "pppoe" && <Credentials s={s} canEdit={canEdit} autoShow={isNew} />}
           <Details s={s} canEdit={canEdit} onChange={changed} />
           <RouterStatus s={s} />

@@ -49,6 +49,8 @@ class Subscriber(TenantModel):
     is_disabled = models.BooleanField(default=False, help_text="Switched off by the ISP regardless of expiry.")
     expired_handled_at = models.DateTimeField(null=True, blank=True,
                                               help_text="When the expiry sweep cut the service off.")
+    last_seen_at = models.DateTimeField(null=True, blank=True,
+                                        help_text="Last time the live collector saw them online (to 5 minutes).")
 
     class Meta:
         constraints = [

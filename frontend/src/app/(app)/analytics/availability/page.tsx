@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useMemo, useState } from "react";
 
+import { CustomerHealth } from "@/components/customer-health";
 import { DailyBars, DownNow, HourBars, IncidentLog } from "@/components/reliability";
-import { cx, Led, PageHeader, Segmented } from "@/components/ui";
+import { cx, Led, PageHeader, Segmented, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { type AvailGroup, type Availability, dur, type Incident, pctText, pctTone } from "@/lib/analytics";
 import { usePoll } from "@/lib/routers";
@@ -12,6 +14,33 @@ import { usePoll } from "@/lib/routers";
 type Days = "7" | "30" | "90";
 
 export default function AvailabilityPage() {
+  return <Suspense fallback={<Spinner />}><Availability /></Suspense>;
+}
+
+function Availability() {
+  const q = useSearchParams();
+  const nav = useRouter();
+  const tab = q.get("tab") === "customers" ? "customers" : "routers";
+  return (
+    <div className="flex flex-col gap-5">
+      <PageHeader title="Service availability"
+        description={tab === "routers" ? "How reliably your routers keep customers online. Built from every outage Syltech has recorded."
+          : "How your customers' connections are doing right now: who's online, who's struggling, and what's set up wrong."} />
+      <div role="tablist" aria-label="Service availability" className="-mt-3 flex gap-1 border-b border-line">
+        {([["routers", "Routers"], ["customers", "Customers"]] as const).map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} data-tour={`avail-tab-${k}`}
+            onClick={() => nav.replace(k === "routers" ? "/analytics/availability" : "/analytics/availability?tab=customers")}
+            className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors", tab === k ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "routers" ? <RoutersView /> : <CustomerHealth />}
+    </div>
+  );
+}
+
+function RoutersView() {
   const [days, setDays] = useState<Days>("30");
   const [site, setSite] = useState("");
   const { data } = usePoll(() => api<Availability>(`/analytics/availability?days=${days}`), 60_000, [days], `avail:${days}`);
@@ -20,8 +49,9 @@ export default function AvailabilityPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title="Service availability" description="How reliably your routers keep customers online. Built from every outage Syltech has recorded."
-        actions={<Segmented label="Period" value={days} onChange={setDays} options={[{ value: "7", label: "7 days" }, { value: "30", label: "30 days" }, { value: "90", label: "90 days" }]} />} />
+      <div className="flex justify-end">
+        <Segmented label="Period" value={days} onChange={setDays} options={[{ value: "7", label: "7 days" }, { value: "30", label: "30 days" }, { value: "90", label: "90 days" }]} />
+      </div>
 
       <DownNow items={down} />
 
