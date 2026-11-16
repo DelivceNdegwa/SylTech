@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, KeyRound, Power, RefreshCw, Trash2 } from "lucide-react";
 
 import { Sparkline } from "@/components/sparkline";
+import { LocationEditor } from "@/components/location-editor";
 import { Crops, Readout, TileHead } from "@/components/telemetry";
 import { CLIENT_KINDS, RouterScene, type TunnelStage } from "@/components/three/router-scene";
 import { DailyBars, HourBars, IncidentLog } from "@/components/reliability";
@@ -16,6 +17,7 @@ import {
   bytes,
   fmtBps,
   MODE_LABEL,
+  forget,
   type RouterDetail,
   type RouterSample,
   shortModel,
@@ -196,6 +198,7 @@ function Connected({ r }: { r: RouterDetail }) {
       </div>
 
       <RouterReliability id={r.id} />
+      <RouterLocation r={r} />
 
       {/* trends */}
       <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4">
@@ -485,5 +488,13 @@ function RouterReliability({ id }: { id: string }) {
         <div className="mt-3"><IncidentLog routerId={id} showRouter={false} /></div>
       </details>
     </section>
+  );
+}
+
+function RouterLocation({ r }: { r: RouterDetail }) {
+  const { isp } = useSession();
+  return (
+    <LocationEditor routerId={r.id} site={r.site} lat={r.latitude ?? null} lng={r.longitude ?? null} reachKm={Number(r.reach_km ?? 3)}
+      canEdit={isp?.access?.routers === "write"} onSaved={() => { forget("routers"); forget(`router:${r.id}`); }} />
   );
 }

@@ -8,6 +8,9 @@ export type RouterRow = {
   id: string;
   name: string;
   site: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  reach_km?: number;
   mode: "hotspot" | "pppoe" | "both";
   status: RouterStatus;
   connection: "vpn" | "direct" | "demo";
