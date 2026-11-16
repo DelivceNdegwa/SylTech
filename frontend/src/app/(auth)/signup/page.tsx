@@ -95,7 +95,7 @@ export default function SignupPage() {
             <fieldset className="mt-1">
               <legend className="text-sm font-medium text-ink">Optional extras</legend>
               <p className="mb-3 mt-0.5 text-sm text-muted">Pick any you want now. You can change these later in Settings.</p>
-              <AddonPicker value={addons} onChange={setAddons} />
+              <AddonPicker value={addons} onChange={setAddons} only={["sms", "vouchers", "reports"]} />
             </fieldset>
             <Button type="submit" loading={submitting} className="mt-1 h-11">
               Create workspace

@@ -171,15 +171,26 @@ def test_only_the_owner_manages_admins(client, isp):
     assert send(client, "patch", f"/isp/team/{owner.pk}", ann, {"is_active": False}).status_code == 403
 
 
-def test_existing_sign_in_gets_access_without_a_link(client, isp, free_tier):
+def test_someone_working_for_another_isp_cant_be_added_yet(client, isp, free_tier):
     owner, shop = isp
     shop.addons = {**shop.addons, "team": True}
     shop.save()
-    other_owner, _ = make_isp(free_tier, email="mary@other.co.ke", name="Other Net")
+    make_isp(free_tier, email="mary@other.co.ke", name="Other Net")
     mary = {"email": "mary@other.co.ke", "full_name": "Mary", "role": "support"}
     res = send(client, "post", "/isp/team", owner, mary)
-    assert res.status_code == 201 and res.json()["token"] is None
-    assert Membership.objects.filter(user=other_owner, isp=shop, role="support", is_active=True).exists()
+    assert res.status_code == 409 and res.json()["error"]["code"] == "other_workspace"
+
+
+def test_removed_staff_can_be_given_access_again(client, isp):
+    owner, shop = isp
+    shop.addons = {**shop.addons, "team": True}
+    shop.save()
+    send(client, "post", "/isp/team", owner, {"email": "sam@kahawa.co.ke", "full_name": "Sam", "role": "support"})
+    sam = User.objects.get(email="sam@kahawa.co.ke")
+    send(client, "patch", f"/isp/team/{sam.pk}", owner, {"is_active": False})
+    res = send(client, "post", "/isp/team", owner, {"email": "sam@kahawa.co.ke", "full_name": "Sam", "role": "finance"})
+    assert res.status_code == 201
+    assert Membership.objects.get(user=sam, isp=shop).role == "finance"
 
 
 def test_platform_accounts_cant_join_an_isp_team(client, isp, platform_admin):

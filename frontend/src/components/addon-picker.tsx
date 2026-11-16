@@ -3,21 +3,26 @@
 import { Check } from "lucide-react";
 
 import { cx } from "@/components/ui";
-import { ADDONS, type Addon } from "@/lib/api";
+import { ADDONS, type Addon, type AddonPrice } from "@/lib/api";
 
-/** Three on/off cards for the optional extras. */
+/** On/off cards for the optional extras. Paid ones show their rate. `only` limits which are offered. */
 export function AddonPicker({
   value,
   onChange,
   disabled,
+  prices,
+  only,
 }: {
   value: Record<Addon, boolean>;
   onChange: (next: Record<Addon, boolean>) => void;
   disabled?: boolean;
+  prices?: Partial<Record<Addon, AddonPrice>>;
+  only?: readonly Addon[];
 }) {
   return (
     <div className="grid gap-2.5">
-      {ADDONS.map((a) => {
+      {ADDONS.filter((a) => !only || only.includes(a.key)).map((a) => {
+        const price = prices?.[a.key];
         const on = value[a.key];
         return (
           <label key={a.key}
@@ -36,6 +41,7 @@ export function AddonPicker({
             <span>
               <span className="block font-medium text-ink">{a.title}</span>
               <span className="mt-0.5 block text-sm text-ink-2">{a.body}</span>
+              {price && <span className="mt-1 block font-mono text-xs text-muted">Billed: {price.currency} {price.rate} {price.unit}</span>}
             </span>
           </label>
         );
@@ -44,4 +50,4 @@ export function AddonPicker({
   );
 }
 
-export const NO_ADDONS: Record<Addon, boolean> = { sms: false, vouchers: false, reports: false };
+export const NO_ADDONS: Record<Addon, boolean> = { sms: false, vouchers: false, reports: false, team: false };

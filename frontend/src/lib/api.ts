@@ -104,6 +104,8 @@ export type User = {
   is_platform_admin: boolean;
   memberships: Membership[];
   tour?: { seen?: string; done?: string[]; dismissed?: boolean };
+  platform_role?: string;
+  platform_access?: Record<string, "read" | "write">;
 };
 export type Tier = {
   id: number;
@@ -162,7 +164,11 @@ export const ADDONS = [
   { key: "sms", title: "SMS notifications", body: "Text customers payment receipts and expiry reminders." },
   { key: "vouchers", title: "Voucher codes", body: "Print or sell prepaid codes for hotspot access." },
   { key: "reports", title: "Business reports", body: "Revenue, growth and usage summaries for your business." },
+  { key: "team", title: "Team", body: "Add staff with their own sign-in and role: admin, support, finance or technician." },
 ] as const;
+/** Add-ons that appear on the Syltech invoice; switching one on asks the ISP to accept the rate first. */
+export const PAID_ADDONS = ["sms", "team"] as const;
+export type AddonPrice = { rate: string; currency: string; unit: string; note: string };
 export type Addon = (typeof ADDONS)[number]["key"];
 
 export type CurrentISP = {
@@ -178,6 +184,8 @@ export type CurrentISP = {
   tier_expires_at: string | null;
   addons: Record<Addon, boolean>;
   usage: Record<"routers" | "subscribers" | "staff", Usage>;
+  access: Record<string, "read" | "write">;
+  addon_prices: Partial<Record<Addon, AddonPrice>>;
   billing: Billing;
   created_at: string;
   test_payments: { gateway: "mpesa" | "kopokopo"; charge: number }[];

@@ -218,7 +218,9 @@ def update_me(request, data: MeIn):
 
 
 TOUR_CHAPTERS = Literal["start", "routers", "packages", "customers", "payments", "vouchers", "analytics",
-                        "tickets", "sms", "settings"]
+                        "tickets", "sms", "settings",
+                        # platform console
+                        "p_start", "p_network", "p_isps", "p_money", "p_integrations", "p_content", "p_staff"]
 
 
 class TourIn(Schema):
@@ -228,6 +230,10 @@ class TourIn(Schema):
 
 @router.put("/me/tour", response=OkOut, auth=jwt_auth)
 def save_tour(request, data: TourIn):
+    return _save_tour(request, data)
+
+
+def _save_tour(request, data: TourIn):
     """Remember which tour chapters this person finished, so the guide greets them as a returning user."""
     user = request.auth
     user.tour = {"seen": timezone.localdate().isoformat(), "done": sorted(set(data.done)),
@@ -348,3 +354,8 @@ def platform_invite_info(request, t: str):
 @platform_auth_router.post("/join", response=SessionOut, auth=None)
 def platform_join(request, response: HttpResponse, data: JoinIn):
     return _join(request, response, data, tokens.PLATFORM)
+
+
+@platform_auth_router.put("/me/tour", response=OkOut, auth=platform_auth)
+def platform_save_tour(request, data: TourIn):
+    return _save_tour(request, data)

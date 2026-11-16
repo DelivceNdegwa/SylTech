@@ -4,7 +4,9 @@ import { redirect } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
-import { Alert, Button, PageHeader, Spinner } from "@/components/ui";
+import Link from "next/link";
+
+import { Alert, Button, PageHeader, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money, type Band, type Tariff } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
@@ -34,7 +36,7 @@ export default function TariffPage() {
 
 function Tabs() {
   const [all, setAll] = useState<Tariff | null>(null);
-  const [kind, setKind] = useState<Kind>("pppoe");
+  const [kind, setKind] = useState<Kind | "addons">("pppoe");
   const [error, setError] = useState("");
   useEffect(() => {
     api<Tariff>("/platform/tariff").then(setAll).catch((e) => setError(e instanceof ApiError ? e.message : "Couldn't load the tariff."));
@@ -45,14 +47,14 @@ function Tabs() {
       <PageHeader title="Tariff"
         description="What an ISP pays Syltech each month. There are two tariffs: one for PPPoE customers and one for hotspot users. An ISP pays both, each for its own count; a type with no active customers costs nothing." />
       <div role="tablist" aria-label="Tariff" className="mb-5 flex gap-1 border-b border-line">
-        {(Object.keys(KIND_TEXT) as Kind[]).map((k) => (
+        {([...(Object.keys(KIND_TEXT) as Kind[]), "addons"] as const).map((k) => (
           <button key={k} role="tab" aria-selected={kind === k} onClick={() => setKind(k)}
             className={"-mb-px border-b-2 px-4 py-2.5 text-sm transition-colors " + (kind === k ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
-            {KIND_TEXT[k].tab}
+            {k === "addons" ? "Paid add-ons" : KIND_TEXT[k].tab}
           </button>
         ))}
       </div>
-      <Inner key={kind} kind={kind} saved={all[kind]} onSaved={setAll} />
+      {kind === "addons" ? <AddonRates /> : <Inner key={kind} kind={kind} saved={all[kind]} onSaved={setAll} />}
     </div>
   );
 }
@@ -181,6 +183,44 @@ function Inner({ kind, saved, onSaved }: { kind: Kind; saved: Band[]; onSaved: (
           <span className="font-mono text-ink">{money(feeFor(last, starts[rows.length - 1] + 25), currency)}</span> a month.
         </p>
       )}
+    </div>
+  );
+}
+
+/** Rates for add-ons billed on top of the tariff. ISPs see them before switching one on. */
+function AddonRates() {
+  const { user } = useSession();
+  const canEdit = user.platform_access?.tariff === "write";
+  const [fee, setFee] = useState<string | null>(null);
+  const [saved, setSaved] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api<{ staff_monthly_fee: string }>("/platform/addon-pricing").then((p) => { setFee(String(Number(p.staff_monthly_fee))); setSaved(String(Number(p.staff_monthly_fee))); })
+      .catch((e) => setErr(e instanceof ApiError ? e.message : "Couldn't load the rates."));
+  }, []);
+  if (fee === null) return err ? <Alert>{err}</Alert> : <Spinner label="Loading" />;
+  async function save() {
+    setBusy(true); setErr("");
+    try { const p = await api<{ staff_monthly_fee: string }>("/platform/addon-pricing", { method: "PUT", body: { staff_monthly_fee: fee || "0" } }); setSaved(String(Number(p.staff_monthly_fee))); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't save."); } finally { setBusy(false); }
+  }
+  return (
+    <div className="flex max-w-2xl flex-col gap-4">
+      <section className="panel px-6 py-5">
+        <h2 className="font-medium text-ink">Team</h2>
+        <p className="mt-1 text-sm text-ink-2">Per staff member (not the owner) per month, while the ISP has Team switched on. Applies to this month&rsquo;s invoices from now.</p>
+        {err && <div className="mt-3"><Alert>{err}</Alert></div>}
+        <div className="mt-4 flex flex-wrap items-end gap-3">
+          <TextField label="KES per staff member per month" inputMode="decimal" className="w-64" disabled={!canEdit}
+            value={fee} onChange={(e) => setFee(e.target.value.replace(/[^\d.]/g, ""))} />
+          {canEdit && <Button className="mb-0.5" loading={busy} disabled={fee === saved || fee === ""} onClick={save}>Save rate</Button>}
+        </div>
+      </section>
+      <section className="panel px-6 py-5">
+        <h2 className="font-medium text-ink">SMS</h2>
+        <p className="mt-1 text-sm text-ink-2">The fee per SMS unit is set with the SMS providers. <Link href="/platform/sms" className="underline underline-offset-4">Platform → SMS</Link></p>
+      </section>
     </div>
   );
 }

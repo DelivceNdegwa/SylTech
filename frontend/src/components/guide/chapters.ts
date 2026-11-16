@@ -20,9 +20,11 @@ export type Step = {
   list?: string[];
 };
 
-export type ChapterId = "start" | "routers" | "packages" | "customers" | "payments" | "vouchers" | "analytics" | "tickets" | "sms" | "settings";
+export type ChapterId = "start" | "routers" | "packages" | "customers" | "payments" | "vouchers" | "analytics" | "tickets" | "sms" | "settings"
+  | "p_start" | "p_network" | "p_isps" | "p_money" | "p_integrations" | "p_content" | "p_staff";
 
-export type Chapter = { id: ChapterId; title: string; blurb: string; minutes: number; steps: Step[] };
+/** `section`: shown only to roles whose access table includes it (none: everyone). */
+export type Chapter = { id: ChapterId; title: string; blurb: string; minutes: number; steps: Step[]; section?: string | string[] };
 
 export const CHAPTERS: Chapter[] = [
   {
@@ -46,7 +48,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "routers", title: "Connect a router", blurb: "Add a MikroTik and get it online.", minutes: 1,
+    id: "routers", section: "routers", title: "Connect a router", blurb: "Add a MikroTik and get it online.", minutes: 1,
     steps: [
       { route: "/routers", target: "actions", mood: "point", click: "Tap “Add a router”", title: "Start with your router",
         body: "Everything else (packages, customers, payments) runs through your routers, so this comes first." },
@@ -63,7 +65,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "packages", title: "Speeds and packages", blurb: "What you sell and for how much.", minutes: 1,
+    id: "packages", section: "packages", title: "Speeds and packages", blurb: "What you sell and for how much.", minutes: 1,
     steps: [
       { route: "/packages", target: "tab-speeds", mood: "point", title: "First, speeds",
         body: "A speed is just a limit, like 5 Mbps down and 2 Mbps up. Make a few once and reuse them in many packages." },
@@ -77,7 +79,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "customers", title: "Customers", blurb: "Add home customers and keep them renewing.", minutes: 1,
+    id: "customers", section: "subscribers", title: "Customers", blurb: "Add home customers and keep them renewing.", minutes: 1,
     steps: [
       { route: "/subscribers", target: "actions", mood: "point", title: "Add home customers here",
         body: "PPPoE customers get a username and password on your router. Hotspot customers appear by themselves when they pay on your hotspot page." },
@@ -89,7 +91,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "payments", title: "Getting paid", blurb: "M-Pesa in, packages on, automatically.", minutes: 1,
+    id: "payments", section: "payments", title: "Getting paid", blurb: "M-Pesa in, packages on, automatically.", minutes: 1,
     steps: [
       { route: "/settings/payments", target: ["mpesa", "settings-tabs"], mood: "point", title: "Connect your M-Pesa",
         body: "Add your till or paybill here. Your keys are encrypted, and Syltech never shows them again." },
@@ -101,7 +103,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "vouchers", title: "Vouchers", blurb: "Codes for shops, cash, and saying sorry.", minutes: 1,
+    id: "vouchers", section: "vouchers", title: "Vouchers", blurb: "Codes for shops, cash, and saying sorry.", minutes: 1,
     steps: [
       { route: "/vouchers", target: ["voucher-issue", "header"], mood: "point", click: "Tap “Issue one voucher”", title: "One code for one customer",
         body: "For someone who paid cash, whose M-Pesa payment didn't switch on, or as a thank-you." },
@@ -114,7 +116,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "analytics", title: "Analytics", blurb: "Reliability, customers and money.", minutes: 1,
+    id: "analytics", section: ["availability", "customer_analytics", "payment_analytics"], title: "Analytics", blurb: "Reliability, customers and money.", minutes: 1,
     steps: [
       { route: "/analytics/availability", target: ["avail-summary", "header"], mood: "point", title: "How reliable is your network?",
         body: "Availability by router, area and router model. If one area keeps dropping, it's often power or the backhaul, not the router." },
@@ -130,7 +132,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "tickets", title: "Tickets", blurb: "Never forget a customer's problem.", minutes: 1,
+    id: "tickets", section: "tickets", title: "Tickets", blurb: "Never forget a customer's problem.", minutes: 1,
     steps: [
       { route: "/tickets/customers", target: ["ticket-new", "header"], mood: "point", title: "Log every problem",
         body: "When a customer calls (“no internet since morning”), open a ticket. Add notes as you work on it and resolve it when it's fixed." },
@@ -140,7 +142,7 @@ export const CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "sms", title: "SMS and broadcasts", blurb: "Automatic messages and offers.", minutes: 1,
+    id: "sms", section: "sms", title: "SMS and broadcasts", blurb: "Automatic messages and offers.", minutes: 1,
     steps: [
       { route: "/settings/sms", target: ["sms-config", "sms-tabs"], mood: "point", title: "Connect your SMS provider",
         body: "Pick your provider, enter your account details and send a test. Then messages go out by themselves: payment received, expiring soon, package ended." },
@@ -163,3 +165,95 @@ export const CHAPTERS: Chapter[] = [
 ];
 
 export const chapter = (id: string) => CHAPTERS.find((c) => c.id === id);
+
+/** The page a route belongs to, for skipping steps outside someone's role (mirrors apps/accounts/roles.py). */
+const ROUTE_SECTIONS: [string, string][] = [
+  ["/routers", "routers"], ["/packages", "packages"], ["/subscribers", "subscribers"], ["/payments", "payments"],
+  ["/vouchers", "vouchers"], ["/analytics/availability", "availability"], ["/analytics/customers", "customer_analytics"],
+  ["/analytics/payments", "payment_analytics"], ["/tickets", "tickets"], ["/settings/payments", "payment_settings"],
+  ["/settings/sms", "sms"], ["/settings/billing", "billing"], ["/settings/team", "team"],
+  ["/platform/network", "network"], ["/platform/isps", "isps"], ["/platform/billing", "billing"], ["/platform/tariff", "tariff"],
+  ["/platform/tiers", "tariff"], ["/platform/content", "content"], ["/platform/sms", "sms"], ["/platform/staff", "staff"],
+  ["/platform/settings/security", "security"], ["/platform/settings", "payments"],
+];
+
+export function routeSection(route?: string): string | null {
+  if (!route) return null;
+  const path = route.split("?")[0];
+  let best: [string, string] | null = null;
+  for (const r of ROUTE_SECTIONS) if ((path === r[0] || path.startsWith(r[0] + "/")) && (!best || r[0].length > best[0].length)) best = r;
+  return best ? best[1] : null;
+}
+
+/** The chapters (and steps) this person can follow, given their access table. */
+export function chaptersFor(list: Chapter[], access: Record<string, string> | null): Chapter[] {
+  if (!access) return list;
+  const ok = (sec: string | null) => sec === null || sec in access;
+  return list
+    .filter((c) => !c.section || (Array.isArray(c.section) ? c.section.some((x) => x in access) : c.section in access))
+    .map((c) => ({ ...c, steps: c.steps.filter((st) => ok(routeSection(st.route))) }))
+    .filter((c) => c.steps.length > 0);
+}
+
+/** Syltech's own console, one chapter per area; each person sees the ones their role covers. */
+export const PLATFORM_CHAPTERS: Chapter[] = [
+  {
+    id: "p_start", title: "The platform console", blurb: "Where things are, and what your role covers.", minutes: 1,
+    steps: [
+      { route: "/platform/overview", target: ["nav", "menu"], mood: "point", title: "Your part of Syltech",
+        body: "The menu shows only what your role covers. Network admins see the network, finance sees billing and the tariff, tech sees the integrations, support sees ISPs and site content." },
+      { route: "/platform/overview", target: ["header"], mood: "wave", title: "The overview",
+        body: "How many ISPs are active, routers online and customers served, at a glance.",
+        tip: "Need a page your role doesn't include? Ask a super admin to change your role under Staff." },
+    ],
+  },
+  {
+    id: "p_network", section: "network", title: "The network", blurb: "Every ISP's routers, what's down.", minutes: 1,
+    steps: [
+      { route: "/platform/network", target: ["header"], mood: "point", title: "Every router, one list",
+        body: "Down routers come first, longest outage at the top, with the ISP and area. A router an ISP switched off isn't counted as down." },
+      { route: "/platform/network", target: ["header"], mood: "think", title: "Not connected yet",
+        body: "Routers an ISP added but never finished setting up. A short call often gets them online.",
+        tip: "Many routers down in one area at once usually means power or the upstream link, not the ISP." },
+    ],
+  },
+  {
+    id: "p_isps", section: "isps", title: "ISPs", blurb: "The businesses on Syltech.", minutes: 1,
+    steps: [
+      { route: "/platform/isps", target: ["header"], mood: "point", title: "Every ISP",
+        body: "Their plan, status and size. Suspend one that hasn't paid, or reactivate it once it has." },
+    ],
+  },
+  {
+    id: "p_money", section: ["billing", "tariff"], title: "Billing and the tariff", blurb: "What ISPs pay and how.", minutes: 1,
+    steps: [
+      { route: "/platform/billing", target: ["header"], mood: "point", title: "Invoices",
+        body: "One invoice per ISP per month: the PPPoE and hotspot tariff, plus SMS and Team if they use them. Record payments and reverse mistakes here." },
+      { route: "/platform/tariff", target: ["header"], mood: "think", title: "The tariff and add-on rates",
+        body: "Bands by number of customers, and the rates for paid add-ons. ISPs see a rate and agree to it before an add-on is switched on." },
+    ],
+  },
+  {
+    id: "p_integrations", section: ["sms", "security"], title: "Integrations", blurb: "SMS providers, payments, security.", minutes: 1,
+    steps: [
+      { route: "/platform/sms", target: ["header"], mood: "point", title: "SMS providers",
+        body: "Add a provider from its curl example, test it with real details, then verify it. Only verified providers reach ISPs." },
+      { route: "/platform/settings/security", target: ["header"], mood: "think", title: "Keys and payment mode",
+        body: "Key rotation, and test mode for payments (token charges while testing with real phones)." },
+    ],
+  },
+  {
+    id: "p_content", section: "content", title: "Site content", blurb: "Guides, FAQs and provider search.", minutes: 1,
+    steps: [
+      { route: "/platform/content", target: ["header"], mood: "point", title: "What the public sees",
+        body: "Guides and FAQs on the website, and who appears in the provider search." },
+    ],
+  },
+  {
+    id: "p_staff", section: "staff", title: "Staff", blurb: "Syltech's team and their roles.", minutes: 1,
+    steps: [
+      { route: "/platform/staff", target: ["header"], mood: "point", title: "Your team",
+        body: "Invite someone with a role, send them their link, change roles or remove access. There's always at least one super admin." },
+    ],
+  },
+];

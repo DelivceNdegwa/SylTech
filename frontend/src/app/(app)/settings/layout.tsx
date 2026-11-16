@@ -1,14 +1,22 @@
+"use client";
+
 import { SettingsTabs } from "@/components/settings-tabs";
+import { useSession } from "@/lib/session";
+
+const TABS = [
+  { href: "/settings", label: "General", section: null },
+  { href: "/settings/team", label: "Team", section: "team" },
+  { href: "/settings/payments", label: "Payments", section: "payment_settings" },
+  { href: "/settings/sms", label: "SMS", section: "sms" },
+  { href: "/settings/billing", label: "Billing", section: "billing" },
+];
 
 export default function IspSettingsLayout({ children }: { children: React.ReactNode }) {
+  const { isp } = useSession();
+  const access = isp?.access ?? {};
   return (
     <div className="max-w-5xl">
-      <SettingsTabs title="Settings" tabs={[
-        { href: "/settings", label: "General" },
-        { href: "/settings/payments", label: "Payments" },
-        { href: "/settings/sms", label: "SMS" },
-        { href: "/settings/billing", label: "Billing" },
-      ]} />
+      <SettingsTabs title="Settings" tabs={TABS.filter((t) => !t.section || t.section in access)} />
       {children}
     </div>
   );

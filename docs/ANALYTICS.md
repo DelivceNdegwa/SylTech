@@ -90,8 +90,7 @@ Stored as incidents and a per-customer baseline only. Raw readings are never sto
 
 1. Live sessions and customer device health (phase 3): who's online on PPPoE and hotspot, devices,
    unhealthy and anomalies. Needs the per-customer collector (docs/MONITORING.md).
-1b. Staff profiles and roles (moved up by the client, 2026-11-16): invite staff with a role (Network
-   admin, Tech, Customer support, Finance, Super admin) and a dashboard and tour per role.
+1b. Staff profiles and roles: done. See docs/STAFF_ROLES.md.
 2. M-Pesa Paybill / C2B: customers paying to the paybill with an account number, matched to them.
 3. Email notifications, alongside SMS.
 4. Downloadable reports: a CSV download on every table in the ISP dashboard.

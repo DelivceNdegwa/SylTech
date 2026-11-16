@@ -9,7 +9,7 @@ import { cx } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
-import { CHAPTERS, type Chapter, type ChapterId, chapter, type Step } from "./chapters";
+import { CHAPTERS, type Chapter, type ChapterId, chaptersFor, PLATFORM_CHAPTERS, type Step } from "./chapters";
 import { Mascot } from "./mascot";
 
 type Mode =
@@ -26,9 +26,14 @@ const KEY = "syltech-tour";
 const isDesktop = () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches;
 const steps = (c: Chapter): Step[] => c.steps.filter((s) => !s.desktopOnly || isDesktop());
 
-/** Wraps the ISP dashboard. Greets first-time users, remembers finished sections on the server. */
-export function TourProvider({ children }: { children: React.ReactNode }) {
+/** Wraps the dashboard (ISP or platform). Greets first-time users, remembers finished sections on the server.
+ * Only the sections someone's role covers are offered. */
+export function TourProvider({ children, scope = "isp" }: { children: React.ReactNode; scope?: "isp" | "platform" }) {
   const { user, isp } = useSession();
+  const access = scope === "platform" ? user.platform_access ?? {} : isp?.access ?? null;
+  const list = useMemo(() => chaptersFor(scope === "platform" ? PLATFORM_CHAPTERS : CHAPTERS, access), [scope, access]);
+  const workspace = scope === "platform" ? "the Syltech console" : isp?.name ?? "";
+  const ready = scope === "platform" || Boolean(isp);
   const [done, setDone] = useState<string[]>(user.tour?.done ?? []);
   const [seen, setSeen] = useState(Boolean(user.tour?.seen));
   const [mode, setModeState] = useState<Mode | null>(null);
@@ -40,29 +45,30 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
 
   // Resume a tour interrupted by a reload; otherwise greet someone who has never seen the guide.
   useEffect(() => {
-    if (!isp) return;
+    if (!ready) return;
     try {
       const saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Mode | null;
-      if (saved?.kind === "step" && chapter(saved.ch)) { setModeState(saved); return; }
+      if (saved?.kind === "step" && list.some((c) => c.id === saved.ch)) { setModeState(saved); return; }
     } catch { /* ignore */ }
     if (!user.tour?.seen) {
       const t = setTimeout(() => setModeState({ kind: "welcome" }), 900);
       return () => clearTimeout(t);
     }
-  }, [isp, user.tour?.seen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, user.tour?.seen]);
 
-  const save = useCallback((list: string[], dismissed = false) => {
+  const save = useCallback((ids: string[], dismissed = false) => {
     setSeen(true);
-    api("/auth/me/tour", { method: "PUT", body: { done: list, dismissed } }).catch(() => {});
-  }, []);
+    api(scope === "platform" ? "/platform-auth/me/tour" : "/auth/me/tour", { method: "PUT", body: { done: ids, dismissed } }).catch(() => {});
+  }, [scope]);
 
   const value = useMemo<Ctx>(() => ({ open: () => setMode(seen ? { kind: "menu" } : { kind: "welcome" }), active: mode !== null }), [seen, mode, setMode]);
 
   return (
     <TourContext.Provider value={value}>
       {children}
-      {mode && isp && (
-        <Tour mode={mode} setMode={setMode} done={done} firstName={user.full_name.split(" ")[0] || "there"} ispName={isp.name}
+      {mode && ready && list.length > 0 && (
+        <Tour list={list} scope={scope} mode={mode} setMode={setMode} done={done} firstName={user.full_name.split(" ")[0] || "there"} ispName={workspace}
           onStart={() => { if (!seen) save(done); }}
           onLater={() => { save(done, true); setMode(null); }}
           onChapterDone={(id) => { const next = done.includes(id) ? done : [...done, id]; setDone(next); save(next); }} />
@@ -71,8 +77,8 @@ export function TourProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Tour({ mode, setMode, done, firstName, ispName, onStart, onLater, onChapterDone }: {
-  mode: Mode; setMode: (m: Mode | null) => void; done: string[]; firstName: string; ispName: string;
+function Tour({ list, scope, mode, setMode, done, firstName, ispName, onStart, onLater, onChapterDone }: {
+  list: Chapter[]; scope: "isp" | "platform"; mode: Mode; setMode: (m: Mode | null) => void; done: string[]; firstName: string; ispName: string;
   onStart: () => void; onLater: () => void; onChapterDone: (id: ChapterId) => void;
 }) {
   const [mounted, setMounted] = useState(false);
@@ -81,12 +87,14 @@ function Tour({ mode, setMode, done, firstName, ispName, onStart, onLater, onCha
 
   const start = (id: ChapterId) => { onStart(); setMode({ kind: "step", ch: id, i: 0 }); };
   let body: React.ReactNode;
-  if (mode.kind === "welcome") body = <Welcome ispName={ispName} onGo={() => start("start")} onLater={onLater} />;
-  else if (mode.kind === "menu") body = <Menu firstName={firstName} done={done} onPick={start} onClose={() => setMode(null)} />;
+  const chapter = (id: string) => list.find((c) => c.id === id);
+  const first = list[0].id;
+  if (mode.kind === "welcome") body = <Welcome ispName={ispName} platform={scope === "platform"} onGo={() => start(first)} onLater={onLater} />;
+  else if (mode.kind === "menu") body = <Menu list={list} firstName={firstName} done={done} onPick={start} onStartOver={() => start(first)} onClose={() => setMode(null)} />;
   else if (mode.kind === "done") {
-    const idx = CHAPTERS.findIndex((c) => c.id === mode.ch);
-    const next = CHAPTERS.slice(idx + 1).find((c) => !done.includes(c.id)) ?? CHAPTERS[idx + 1];
-    body = <Finished ch={chapter(mode.ch)!} next={next} doneCount={done.length} onNext={() => next && start(next.id)}
+    const idx = list.findIndex((c) => c.id === mode.ch);
+    const next = list.slice(idx + 1).find((c) => !done.includes(c.id)) ?? list[idx + 1];
+    body = <Finished total={list.length} ch={chapter(mode.ch)!} next={next} doneCount={list.filter((c) => done.includes(c.id)).length} onNext={() => next && start(next.id)}
       onMenu={() => setMode({ kind: "menu" })} onClose={() => setMode(null)} />;
   } else {
     const c = chapter(mode.ch)!;
@@ -127,15 +135,16 @@ function Modal({ children, label, onClose }: { children: React.ReactNode; label:
   );
 }
 
-function Welcome({ ispName, onGo, onLater }: { ispName: string; onGo: () => void; onLater: () => void }) {
+function Welcome({ ispName, platform, onGo, onLater }: { ispName: string; platform: boolean; onGo: () => void; onLater: () => void }) {
   return (
     <Modal label="Your system guide" onClose={onLater}>
       <div className="flex flex-col items-center text-center">
         <Mascot mood="wave" size={132} className="mt-2" />
         <h2 className="mt-4 text-xl font-semibold text-[var(--g-ink)]">Hi, I&rsquo;m your system guide!</h2>
         <p className="mt-3 max-w-sm text-[var(--g-ink-2)]">
-          I&rsquo;ll show you around <strong className="text-[var(--g-ink)]">{ispName}</strong> in short sections, in the order you&rsquo;d set
-          things up: routers, then speeds and packages, then customers and payments.
+          I&rsquo;ll show you around <strong className="text-[var(--g-ink)]">{ispName}</strong> in short sections{platform
+            ? ", covering the parts your role looks after."
+            : <>, in the order you&rsquo;d set things up: routers, then speeds and packages, then customers and payments.</>}
         </p>
         <p className="mt-2 text-sm text-[var(--g-muted)]">About a minute each. Stop whenever you like.</p>
         <div className="mt-6 flex w-full flex-col gap-2.5">
@@ -148,13 +157,13 @@ function Welcome({ ispName, onGo, onLater }: { ispName: string; onGo: () => void
   );
 }
 
-function Menu({ firstName, done, onPick, onClose }: { firstName: string; done: string[]; onPick: (id: ChapterId) => void; onClose: () => void }) {
-  const finished = CHAPTERS.filter((c) => done.includes(c.id)).length;
-  const firstOpen = CHAPTERS.find((c) => !done.includes(c.id));
+function Menu({ list, firstName, done, onPick, onStartOver, onClose }: { list: Chapter[]; firstName: string; done: string[]; onPick: (id: ChapterId) => void; onStartOver: () => void; onClose: () => void }) {
+  const finished = list.filter((c) => done.includes(c.id)).length;
+  const firstOpen = list.find((c) => !done.includes(c.id));
   return (
     <Modal label="Choose a section" onClose={onClose}>
       <div className="flex items-center gap-4">
-        <Mascot mood={finished === CHAPTERS.length ? "cheer" : "wave"} size={84} />
+        <Mascot mood={finished === list.length ? "cheer" : "wave"} size={84} />
         <div>
           <h2 className="text-xl font-semibold text-[var(--g-ink)]">Glad to see you again, {firstName}!</h2>
           <p className="mt-1 text-sm text-[var(--g-ink-2)]">Which section would you like to explore?</p>
@@ -162,12 +171,12 @@ function Menu({ firstName, done, onPick, onClose }: { firstName: string; done: s
       </div>
       <div className="mt-5 flex items-center gap-3 text-xs text-[var(--g-ink-2)]">
         <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--g-soft)]">
-          <span className="block h-full rounded-full bg-[var(--g-green)] transition-[width] duration-500" style={{ width: `${(finished / CHAPTERS.length) * 100}%` }} />
+          <span className="block h-full rounded-full bg-[var(--g-green)] transition-[width] duration-500" style={{ width: `${(finished / list.length) * 100}%` }} />
         </span>
-        {finished} of {CHAPTERS.length} done
+        {finished} of {list.length} done
       </div>
       <ol className="mt-4 grid gap-2 sm:grid-cols-2">
-        {CHAPTERS.map((c, n) => {
+        {list.map((c, n) => {
           const ok = done.includes(c.id);
           return (
             <li key={c.id}>
@@ -187,17 +196,17 @@ function Menu({ firstName, done, onPick, onClose }: { firstName: string; done: s
         })}
       </ol>
       <div className="mt-5 flex flex-col gap-2.5 sm:flex-row-reverse">
-        <button onClick={() => onPick("start")} className="guide-btn sm:flex-1">Start from the beginning</button>
+        <button onClick={onStartOver} className="guide-btn sm:flex-1">Start from the beginning</button>
         <button onClick={onClose} className="guide-btn-quiet sm:flex-1">Not now</button>
       </div>
     </Modal>
   );
 }
 
-function Finished({ ch, next, doneCount, onNext, onMenu, onClose }: {
-  ch: Chapter; next?: Chapter; doneCount: number; onNext: () => void; onMenu: () => void; onClose: () => void;
+function Finished({ total, ch, next, doneCount, onNext, onMenu, onClose }: {
+  total: number; ch: Chapter; next?: Chapter; doneCount: number; onNext: () => void; onMenu: () => void; onClose: () => void;
 }) {
-  const all = doneCount >= CHAPTERS.length;
+  const all = doneCount >= total;
   return (
     <Modal label="Section finished" onClose={onClose}>
       <div className="flex flex-col items-center text-center">
@@ -208,7 +217,7 @@ function Finished({ ch, next, doneCount, onNext, onMenu, onClose }: {
         <h2 className="mt-4 text-xl font-semibold text-[var(--g-ink)]">{all ? "You've seen it all!" : "Nice work!"}</h2>
         <p className="mt-2 max-w-sm text-[var(--g-ink-2)]">
           {all ? "That's every section. I'm here under Take a tour whenever you need a refresher."
-            : <>You finished <strong className="text-[var(--g-ink)]">{ch.title}</strong>. {doneCount} of {CHAPTERS.length} sections done.</>}
+            : <>You finished <strong className="text-[var(--g-ink)]">{ch.title}</strong>. {doneCount} of {total} sections done.</>}
         </p>
         <div className="mt-6 flex w-full flex-col gap-2.5">
           {next && !all && <button data-autofocus onClick={onNext} className="guide-btn">Next: {next.title}</button>}

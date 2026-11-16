@@ -33,6 +33,13 @@ export function InvoiceView({ inv, onReverse }: { inv: InvoiceDetail; onReverse?
                 <td className="py-2.5 text-right font-mono text-ink">{money(inv.sms_fee ?? "0")}</td>
               </tr>
             )}
+            {Number(inv.staff_fee ?? 0) > 0 && (
+              <tr>
+                <td className="py-2.5 text-ink">Team</td>
+                <td className="py-2.5 text-muted"><span className="font-mono text-ink-2">{inv.staff_count}</span> staff · KES {inv.staff_rate} each per month</td>
+                <td className="py-2.5 text-right font-mono text-ink">{money(inv.staff_fee ?? "0")}</td>
+              </tr>
+            )}
           </tbody>
           <tfoot>
             <tr className="border-t border-line-strong"><td className="pt-3 text-ink" colSpan={2}>Total</td><td className="pt-3 text-right font-mono text-ink">{money(inv.amount, inv.currency)}</td></tr>

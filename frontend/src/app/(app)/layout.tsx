@@ -14,6 +14,7 @@ import {
   LogOut,
   Menu,
   MessageSquareText,
+  Network,
   Newspaper,
   Package,
   PanelLeftClose,
@@ -24,6 +25,7 @@ import {
   Ticket,
   TrendingUp,
   UserCheck,
+  UserCog,
   Users,
   X,
 } from "lucide-react";
@@ -38,33 +40,52 @@ import { api } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
 import { SessionProvider, useSession } from "@/lib/session";
 
-const ISP_NAV = [
-  { href: "/overview", label: "Overview", icon: Gauge },
-  { href: "/routers", label: "Routers", icon: RouterIcon },
-  { href: "/packages", label: "Packages", icon: Package },
-  { href: "/subscribers", label: "Subscribers", icon: Users },
-  { href: "/payments", label: "Payments", icon: CreditCard },
-  { href: "/vouchers", label: "Vouchers", icon: Ticket, addon: "vouchers" as const },
+// `section` is the part of the access table (apps/accounts/roles.py) a page belongs to: the menu shows it only
+// when the signed-in person's role includes that section, and the page itself is guarded the same way.
+type NavItem = { href: string; label: string; icon: React.ComponentType<{ size?: number; className?: string }>; section: string; addon?: "vouchers" };
+const ISP_NAV: NavItem[] = [
+  { href: "/overview", label: "Overview", icon: Gauge, section: "overview" },
+  { href: "/routers", label: "Routers", icon: RouterIcon, section: "routers" },
+  { href: "/packages", label: "Packages", icon: Package, section: "packages" },
+  { href: "/subscribers", label: "Subscribers", icon: Users, section: "subscribers" },
+  { href: "/payments", label: "Payments", icon: CreditCard, section: "payments" },
+  { href: "/vouchers", label: "Vouchers", icon: Ticket, section: "vouchers", addon: "vouchers" },
 ];
-const ISP_ANALYTICS = [
-  { href: "/analytics/availability", label: "Service availability", icon: Activity },
-  { href: "/analytics/customers", label: "Customers", icon: UserCheck },
-  { href: "/analytics/payments", label: "Payments", icon: TrendingUp },
+const ISP_ANALYTICS: NavItem[] = [
+  { href: "/analytics/availability", label: "Service availability", icon: Activity, section: "availability" },
+  { href: "/analytics/customers", label: "Customers", icon: UserCheck, section: "customer_analytics" },
+  { href: "/analytics/payments", label: "Payments", icon: TrendingUp, section: "payment_analytics" },
 ];
-const ISP_TICKETS = [
-  { href: "/tickets/customers", label: "Customer tickets", icon: LifeBuoy },
+const ISP_TICKETS: NavItem[] = [
+  { href: "/tickets/customers", label: "Customer tickets", icon: LifeBuoy, section: "tickets" },
 ];
-const ISP_BOTTOM = [{ href: "/settings", label: "Settings", icon: Settings }];
-const PLATFORM_NAV = [
-  { href: "/platform/overview", label: "Platform overview", icon: Activity },
-  { href: "/platform/isps", label: "ISPs", icon: Building2 },
-  { href: "/platform/billing", label: "Billing", icon: Receipt },
-  { href: "/platform/tariff", label: "Tariff", icon: Banknote },
-  { href: "/platform/tiers", label: "Plans", icon: Layers },
-  { href: "/platform/content", label: "Site content", icon: Newspaper },
-  { href: "/platform/sms", label: "SMS", icon: MessageSquareText },
+const ISP_BOTTOM: NavItem[] = [{ href: "/settings", label: "Settings", icon: Settings, section: "overview" }];
+const PLATFORM_NAV: NavItem[] = [
+  { href: "/platform/overview", label: "Platform overview", icon: Activity, section: "overview" },
+  { href: "/platform/network", label: "Network", icon: Network, section: "network" },
+  { href: "/platform/isps", label: "ISPs", icon: Building2, section: "isps" },
+  { href: "/platform/billing", label: "Billing", icon: Receipt, section: "billing" },
+  { href: "/platform/tariff", label: "Tariff", icon: Banknote, section: "tariff" },
+  { href: "/platform/tiers", label: "Plans", icon: Layers, section: "tariff" },
+  { href: "/platform/content", label: "Site content", icon: Newspaper, section: "content" },
+  { href: "/platform/sms", label: "SMS", icon: MessageSquareText, section: "sms" },
+  { href: "/platform/staff", label: "Staff", icon: UserCog, section: "staff" },
 ];
-const PLATFORM_BOTTOM = [{ href: "/platform/settings", label: "Settings", icon: Settings }];
+const PLATFORM_BOTTOM: NavItem[] = [{ href: "/platform/settings", label: "Settings", icon: Settings, section: "payments" }];
+
+/** Which section a page belongs to (longest matching menu path, plus pages not in the menu). */
+const EXTRA_PAGES: [string, string][] = [
+  ["/routers/new", "routers"], ["/subscribers/new", "subscribers"], ["/packages/new", "packages"],
+  ["/settings/payments", "payment_settings"], ["/settings/sms", "sms"], ["/settings/billing", "billing"],
+  ["/settings/team", "team"], ["/platform/settings/security", "security"], ["/platform/settings/advanced", "security"],
+];
+function sectionOf(pathname: string, items: NavItem[]): string | null {
+  let best: [string, string] | null = null;
+  for (const [href, section] of [...items.map((i) => [i.href, i.section] as [string, string]), ...EXTRA_PAGES]) {
+    if ((pathname === href || pathname.startsWith(href + "/")) && (!best || href.length > best[0].length)) best = [href, section];
+  }
+  return best ? best[1] : null;
+}
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
@@ -91,7 +112,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         )
       }
     >
-      {scope === "isp" ? <TourProvider><Shell scope={scope}>{children}</Shell></TourProvider> : <Shell scope={scope}>{children}</Shell>}
+      <TourProvider scope={scope}><Shell scope={scope}>{children}</Shell></TourProvider>
     </SessionProvider>
   );
 }
@@ -99,6 +120,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | "platform" }) {
   const { user, isp } = useSession();
   const pathname = usePathname();
+  const access = (scope === "platform" ? user.platform_access : isp?.access) ?? {};
+  const can = (i: NavItem) => i.section in access || (scope === "isp" && i.href === "/settings");
+  const allItems = scope === "platform" ? [...PLATFORM_NAV, ...PLATFORM_BOTTOM] : [...ISP_NAV, ...ISP_ANALYTICS, ...ISP_TICKETS, ...ISP_BOTTOM];
+  const pageSection = sectionOf(pathname, allItems);
+  const blocked = pageSection !== null && !(pageSection in access) && pathname !== "/settings";
   const router = useRouter();
   const [open, setOpen] = useState(false);
 
@@ -110,31 +136,32 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
   const nav = (
     <nav data-tour="nav" className="flex flex-1 flex-col gap-6 overflow-y-auto px-3 lg:in-data-[sidebar=slim]:gap-3 lg:in-data-[sidebar=slim]:px-2.5" aria-label="Main">
       {scope === "isp" && isp && (
-        <NavGroup items={ISP_NAV.filter((i) => !("addon" in i && i.addon) || isp.addons[i.addon])} pathname={pathname} onNavigate={() => setOpen(false)} />
+        <NavGroup items={ISP_NAV.filter((i) => (!i.addon || isp.addons[i.addon]) && can(i))} pathname={pathname} onNavigate={() => setOpen(false)} />
       )}
-      {scope === "isp" && isp && (
+      {scope === "isp" && isp && ISP_ANALYTICS.some(can) && (
         <div>
           <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60 lg:in-data-[sidebar=slim]:hidden">Analytics</p>
-          <NavGroup items={ISP_ANALYTICS} pathname={pathname} onNavigate={() => setOpen(false)} />
+          <NavGroup items={ISP_ANALYTICS.filter(can)} pathname={pathname} onNavigate={() => setOpen(false)} />
         </div>
       )}
-      {scope === "isp" && isp && (
+      {scope === "isp" && isp && ISP_TICKETS.some(can) && (
         <div>
           <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60 lg:in-data-[sidebar=slim]:hidden">Tickets</p>
-          <NavGroup items={ISP_TICKETS} pathname={pathname} onNavigate={() => setOpen(false)} />
+          <NavGroup items={ISP_TICKETS.filter(can)} pathname={pathname} onNavigate={() => setOpen(false)} />
         </div>
       )}
       {scope === "platform" && user.is_platform_admin && (
         <div>
           <p className="px-3 pb-2 text-xs font-medium text-sidebar-ink/60 lg:in-data-[sidebar=slim]:hidden">Syltech platform</p>
-          <NavGroup items={PLATFORM_NAV} pathname={pathname} onNavigate={() => setOpen(false)} />
+          <NavGroup items={PLATFORM_NAV.filter(can)} pathname={pathname} onNavigate={() => setOpen(false)} />
         </div>
       )}
       {/* Configuration lives at the bottom, apart from day-to-day work */}
       <div className="mt-auto border-t border-line pb-3 pt-3">
         {scope === "isp" && isp && <TakeTour onOpen={() => setOpen(false)} />}
         {scope === "isp" && isp && <NavGroup items={ISP_BOTTOM} pathname={pathname} onNavigate={() => setOpen(false)} />}
-        {scope === "platform" && user.is_platform_admin && <NavGroup items={PLATFORM_BOTTOM} pathname={pathname} onNavigate={() => setOpen(false)} />}
+        {scope === "platform" && user.is_platform_admin && <TakeTour onOpen={() => setOpen(false)} />}
+        {scope === "platform" && user.is_platform_admin && <NavGroup items={PLATFORM_BOTTOM.filter((i) => i.section in access || "security" in access)} pathname={pathname} onNavigate={() => setOpen(false)} />}
       </div>
     </nav>
   );
@@ -215,7 +242,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
         )}
         <TestModeBanner scope={scope} />
         <Suspense fallback={null}><DetourBanner /></Suspense>
-        <div className="mx-auto max-w-[1520px]">{children}</div>
+        <div className="mx-auto max-w-[1520px]">{blocked ? <NoAccess scope={scope} role={scope === "platform" ? user.platform_role : isp?.role} /> : children}</div>
       </main>
     </div>
   );
@@ -243,7 +270,7 @@ const GATEWAY_NAME = { mpesa: "M-Pesa", kopokopo: "Kopo Kopo" } as const;
 
 /** Always visible while any gateway is in DEV mode: payments charge a token amount. */
 function TestModeBanner({ scope }: { scope: "isp" | "platform" }) {
-  const { isp } = useSession();
+  const { isp, user } = useSession();
   const { data } = usePoll(
     () => (scope === "platform"
       ? api<Record<"mpesa" | "kopokopo", { mode: string; test_charge: number }>>("/platform/security/payment-mode")
@@ -259,7 +286,7 @@ function TestModeBanner({ scope }: { scope: "isp" | "platform" }) {
     <div role="status" className="mx-auto mb-4 flex max-w-[1520px] items-center gap-2.5 rounded-md border border-led-amber/40 bg-amber-soft px-4 py-2.5 text-sm text-warn-ink">
       <span className="font-mono text-xs text-warn-ink">TEST MODE</span>
       <span>{list.map((t) => `${GATEWAY_NAME[t.gateway]} prompts charge KES ${t.charge}`).join(" · ")}. Bills show the real amounts.</span>
-      {scope === "platform" && <Link href="/platform/settings/advanced" className="ml-auto underline underline-offset-4 hover:text-ink">Change</Link>}
+      {scope === "platform" && user.platform_access?.security === "write" && <Link href="/platform/settings/advanced" className="ml-auto underline underline-offset-4 hover:text-ink">Change</Link>}
     </div>
   );
 }
@@ -280,12 +307,29 @@ function WorkspaceBadge() {
   );
 }
 
+const ROLE_NAME: Record<string, string> = {
+  super_admin: "Super admin", network_admin: "Network admin", tech: "Tech", support: "Customer support", finance: "Finance",
+  owner: "Owner", admin: "Admin", technician: "Technician",
+};
+
+/** A page outside your role (e.g. an old link): say so plainly instead of showing errors. */
+function NoAccess({ role, scope }: { role?: string; scope: "isp" | "platform" }) {
+  return (
+    <section className="panel mx-auto mt-10 max-w-md px-6 py-8 text-center">
+      <h1 className="text-lg font-medium text-ink">Not part of your role</h1>
+      <p className="mt-1 text-sm text-ink-2">
+        Your role{role ? ` (${ROLE_NAME[role] ?? role})` : ""} doesn&rsquo;t include this page. If you need it, ask {scope === "platform" ? "a Syltech super admin" : "your workspace owner or an admin"} to change your role.
+      </p>
+    </section>
+  );
+}
+
 function NavGroup({
   items,
   pathname,
   onNavigate,
 }: {
-  items: { href: string; label: string; icon: React.ComponentType<{ size?: number; className?: string }> }[];
+  items: NavItem[];
   pathname: string;
   onNavigate: () => void;
 }) {

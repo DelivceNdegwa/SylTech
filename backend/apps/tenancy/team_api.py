@@ -103,6 +103,10 @@ def invite(request, data: InviteIn):
         if user is not None and user.is_platform_admin:
             raise Conflict("That email belongs to a Syltech platform account. Use another email.",
                            code="platform_account")
+        if user is not None and Membership.objects.filter(user=user, is_active=True).exclude(isp=ctx.isp).exists():
+            # One sign-in, one business for now: the dashboard has no workspace switcher yet.
+            raise Conflict("That email already uses Syltech for another business. Ask them for a different email.",
+                           code="other_workspace")
         if user is None:
             user = User(email=email, full_name=" ".join(data.full_name.split()))
             user.set_unusable_password()

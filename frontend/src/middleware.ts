@@ -6,15 +6,16 @@ import { NextResponse, type NextRequest } from "next/server";
 //
 // Two separate sessions: ISP dashboard (/login) and Syltech's platform console (/platform/login).
 // Public pages: sign-in, the customer hotspot portal, and the marketing site (landing, guides, find).
-const ISP_PUBLIC = ["/login", "/signup", "/portal/", "/guides", "/find"];
+const ISP_PUBLIC = ["/login", "/signup", "/join", "/portal/", "/guides", "/find"];
 const PLATFORM_LOGIN = "/platform/login";
+const PLATFORM_PUBLIC = [PLATFORM_LOGIN, "/platform/join"]; // invitation links work before there's a session
 
 export function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isPlatform = pathname === "/platform" || pathname.startsWith("/platform/");
 
   if (isPlatform) {
-    if (pathname === PLATFORM_LOGIN) return NextResponse.next();
+    if (PLATFORM_PUBLIC.includes(pathname)) return NextResponse.next();
     const has = req.cookies.has("syl_padmin_access") || req.cookies.has("syl_padmin_session");
     if (!has) {
       const url = new URL(PLATFORM_LOGIN, req.url);
