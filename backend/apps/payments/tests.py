@@ -404,3 +404,12 @@ def test_isp_gets_its_own_stable_safaricom_addresses(client, free_tier):
     assert "mpesa" not in first["confirmation_url"].lower()  # Safaricom rejects callback URLs containing it
     assert first == call(client, "get", "/isp/payments/safaricom-urls", owner).json()  # stable
     assert first["shortcode"] == "174379"
+
+
+def test_prompt_reference_and_description_are_plain_letters_and_digits():
+    from apps.payments.daraja import _plain
+
+    assert _plain("1 minute Test", 12, "Syltech") == "1minuteTest"
+    assert _plain("Customer pays ISP", 13, "Payment") == "CustomerpaysI"
+    assert _plain("  &%$ ", 12, "Syltech") == "Syltech"
+    assert _plain("Wi-Fi ñ 1hr", 12, "x") == "WiFi1hr"

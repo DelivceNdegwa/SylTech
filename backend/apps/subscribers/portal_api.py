@@ -24,6 +24,7 @@ from apps.core.ratelimit import check_rate_limit, client_ip
 from apps.packages.models import Package
 from apps.payments import services as payments
 from apps.payments.models import MpesaTransaction, normalize_phone
+from apps.routers.models import wifi_name_or_default
 from apps.tenancy.models import ISP
 
 from . import services
@@ -193,7 +194,8 @@ def portal(request, slug: str):
         isp = _isp(slug)
         pkgs = Package.objects.filter(isp=isp, kind=Package.Kind.HOTSPOT, is_active=True).select_related("bandwidth")
         body = orjson.dumps({
-            "isp": {"name": isp.name, "slug": isp.slug},
+            # wifi_name: what customers look for in their Wi-Fi list (the business Wi-Fi name, else the name)
+            "isp": {"name": isp.name, "slug": isp.slug, "wifi_name": wifi_name_or_default(isp.wifi_name or isp.name)},
             "payments": _payments_ready(isp),
             "vouchers": bool((isp.addons or {}).get("vouchers")),
             "packages": [{"id": str(p.id), "name": p.name, "description": p.description, "price": str(p.price),

@@ -321,6 +321,9 @@ def update_current_isp(request, data: ISPProfileIn):
         for k, v in changed.items():
             setattr(isp, k, v)
         isp.save(update_fields=[*changed, "updated_at"])
+        from apps.subscribers.portal_api import forget as forget_portal
+
+        forget_portal(isp.slug)  # the hotspot page shows the name, Wi-Fi name and vouchers: refresh it now
         audit.record("isp.profile_updated", request=request, isp=isp, target=isp,
                      payload={k: {"from": before[k], "to": v} for k, v in changed.items()})
         if switched_on:  # the rate they agreed to, on record

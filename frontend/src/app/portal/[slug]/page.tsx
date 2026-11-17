@@ -10,7 +10,7 @@ type Pkg = {
   id: string; name: string; description: string; price: string; validity_value: number;
   validity_unit: "minutes" | "hours" | "days" | "months"; download_kbps: number; devices: number; data_limit_mb: number | null;
 };
-type Portal = { isp: { name: string; slug: string }; payments: boolean; vouchers: boolean; packages: Pkg[] };
+type Portal = { isp: { name: string; slug: string; wifi_name?: string }; payments: boolean; vouchers: boolean; packages: Pkg[] };
 type Status = { status: "queued" | "prompted" | "paid" | "failed"; failure_reason: string; online: boolean; expires_at: string | null; package: string };
 
 const UNIT = { minutes: ["minute", "minutes"], hours: ["hour", "hours"], days: ["day", "days"], months: ["month", "months"] } as const;
@@ -80,7 +80,7 @@ function Portal({ slug }: { slug: string }) {
           </>
         ) : (
           <>
-            {!mac ? <SignInHere slug={slug} name={data.isp.name} /> : <Steps at={step} />}
+            {!mac ? <SignInHere slug={slug} name={data.isp.name} wifi={data.isp.wifi_name || data.isp.name} /> : <Steps at={step} />}
             {data.vouchers && (
               <div role="tablist" className="mb-4 grid grid-cols-2 rounded-xl border border-line-strong bg-surface p-1">
                 {(["buy", "voucher"] as const).map((t) => (
@@ -375,8 +375,8 @@ function Steps({ at }: { at: number }) {
 function NeedsWifi({ name, what }: { name?: string; what: string }) {
   return (
     <p className="rounded-xl bg-surface px-3.5 py-2.5 text-sm text-ink-2">
-      To {what}, connect this phone to {name ? `${name}’s` : "the provider’s"} Wi-Fi (not mobile data), then tap
-      {" "}<span className="text-ink">Sign in on this phone</span> above. Your package goes to the device you&rsquo;re using on that Wi-Fi.
+      To {what}, first connect this phone to {name ? `${name}’s` : "the provider’s"} Wi-Fi with mobile data off (the steps above), then tap
+      {" "}<span className="text-ink">I&rsquo;m connected: sign in</span>. Your package goes to the device you&rsquo;re using on that Wi-Fi.
     </p>
   );
 }
@@ -384,29 +384,46 @@ function NeedsWifi({ name, what }: { name?: string; what: string }) {
 // Every Syltech hotspot answers on this name inside its own Wi-Fi (hotspot dns-name, docs/HOTSPOT_PORTAL.md).
 const HOTSPOT_LOGIN = process.env.NEXT_PUBLIC_HOTSPOT_LOGIN || "http://login.wifi/login";
 
-/** Opened from the website rather than the Wi-Fi: how to get online, step by step, and the shortcut button. */
-function SignInHere({ slug, name }: { slug: string; name: string }) {
+/** Opened from the website rather than the Wi-Fi: how to connect, in order (mobile data off, find the Wi-Fi by its
+ * name, connect, sign in), with a tick-off for each step so nobody has to guess what comes next. */
+function SignInHere({ slug, name, wifi }: { slug: string; name: string; wifi: string }) {
   const href = slug.startsWith("demo-") ? `/dev/hotspot?join=${encodeURIComponent(slug)}` : HOTSPOT_LOGIN;
-  const steps: [string, string][] = [
-    [`Join “${name}” Wi-Fi`, "In your phone's Wi-Fi settings. No password needed."],
-    ["Tap “Sign in to network”", "Your phone shows it by itself (a notification or pop-up) and opens this page. Nothing yet? Turn mobile data off for a moment: some phones use it instead of the Wi-Fi."],
-    ["Choose a package and pay", "Pay with M-Pesa (you'll get a prompt for your PIN) or use a voucher. You're online straight away."],
+  const [done, setDone] = useState(0);  // how many steps they've ticked
+  const steps: { title: React.ReactNode; body: string }[] = [
+    { title: "Turn off mobile data", body: "So your phone signs in through the Wi-Fi. Turn it back on once you're online." },
+    { title: <>Find the Wi-Fi called <span className="whitespace-nowrap">&ldquo;{wifi}&rdquo;</span></>, body: "Open your phone's Wi-Fi settings and look for it in the list." },
+    { title: "Connect to it", body: "Tap it. There's no password." },
+    { title: "Sign in", body: `A sign-in page opens by itself (or tap the “Sign in to network” notification). Choose a package and pay with M-Pesa or a voucher.` },
   ];
   return (
-    <section className="mb-4 rounded-2xl border border-line-strong bg-surface px-4 py-4">
-      <p className="font-medium text-ink">How to get online</p>
-      <ol className="mt-3 flex flex-col gap-3">
-        {steps.map(([title, body], i) => (
-          <li key={title} className="flex gap-3">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-teal text-xs font-semibold text-teal-ink">{i + 1}</span>
-            <span><span className="block text-sm font-medium text-ink">{title}</span><span className="block text-sm text-ink-2">{body}</span></span>
-          </li>
-        ))}
+    <section className="mb-4 rounded-2xl border border-line-strong bg-surface px-4 py-4" aria-labelledby="howto">
+      <p id="howto" className="font-medium text-ink">How to get online with {name}</p>
+      <ol className="mt-3 flex flex-col gap-1">
+        {steps.map((st, i) => {
+          const ticked = i < done, current = i === done;
+          return (
+            <li key={i}>
+              <button type="button" onClick={() => setDone(ticked ? i : i + 1)} aria-pressed={ticked}
+                className={cx("flex w-full gap-3 rounded-xl px-2 py-2 text-left transition-colors", current && "bg-page")}>
+                <span className={cx("mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors",
+                  ticked ? "bg-led-green text-teal-ink" : current ? "bg-teal text-teal-ink" : "border border-line-strong text-ink-2")}>
+                  {ticked ? <Check size={13} strokeWidth={3} /> : i + 1}
+                </span>
+                <span className={cx(ticked && "opacity-60")}>
+                  <span className="block text-sm font-medium text-ink">{st.title}</span>
+                  {!ticked && <span className="block text-sm text-ink-2">{st.body}</span>}
+                </span>
+              </button>
+            </li>
+          );
+        })}
       </ol>
-      <a href={href} className="mt-4 flex h-12 items-center justify-center gap-2 rounded-xl bg-teal font-semibold text-teal-ink">
-        <Wifi size={17} aria-hidden /> Already on their Wi-Fi? Sign in
+      <p className="mt-1 px-2 text-xs text-muted">Tap a step when you&rsquo;ve done it.</p>
+      <a href={href} className={cx("mt-3 flex h-12 items-center justify-center gap-2 rounded-xl font-semibold transition-colors",
+        done >= 3 ? "bg-teal text-teal-ink" : "border border-line-strong text-ink")}>
+        <Wifi size={17} aria-hidden /> I&rsquo;m connected: sign in
       </a>
-      <p className="mt-2 text-xs text-muted">This button only works while you&rsquo;re connected to {name}&rsquo;s Wi-Fi, with mobile data off.</p>
+      <p className="mt-2 text-xs text-muted">This only works while you&rsquo;re connected to &ldquo;{wifi}&rdquo; with mobile data off.</p>
     </section>
   );
 }

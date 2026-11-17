@@ -102,6 +102,13 @@ class StkStarted:
     customer_message: str
 
 
+def _plain(text: str, limit: int, fallback: str) -> str:
+    """Letters and digits only. Safaricom accepts a prompt whose reference or description has spaces or symbols
+    (e.g. a package name like "1 minute Test") but may never deliver it to the phone: keep them simple."""
+    clean = "".join(ch for ch in text if ch.isascii() and ch.isalnum())[:limit]
+    return clean or fallback
+
+
 def stk_push(config, *, phone: str, amount: Decimal, reference: str, description: str,
              callback_url: str) -> StkStarted:
     """Send the "enter your M-Pesa PIN" prompt to `phone` (format 2547XXXXXXXX)."""
@@ -117,8 +124,8 @@ def stk_push(config, *, phone: str, amount: Decimal, reference: str, description
         "PartyB": config.party_b,
         "PhoneNumber": phone,
         "CallBackURL": callback_url,
-        "AccountReference": (reference or config.account_label or "Syltech")[:12],
-        "TransactionDesc": description[:13] or "Payment",
+        "AccountReference": _plain(reference or config.account_label or "", 12, "Syltech"),
+        "TransactionDesc": _plain(description, 13, "Payment"),
     })
     if str(body.get("ResponseCode")) != "0":
         desc = body.get("ResponseDescription") or "Safaricom didn't accept the request."
