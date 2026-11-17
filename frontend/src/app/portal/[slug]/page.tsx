@@ -204,6 +204,7 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
           className="h-12 rounded-xl border border-line-strong bg-page px-4 text-lg text-ink placeholder:text-muted/70 focus:border-ink focus:outline-none" />
       </label>
       {err && <p role="alert" className="text-sm text-danger-ink">{err}</p>}
+      {!mac && <NeedsWifi name={data.isp.name} what="pay" />}
       <button type="submit" disabled={busy || !mac || !pkg || phone.replace(/\D/g, "").length < 9}
         className="h-12 rounded-xl bg-teal font-semibold text-teal-ink transition-opacity disabled:opacity-40">
         {busy ? "Sending…" : chosen ? `Pay ${kes(chosen.price)}` : "Pay"}
@@ -238,6 +239,7 @@ function Voucher({ slug, mac, onOnline }: { slug: string; mac: string; onOnline:
           className="h-14 rounded-xl border border-line-strong bg-page px-4 text-center font-mono text-2xl tracking-[0.2em] text-ink placeholder:text-muted/50 focus:border-ink focus:outline-none" />
       </label>
       {err && <p role="alert" className="text-sm text-danger-ink">{err}</p>}
+      {!mac && <NeedsWifi what="use a voucher" />}
       <button type="submit" disabled={busy || !mac || code.replace(/[^A-Z0-9]/g, "").length < 6}
         className="h-12 rounded-xl bg-teal font-semibold text-teal-ink disabled:opacity-40">{busy ? "Checking…" : "Use voucher"}</button>
     </form>
@@ -260,6 +262,17 @@ function Online({ status, canContinue, onContinue }: { status: Status; canContin
   );
 }
 
+/** Why Pay / Use voucher are off when the page was opened from the website: the package goes to the device on the
+ * provider's Wi-Fi, and only the hotspot's sign-in tells us which one that is. */
+function NeedsWifi({ name, what }: { name?: string; what: string }) {
+  return (
+    <p className="rounded-xl bg-surface px-3.5 py-2.5 text-sm text-ink-2">
+      To {what}, connect this phone to {name ? `${name}’s` : "the provider’s"} Wi-Fi (not mobile data), then tap
+      {" "}<span className="text-ink">Sign in on this phone</span> above. Your package goes to the device you&rsquo;re using on that Wi-Fi.
+    </p>
+  );
+}
+
 // Every Syltech hotspot answers on this name inside its own Wi-Fi (hotspot dns-name, docs/HOTSPOT_PORTAL.md).
 const HOTSPOT_LOGIN = process.env.NEXT_PUBLIC_HOTSPOT_LOGIN || "http://login.wifi/login";
 
@@ -268,12 +281,12 @@ function SignInHere({ slug, name }: { slug: string; name: string }) {
   const href = slug.startsWith("demo-") ? `/dev/hotspot?join=${encodeURIComponent(slug)}` : HOTSPOT_LOGIN;
   return (
     <section className="mb-4 rounded-2xl border border-line-strong bg-surface px-4 py-4">
-      <p className="font-medium text-ink">Connected to {name}&rsquo;s Wi-Fi?</p>
-      <p className="mt-1 text-sm text-ink-2">Tap below and your phone signs in to this Wi-Fi, then comes back here to pay or use a voucher.</p>
+      <p className="font-medium text-ink">On {name}&rsquo;s Wi-Fi right now?</p>
+      <p className="mt-1 text-sm text-ink-2">Tap below and your phone signs in to this Wi-Fi, then comes back here to pay or use a voucher. It only works while you&rsquo;re connected to their Wi-Fi, not on mobile data.</p>
       <a href={href} className="mt-3 flex h-12 items-center justify-center gap-2 rounded-xl bg-teal font-semibold text-teal-ink">
         <Wifi size={17} aria-hidden /> Sign in on this phone
       </a>
-      <p className="mt-2 text-xs text-muted">Not connected yet? Join the Wi-Fi in your phone&rsquo;s settings first.</p>
+      <p className="mt-2 text-xs text-muted">Not connected yet? Join their Wi-Fi in your phone&rsquo;s settings first (it usually shows a sign-in page by itself).</p>
     </section>
   );
 }
