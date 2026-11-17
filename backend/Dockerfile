@@ -30,6 +30,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN useradd --system --uid 1001 --no-create-home app
 COPY --from=build /opt/venv /opt/venv
 COPY --from=build --chown=app /app /app
+# Owned by app so the shared static volume (docker-compose.prod.yml) is writable by collectstatic.
+RUN install -d -o app /app/staticfiles
 WORKDIR /app
 USER app
 EXPOSE 8000
