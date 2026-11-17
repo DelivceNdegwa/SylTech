@@ -74,7 +74,11 @@ def rotate_owner(isp_id, *, trigger: str, actor=None, request=None) -> KeyRotati
                 changes = {}
                 for f in fields:
                     token = getattr(obj, f)
-                    if token:
+                    if isinstance(token, dict):  # several secrets in one JSON field, e.g. SMS credentials
+                        if token:
+                            changes[f] = {k: keyring.encrypt_with(new, keyring.decrypt(v)) if v else v
+                                          for k, v in token.items()}
+                    elif token:
                         changes[f] = keyring.encrypt_with(new, keyring.decrypt(token))
                 if changes:
                     model.objects.filter(pk=obj.pk).update(**changes)  # leaves updated_at etc. alone

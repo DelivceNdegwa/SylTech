@@ -316,8 +316,15 @@ const ROLE_NAME: Record<string, string> = {
   owner: "Owner", admin: "Admin", technician: "Technician",
 };
 
-/** A page outside your role (e.g. an old link): say so plainly instead of showing errors. */
+/** A page outside your role (e.g. an old link): say so plainly instead of showing errors. The top role on each side
+ * (super admin, owner) has every page, so for them it can only be a page that isn't switched on. */
 function NoAccess({ role, scope }: { role?: string; scope: "isp" | "platform" }) {
+  if (role === "super_admin" || role === "owner") return (
+    <section className="panel mx-auto mt-10 max-w-md px-6 py-8 text-center">
+      <h1 className="text-lg font-medium text-ink">This page isn&rsquo;t available</h1>
+      <p className="mt-1 text-sm text-ink-2">{scope === "isp" ? "It may belong to an add-on that's switched off. Turn it on under Settings, then come back." : "It may have moved. Pick where you want to go from the menu."}</p>
+    </section>
+  );
   return (
     <section className="panel mx-auto mt-10 max-w-md px-6 py-8 text-center">
       <h1 className="text-lg font-medium text-ink">Not part of your role</h1>

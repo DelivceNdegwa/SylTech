@@ -18,6 +18,8 @@ export type Step = {
   click?: string; // what to tell them to press, e.g. "Tap “Add a router”"
   desktopOnly?: boolean;
   list?: string[];
+  /** Wording for a particular role, e.g. a super admin isn't told to "ask a super admin". An empty tip removes it. */
+  as?: Record<string, Partial<Pick<Step, "title" | "body" | "tip">>>;
 };
 
 export type ChapterId = "start" | "routers" | "packages" | "customers" | "payments" | "vouchers" | "analytics" | "tickets" | "sms" | "settings"
@@ -201,12 +203,16 @@ export function routeSection(route?: string): string | null {
 }
 
 /** The chapters (and steps) this person can follow, given their access table. */
-export function chaptersFor(list: Chapter[], access: Record<string, string> | null): Chapter[] {
-  if (!access) return list;
-  const ok = (sec: string | null) => sec === null || sec in access;
+export function chaptersFor(list: Chapter[], access: Record<string, string> | null, role?: string): Chapter[] {
+  const ok = (sec: string | null) => !access || sec === null || sec in access;
+  const has = (c: Chapter) => !access || !c.section || (Array.isArray(c.section) ? c.section.some((x) => x in access) : c.section in access);
+  const forRole = (st: Step): Step => {
+    const o = role ? st.as?.[role] : undefined;
+    return o ? { ...st, ...o, tip: o.tip === "" ? undefined : o.tip ?? st.tip } : st;
+  };
   return list
-    .filter((c) => !c.section || (Array.isArray(c.section) ? c.section.some((x) => x in access) : c.section in access))
-    .map((c) => ({ ...c, steps: c.steps.filter((st) => ok(routeSection(st.route))) }))
+    .filter(has)
+    .map((c) => ({ ...c, steps: c.steps.filter((st) => ok(routeSection(st.route))).map(forRole) }))
     .filter((c) => c.steps.length > 0);
 }
 
@@ -216,10 +222,13 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
     id: "p_start", title: "The platform console", blurb: "Where things are, and what your role covers.", minutes: 1,
     steps: [
       { route: "/platform/overview", target: ["nav", "menu"], mood: "point", title: "Your part of Syltech",
-        body: "The menu shows only what your role covers. Network admins see the network, finance sees billing and the tariff, tech sees the integrations, support sees ISPs and site content." },
+        body: "The menu shows only what your role covers. Network admins see the network, finance sees billing and the tariff, tech sees the integrations, support sees ISPs and site content.",
+        as: { super_admin: { title: "All of Syltech",
+          body: "As a super admin you see every area: the inbox, network, ISPs, billing, integrations, site content and staff. Others on the team see only their part, set by the role you give them." } } },
       { route: "/platform/overview", target: ["header"], mood: "wave", title: "The overview",
         body: "How many ISPs are active, routers online and customers served, at a glance.",
-        tip: "Need a page your role doesn't include? Ask a super admin to change your role under Staff." },
+        tip: "Need a page your role doesn't include? Ask a super admin to change your role under Staff.",
+        as: { super_admin: { tip: "Roles are yours to give: change what someone sees under Staff." } } },
     ],
   },
   {
@@ -278,7 +287,8 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
     id: "p_staff", section: "staff", title: "Staff", blurb: "Syltech's team and their roles.", minutes: 1,
     steps: [
       { route: "/platform/staff", target: ["header"], mood: "point", title: "Your team",
-        body: "Invite someone with a role, send them their link, change roles or remove access. There's always at least one super admin." },
+        body: "Invite someone with a role, send them their link, change roles or remove access. There's always at least one super admin.",
+        as: { super_admin: { body: "Invite someone with a role, send them their link, change roles or remove access. You can't remove the last super admin, so Syltech is never locked out." } } },
     ],
   },
 ];

@@ -157,3 +157,20 @@ def test_platform_security_api(client, two_isps, platform_admin, monkeypatch):
     owner, _ = make_isp(a.tier, email="x@x.co.ke", name="X Net")
     assert call(client, "get", "/platform/security", owner).status_code == 401  # ISPs can't see it
     assert "ck-AAA" not in json.dumps(body)
+
+
+@pytest.mark.django_db
+def test_rotation_keeps_sms_credentials_readable(free_tier):
+    from apps.sms.models import IspSms, Provider
+    from apps.sms.services import secrets_of
+
+    _, isp = make_isp(free_tier)
+    keyring.active_key(isp.pk)
+    IspSms.objects.create(isp=isp, provider=Provider.objects.first(),
+                          secrets={"api_key": keyring.encrypt(isp.pk, "sms-key-123"), "unused": ""})
+    old_key = keyring.active_key(isp.pk)
+    services.rotate_owner(isp.pk, trigger="manual")
+    cfg = IspSms.objects.get(isp=isp)
+    assert keyring.key_id_of(cfg.secrets["api_key"]) == keyring.active_key(isp.pk).pk != old_key.pk
+    services.destroy_retired(timezone.now() + services.GRACE + timedelta(minutes=1))
+    assert secrets_of(IspSms.objects.get(isp=isp)) == {"api_key": "sms-key-123"}

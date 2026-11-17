@@ -1,10 +1,12 @@
 from django.contrib import admin
 
+from apps.core.admin_tools import FastAdmin
+
 from .models import ISP, Membership, Tier
 
 
 @admin.register(Tier)
-class TierAdmin(admin.ModelAdmin):
+class TierAdmin(FastAdmin):
     list_display = ("name", "code", "price_monthly", "max_routers", "max_subscribers", "max_staff",
                     "trial_days", "is_default_signup", "is_public", "is_active")
     list_editable = ("max_routers", "max_subscribers", "max_staff", "is_public", "is_active")
@@ -18,7 +20,7 @@ class MembershipInline(admin.TabularInline):
 
 
 @admin.register(ISP)
-class ISPAdmin(admin.ModelAdmin):
+class ISPAdmin(FastAdmin):
     list_display = ("name", "slug", "tier", "status", "owner", "phone", "tier_expires_at",
                     "created_at")
     list_filter = ("status", "tier")

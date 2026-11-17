@@ -1,11 +1,13 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 
+from apps.core.admin_tools import FastAdmin
+
 from .models import User
 
 
 @admin.register(User)
-class UserAdmin(BaseUserAdmin):
+class UserAdmin(FastAdmin, BaseUserAdmin):
     ordering = ("-date_joined",)
     list_display = ("email", "full_name", "phone", "is_platform_admin", "is_active", "date_joined")
     list_filter = ("is_platform_admin", "is_staff", "is_active")

@@ -31,7 +31,8 @@ const steps = (c: Chapter): Step[] => c.steps.filter((s) => !s.desktopOnly || is
 export function TourProvider({ children, scope = "isp" }: { children: React.ReactNode; scope?: "isp" | "platform" }) {
   const { user, isp } = useSession();
   const access = scope === "platform" ? user.platform_access ?? {} : isp?.access ?? null;
-  const list = useMemo(() => chaptersFor(scope === "platform" ? PLATFORM_CHAPTERS : CHAPTERS, access), [scope, access]);
+  const role = scope === "platform" ? user.platform_role : isp?.role;
+  const list = useMemo(() => chaptersFor(scope === "platform" ? PLATFORM_CHAPTERS : CHAPTERS, access, role), [scope, access, role]);
   const workspace = scope === "platform" ? "the Syltech console" : isp?.name ?? "";
   const ready = scope === "platform" || Boolean(isp);
   const [done, setDone] = useState<string[]>(user.tour?.done ?? []);
