@@ -112,7 +112,7 @@ CACHES = {
     "default": {
         "BACKEND": "apps.core.cache.FastRedisCache",  # reuses one client; see apps/core/cache.py
         # Tests get their own Redis database: they clear the cache, which must never wipe a running dev stack.
-        "LOCATION": (env("REDIS_TEST_CACHE_URL", "redis://redis:6379/15") if TESTING
+        "LOCATION": (env("REDIS_TEST_CACHE_URL", REDIS_URL.rsplit("/", 1)[0] + "/15") if TESTING
                      else env("REDIS_CACHE_URL", "redis://redis:6379/1")),
         "TIMEOUT": 300,
         "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2, "health_check_interval": 30,
