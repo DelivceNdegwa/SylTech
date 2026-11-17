@@ -1,0 +1,101 @@
+# Deploy a version: copy the compose/Caddy files, create .env once (secrets generated here and kept only on
+# the server), pull the images built by GitHub Actions, migrate and restart, then check the site answers.
+#   ansible-playbook deploy.yml -e image_tag=<git sha> -e ghcr_user=<github user> -e ghcr_token=<token>
+- name: Deploy Syltech
+  hosts: syltech
+  vars:
+    image_tag: latest
+    repo_root: "{{ playbook_dir }}/../.."
+  tasks:
+    - name: Folders
+      ansible.builtin.file:
+        path: "{{ app_dir }}/infra/caddy"
+        state: directory
+        mode: "0755"
+
+    - name: Compose and Caddy files
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/{{ item }}"
+        dest: "{{ app_dir }}/{{ item }}"
+        mode: "0644"
+      loop: [docker-compose.prod.yml, infra/caddy/Caddyfile.prod]
+
+    - name: Does .env exist?
+      ansible.builtin.stat:
+        path: "{{ app_dir }}/.env"
+      register: envfile
+
+    - name: WireGuard hub key (first deploy only)
+      ansible.builtin.command: wg genkey
+      register: wgkey
+      changed_when: false
+      when: not envfile.stat.exists
+      no_log: true
+
+    - name: Fernet key for encrypted fields (first deploy only)
+      ansible.builtin.shell: head -c 32 /dev/urandom | base64 | tr '+/' '-_'
+      register: fernet
+      changed_when: false
+      when: not envfile.stat.exists
+      no_log: true
+
+    - name: Write .env with fresh secrets (first deploy only; never overwritten)
+      ansible.builtin.template:
+        src: templates/env.j2
+        dest: "{{ app_dir }}/.env"
+        mode: "0600"
+        owner: ubuntu
+        group: ubuntu
+      when: not envfile.stat.exists
+      no_log: true
+
+    - name: Pull the images (registry login only for the pull)
+      ansible.builtin.shell: |
+        set -e
+        cd {{ app_dir }}
+        echo "{{ ghcr_token }}" | docker login ghcr.io -u "{{ ghcr_user }}" --password-stdin >/dev/null
+        IMAGE_TAG={{ image_tag }} docker compose -f docker-compose.prod.yml pull --quiet
+        docker logout ghcr.io >/dev/null
+      no_log: true
+      changed_when: true
+      when: ghcr_token is defined
+
+    - name: Start or update the stack (migrations run first)
+      ansible.builtin.shell: |
+        set -e
+        cd {{ app_dir }}
+        IMAGE_TAG={{ image_tag }} docker compose -f docker-compose.prod.yml up -d --remove-orphans --wait --wait-timeout 300
+      changed_when: true
+
+    - name: First platform admin (only if there are no platform admins yet)
+      ansible.builtin.shell: |
+        cd {{ app_dir }}
+        PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
+        OUT=$(docker compose -f docker-compose.prod.yml exec -T -e PASS="$PASS" api python manage.py shell -c "
+        import os
+        from apps.accounts.models import User
+        if not User.objects.filter(is_platform_admin=True).exists():
+            User.objects.create_superuser(email='admin@syltech.co.ke', password=os.environ['PASS'], full_name='Syltech Admin')
+            print('created')
+        ")
+        if echo "$OUT" | grep -q created; then
+          umask 077; printf 'email=admin@syltech.co.ke\npassword=%s\n' "$PASS" > /home/ubuntu/syltech-admin.txt
+          echo created
+        fi
+      register: admin
+      changed_when: "'created' in admin.stdout"
+      no_log: true
+
+    - name: Remove old images
+      ansible.builtin.command: docker image prune -af --filter "until=72h"
+      changed_when: false
+
+    - name: The site answers over HTTPS
+      ansible.builtin.uri:
+        url: "https://{{ domain }}/api/v1/health"
+        status_code: 200
+      register: health
+      retries: 20
+      delay: 6
+      until: health.status == 200
+      delegate_to: localhost

@@ -2,7 +2,6 @@
 # 80/tcp, 443/tcp and 443/udp (HTTP/3). Caddy obtains and renews TLS certificates by itself.
 {
 	admin off
-	email {$ACME_EMAIL}
 	servers {
 		protocols h1 h2 h3
 		timeouts {
@@ -48,7 +47,14 @@
 		minimum_length 1024
 	}
 
-	@backend path /api/* /django-admin/* /static/*
+	# Django's collected static files (admin), written by the migrate step into a shared volume.
+	handle_path /static/* {
+		root * /srv/static
+		header Cache-Control "public, max-age=604800"
+		file_server
+	}
+
+	@backend path /api/* /django-admin/*
 	handle @backend {
 		request_body {
 			max_size 2MB

@@ -29,3 +29,8 @@ htmlcov/
 
 # local demo providers (manage.py seed_demo)
 /backend/.demo-accounts.json
+
+# terraform state and plugins (state holds resource ids; keep it out of git)
+infra/terraform/.terraform/
+infra/terraform/*.tfstate*
+infra/terraform/.terraform.lock.hcl.bak

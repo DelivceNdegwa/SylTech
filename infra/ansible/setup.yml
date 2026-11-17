@@ -1,0 +1,105 @@
+# One-time (and safe to re-run) server setup: Ubuntu packages, Docker, swap, automatic security updates,
+# SSH hardening, fail2ban. Run:  ansible-playbook setup.yml
+- name: Prepare the Syltech server
+  hosts: syltech
+  become: true
+  tasks:
+    - name: Base packages
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, git, jq, docker.io, docker-compose-v2, wireguard-tools, fail2ban,
+               unattended-upgrades, apt-listchanges]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Docker starts on boot
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: ubuntu may run docker
+      ansible.builtin.user:
+        name: ubuntu
+        groups: docker
+        append: true
+
+    - name: Docker keeps logs small by default
+      ansible.builtin.copy:
+        dest: /etc/docker/daemon.json
+        content: '{"log-driver": "json-file", "log-opts": {"max-size": "10m", "max-file": "3"}, "live-restore": true}'
+        mode: "0644"
+      notify: restart docker
+
+    - name: Swap file (2 GB) so a memory spike slows down instead of killing services
+      ansible.builtin.shell: |
+        set -e
+        fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
+      args:
+        creates: /swapfile
+      register: swap_created
+
+    - name: Swap on now and at boot
+      ansible.builtin.shell: swapon /swapfile || true
+      when: swap_created.changed
+
+    - name: Swap in fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "/swapfile none swap sw 0 0"
+
+    - name: Prefer RAM over swap
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/60-syltech.conf
+        content: "vm.swappiness = 10\n"
+        mode: "0644"
+      register: sysctl_conf
+
+    - name: Apply kernel settings
+      ansible.builtin.command: sysctl --system
+      when: sysctl_conf.changed
+
+    - name: Automatic security updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+
+    - name: SSH by key only, no root login
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/10-syltech.conf
+        content: |
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin no
+        mode: "0644"
+      notify: reload ssh
+
+    - name: fail2ban guards SSH
+      ansible.builtin.copy:
+        dest: /etc/fail2ban/jail.d/sshd.local
+        content: |
+          [sshd]
+          enabled = true
+          maxretry = 5
+          bantime = 1h
+        mode: "0644"
+      notify: restart fail2ban
+
+    - name: App directory
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: ubuntu
+        group: ubuntu
+        mode: "0750"
+
+  handlers:
+    - name: restart docker
+      ansible.builtin.systemd: { name: docker, state: restarted }
+    - name: reload ssh
+      ansible.builtin.systemd: { name: ssh, state: reloaded }
+    - name: restart fail2ban
+      ansible.builtin.systemd: { name: fail2ban, state: restarted }

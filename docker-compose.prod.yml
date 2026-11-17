@@ -1,0 +1,163 @@
+# Syltech: production / staging stack on one server (sized for 4 GB RAM, 2 vCPU).
+# Images are built by GitHub Actions and pulled from ghcr.io (the server never builds).
+# Deployed by infra/ansible/deploy.yml:  IMAGE_TAG=<git sha> docker compose -f docker-compose.prod.yml up -d
+#
+#   https://$DOMAIN      -> Caddy -> Next.js (/), Django API (/api/v1), admin (/django-admin), static files
+#   udp/51820            -> WireGuard hub (routers' tunnels)
+# Postgres and Redis are never published.
+
+name: syltech
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+x-backend: &backend
+  image: ghcr.io/delivcendegwa/syltech-api:${IMAGE_TAG:-latest}
+  env_file: .env
+  depends_on:
+    pgbouncer: { condition: service_started }
+    redis: { condition: service_healthy }
+    migrate: { condition: service_completed_successfully }
+  restart: unless-stopped
+  logging: *logging
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    command: >
+      postgres -c max_connections=80 -c shared_buffers=512MB -c effective_cache_size=1536MB
+               -c work_mem=8MB -c maintenance_work_mem=128MB -c log_min_duration_statement=500
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 1200m
+    restart: unless-stopped
+    logging: *logging
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.25.2-p0
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      LISTEN_PORT: "6432"
+      MAX_CLIENT_CONN: "1000"
+      DEFAULT_POOL_SIZE: "30"
+      MAX_PREPARED_STATEMENTS: "200"
+    depends_on:
+      postgres: { condition: service_healthy }
+    mem_limit: 64m
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7.4-alpine
+    command: redis-server --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 256m
+    restart: unless-stopped
+    logging: *logging
+
+  # One-shot per deploy: migrations (straight to Postgres, not through PgBouncer) and static files.
+  migrate:
+    image: ghcr.io/delivcendegwa/syltech-api:${IMAGE_TAG:-latest}
+    env_file: .env
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      PGOPTIONS: "-c statement_timeout=0 -c lock_timeout=0"
+    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput --clear -v 0"
+    volumes: [static:/app/staticfiles]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    logging: *logging
+
+  api:
+    <<: *backend
+    environment:
+      WEB_CONCURRENCY: "2"
+      WEB_THREADS: "8"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    mem_limit: 700m
+
+  worker:
+    <<: *backend
+    command: celery -A config worker -l info -Q default,payments,notify --concurrency 2 --max-tasks-per-child 500
+    mem_limit: 500m
+
+  beat:
+    <<: *backend
+    command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
+    mem_limit: 200m
+
+  # WireGuard hub and the only worker for the `router` queue (it alone can reach routers' tunnel addresses).
+  router-gateway:
+    <<: *backend
+    image: ghcr.io/delivcendegwa/syltech-gateway:${IMAGE_TAG:-latest}
+    user: "0:0"
+    cap_add: [NET_ADMIN]
+    command: /app/scripts/gateway-entrypoint.sh
+    environment:
+      GATEWAY_CONCURRENCY: "4"
+    sysctls:
+      net.ipv4.ip_forward: "0"
+    ports:
+      - "51820:51820/udp"
+    mem_limit: 400m
+
+  frontend:
+    image: ghcr.io/delivcendegwa/syltech-frontend:${IMAGE_TAG:-latest}
+    environment:
+      NEXT_TELEMETRY_DISABLED: "1"
+      HOSTNAME: 0.0.0.0
+    mem_limit: 400m
+    restart: unless-stopped
+    logging: *logging
+
+  caddy:
+    image: caddy:2.10-alpine
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infra/caddy/Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - static:/srv/static:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [api, frontend]
+    mem_limit: 128m
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  pgdata:
+  redisdata:
+  static:
+  caddydata:
+  caddyconfig:
