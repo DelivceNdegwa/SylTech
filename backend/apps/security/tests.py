@@ -174,3 +174,39 @@ def test_rotation_keeps_sms_credentials_readable(free_tier):
     assert keyring.key_id_of(cfg.secrets["api_key"]) == keyring.active_key(isp.pk).pk != old_key.pk
     services.destroy_retired(timezone.now() + services.GRACE + timedelta(minutes=1))
     assert secrets_of(IspSms.objects.get(isp=isp)) == {"api_key": "sms-key-123"}
+
+
+@pytest.mark.django_db
+def test_secrets_saved_during_a_rotation_are_moved_before_the_old_key_is_destroyed(free_tier):
+    """A setting saved with the old key while the rotation ran must not be lost when that key is destroyed."""
+    from apps.sms.models import IspSms, Provider
+    from apps.sms.services import secrets_of
+
+    _, isp = make_isp(free_tier)
+    pay.save_config(isp=isp, data=DATA, secrets=SECRETS)
+    old_key = keyring.active_key(isp.pk)
+    late_sms = {"api_key": keyring.encrypt_with(old_key, "sms-late")}
+    late_pk = keyring.encrypt_with(old_key, "pk-late")
+    services.rotate_owner(isp.pk, trigger="manual")
+    # written after the rotation re-encrypted everything, but with the old key it had already loaded
+    IspSms.objects.create(isp=isp, provider=Provider.objects.first(), secrets=late_sms)
+    MpesaConfig.objects.filter(isp=isp).update(passkey_enc=late_pk)
+
+    assert services.destroy_retired(timezone.now() + services.GRACE + timedelta(minutes=1)) == 1
+    new_key = keyring.active_key(isp.pk)
+    cfg = MpesaConfig.objects.get(isp=isp)
+    assert keyring.key_id_of(cfg.passkey_enc) == new_key.pk and keyring.decrypt(cfg.passkey_enc) == "pk-late"
+    assert secrets_of(IspSms.objects.get(isp=isp)) == {"api_key": "sms-late"}
+
+
+@pytest.mark.django_db
+def test_a_failed_rotation_changes_nothing(two_isps):
+    a, _ = two_isps
+    cfg = MpesaConfig.objects.get(isp=a)
+    old_key = keyring.active_key(a.pk)
+    with mock.patch.object(keyring, "encrypt_with", side_effect=RuntimeError("disk full")):
+        with pytest.raises(RuntimeError):
+            services.rotate_owner(a.pk, trigger="manual")
+    assert keyring.active_key(a.pk).pk == old_key.pk  # still the active key, nothing retired
+    assert MpesaConfig.objects.get(isp=a).passkey_enc == cfg.passkey_enc
+    assert keyring.decrypt(cfg.passkey_enc) == "pk-CCC-333"

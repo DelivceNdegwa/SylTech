@@ -94,7 +94,8 @@ def test_inviting_platform_staff_and_joining(client, platform_admin):
 
 
 def test_keeping_a_super_admin_and_changing_roles(client, platform_admin):
-    res = send(client, "patch", f"/platform/staff/{platform_admin.pk}", platform_admin, {"role": "finance"})
+    boss = staff("super_admin", "boss@syltech.co.ke")
+    res = send(client, "patch", f"/platform/staff/{boss.pk}", platform_admin, {"role": "finance"})
     assert res.status_code == 400 and res.json()["error"]["code"] == "last_super_admin"
     other = staff("support")
     before = other.token_version
@@ -200,3 +201,18 @@ def test_platform_accounts_cant_join_an_isp_team(client, isp, platform_admin):
     body = {"email": platform_admin.email, "full_name": "Xavier", "role": "support"}
     res = send(client, "post", "/isp/team", owner, body)
     assert res.status_code == 409
+
+
+@pytest.mark.django_db
+def test_superusers_are_invisible_and_untouchable_from_the_console(client, platform_admin):
+    boss = staff("super_admin", "boss@syltech.co.ke")
+    listed = [s["email"] for s in get(client, "/platform/staff", boss).json()]
+    assert "boss@syltech.co.ke" in listed and platform_admin.email not in listed
+    for body in ({"role": "tech"}, {"is_active": False}):
+        assert send(client, "patch", f"/platform/staff/{platform_admin.pk}", boss, body).status_code == 404
+    assert send(client, "post", f"/platform/staff/{platform_admin.pk}/link", boss).status_code == 404
+    # the visible team still needs its own super admin: the hidden superuser doesn't count
+    res = send(client, "patch", f"/platform/staff/{boss.pk}", boss, {"role": "tech"})
+    assert res.status_code == 400 and res.json()["error"]["code"] == "last_super_admin"
+    platform_admin.refresh_from_db()
+    assert platform_admin.is_active and platform_admin.is_superuser

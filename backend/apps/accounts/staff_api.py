@@ -48,6 +48,12 @@ class InvitedOut(Schema):
     token: str  # the dashboard turns it into a link; it is shown once, to the inviter
 
 
+def _team():
+    """Platform staff as the console shows them. Superusers (Syltech's internal engineering accounts) are the top
+    level, above super admin: they never appear here, so nobody in the console can see, change or remove them."""
+    return User.objects.filter(is_platform_admin=True, is_superuser=False)
+
+
 def _out(u: User) -> dict:
     return {"id": u.pk, "email": u.email, "full_name": u.full_name, "role": u.platform_role,
             "role_label": roles.PLATFORM_ROLES.get(u.platform_role, ""), "is_active": u.is_active,
@@ -56,7 +62,7 @@ def _out(u: User) -> dict:
 
 @router.get("", response=list[StaffOut])
 def staff(request):
-    return [_out(u) for u in User.objects.filter(is_platform_admin=True).order_by("-is_active", "full_name")[:500]]
+    return [_out(u) for u in _team().order_by("-is_active", "full_name")[:500]]
 
 
 @router.post("", response={201: InvitedOut})
@@ -80,7 +86,7 @@ def invite(request, data: InviteIn):
 
 
 def _get(staff_id) -> User:
-    u = User.objects.filter(pk=staff_id, is_platform_admin=True).first()
+    u = _team().filter(pk=staff_id).first()
     if u is None:
         raise NotFound("No such staff member.")
     return u
@@ -89,14 +95,14 @@ def _get(staff_id) -> User:
 @router.patch("/{staff_id}", response=StaffOut)
 def update(request, staff_id: UUID, data: StaffPatch):
     with transaction.atomic():
-        u = User.objects.select_for_update().filter(pk=staff_id, is_platform_admin=True).first()
+        u = _team().select_for_update().filter(pk=staff_id).first()
         if u is None:
             raise NotFound("No such staff member.")
         losing_super = u.platform_role == roles.SUPER and (
             (data.role is not None and data.role != roles.SUPER) or data.is_active is False)
         if losing_super:
-            others = (User.objects.select_for_update().filter(is_platform_admin=True, is_active=True,
-                                                              platform_role=roles.SUPER).exclude(pk=u.pk))
+            others = (_team().select_for_update().filter(is_active=True, platform_role=roles.SUPER)
+                      .exclude(pk=u.pk))
             if not others.exists():
                 raise ApiError("Keep at least one active super admin.", code="last_super_admin")
         if u.pk == request.auth.pk and data.is_active is False:

@@ -2,7 +2,8 @@ import logging
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from django.db import transaction
+from django.db import models, transaction
+from django.db.models.functions import Cast
 from django.utils import timezone
 
 from apps.audit import services as audit
@@ -108,19 +109,50 @@ def rotate_all(*, trigger: str, actor=None) -> dict:
     return {"rotated": done, "failed": failed}
 
 
+def _rows_on_key(model, field: str, marker: str):
+    """Rows of `model` with a secret in `field` still encrypted under the key `marker` names. A JSON field (several
+    secrets, e.g. SMS credentials) is searched as text: a plain `__startswith` on it would look up a JSON key."""
+    if isinstance(model._meta.get_field(field), models.JSONField):
+        return model.objects.annotate(_txt=Cast(field, models.TextField())).filter(_txt__contains=marker)
+    return model.objects.filter(**{f"{field}__startswith": marker})
+
+
+def _move_to_active(key: DataKey) -> int:
+    """Re-encrypt anything still on a retired key (e.g. a setting saved while its owner's rotation ran) under the
+    owner's active key. Row-locked and atomic, so a failure leaves everything as it was."""
+    marker = f"{keyring.PREFIX}:{key.pk}:"
+    moved = 0
+    with transaction.atomic():
+        active = keyring.active_key(key.isp_id)
+        for model, fields, _ in keyring.REGISTRY:
+            for f in fields:
+                for obj in _rows_on_key(model, f, marker).select_for_update(of=("self",)):
+                    val = getattr(obj, f)
+                    if isinstance(val, dict):
+                        val = {k: keyring.encrypt_with(active, keyring.decrypt(v)) if v and v.startswith(marker)
+                               else v for k, v in val.items()}
+                    else:
+                        val = keyring.encrypt_with(active, keyring.decrypt(val))
+                    model.objects.filter(pk=obj.pk).update(**{f: val})
+                    moved += 1
+    return moved
+
+
 def destroy_retired(now=None) -> int:
-    """Crypto-shred retired keys after the grace period, once nothing refers to them any more."""
+    """Crypto-shred retired keys after the grace period. Anything still encrypted under one is first moved onto the
+    owner's current key, so destroying a key can never make a secret unreadable."""
     now = now or timezone.now()
     destroyed = 0
     for key in DataKey.objects.filter(status=DataKey.Status.RETIRED, retired_at__lt=now - GRACE):
-        marker = f"{keyring.PREFIX}:{key.pk}:"
-        in_use = any(model.objects.filter(**{f"{f}__startswith": marker}).exists()
-                     for model, fields, _ in keyring.REGISTRY for f in fields)
-        if in_use:
-            log.warning("retired key %s still referenced; not destroying", key.pk)
+        try:
+            moved = _move_to_active(key)
+        except Exception:  # leave this key alone (still readable) and try again next run
+            log.exception("couldn't move secrets off retired key %s; not destroying it", key.pk)
             continue
-        DataKey.objects.filter(pk=key.pk).update(status=DataKey.Status.DESTROYED, wrapped="",
-                                                 destroyed_at=now)
+        if moved:
+            log.warning("moved %s secret(s) off retired key %s before destroying it", moved, key.pk)
+        DataKey.objects.filter(pk=key.pk, status=DataKey.Status.RETIRED).update(
+            status=DataKey.Status.DESTROYED, wrapped="", destroyed_at=now)
         destroyed += 1
     keyring.forget_cached_keys()
     return destroyed
