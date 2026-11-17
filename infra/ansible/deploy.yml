@@ -68,6 +68,17 @@
         IMAGE_TAG={{ image_tag }} docker compose -f docker-compose.prod.yml up -d --remove-orphans --wait --wait-timeout 300
       changed_when: true
 
+    # Routers keep sending to UDP 51820 every few seconds, so Linux remembers each flow's route to the gateway
+    # container and never forgets it. After the gateway container is recreated (new address), those remembered
+    # routes point at the old one and tunnels stay down. Forgetting them makes routers reconnect at once.
+    - name: Let router tunnels reach the new gateway (forget old UDP 51820 flows)
+      become: true
+      ansible.builtin.shell: |
+        command -v conntrack >/dev/null || apt-get install -y -qq conntrack >/dev/null
+        conntrack -D -p udp --orig-port-dst 51820 >/dev/null 2>&1 || true
+        conntrack -D -p udp --orig-port-src 51820 >/dev/null 2>&1 || true
+      changed_when: false
+
     - name: Reload Caddy if its config changed (graceful, open connections finish)
       ansible.builtin.command:
         cmd: docker compose -f docker-compose.prod.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile.prod --adapter caddyfile

@@ -7,7 +7,7 @@
     - name: Base packages
       ansible.builtin.apt:
         name: [ca-certificates, curl, git, jq, docker.io, docker-compose-v2, wireguard-tools, fail2ban,
-               unattended-upgrades, apt-listchanges]
+               unattended-upgrades, apt-listchanges, conntrack]
         state: present
         update_cache: true
         cache_valid_time: 3600
