@@ -139,6 +139,8 @@ services:
 
   caddy:
     image: caddy:2.10-alpine
+    # The folder is mounted (not the file) so a deployed config change is visible; deploy.yml then reloads it.
+    command: caddy run --config /etc/caddy/Caddyfile.prod --adapter caddyfile
     environment:
       DOMAIN: ${DOMAIN}
     ports:
@@ -146,7 +148,7 @@ services:
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./infra/caddy/Caddyfile.prod:/etc/caddy/Caddyfile:ro
+      - ./infra/caddy:/etc/caddy:ro
       - static:/srv/static:ro
       - caddydata:/data
       - caddyconfig:/config

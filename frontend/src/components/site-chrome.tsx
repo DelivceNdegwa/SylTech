@@ -18,6 +18,10 @@ const SIGN_IN = [
   { href: "/find", label: "Internet customer", hint: "Buy a package or check your time" },
   { href: "/login", label: "Internet provider", hint: "Your Syltech dashboard" },
 ];
+const START = [
+  { href: "/find", label: "I want internet", hint: "Find a provider near you and buy a package" },
+  { href: "/signup", label: "I run an ISP", hint: "Set up your workspace: free to start" },
+];
 
 /** Which landing section is on screen, so its link can carry a quiet underline. */
 function useSection() {
@@ -38,7 +42,8 @@ function useSection() {
 }
 
 /** Sign-in chooser: one quiet link that asks "which kind of account?" instead of two buttons. */
-function SignIn() {
+/** A small dropdown in the nav ("Sign in", "Start free"): one entry for customers, one for ISPs. */
+function NavMenu({ label, items, solid = false }: { label: string; items: typeof SIGN_IN; solid?: boolean }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -52,12 +57,13 @@ function SignIn() {
   return (
     <div ref={box} className="relative">
       <button onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="true"
-        className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-sm text-ink-2 transition-colors hover:text-ink">
-        Sign in <ChevronDown size={14} className={cx("transition-transform duration-200", open && "rotate-180")} />
+        className={cx("inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-sm transition-colors",
+          solid ? "ml-1 bg-ink pl-4 font-medium text-page hover:bg-teal-hover" : "text-ink-2 hover:text-ink")}>
+        {label} <ChevronDown size={14} className={cx("transition-transform duration-200", open && "rotate-180")} />
       </button>
       <div className={cx("absolute right-0 top-full mt-3 w-64 origin-top-right rounded-xl border border-line bg-surface p-1.5 shadow-[0_18px_40px_-18px_rgb(30_26_43/0.35)] transition duration-150",
         open ? "visible scale-100 opacity-100" : "invisible scale-[0.98] opacity-0")}>
-        {SIGN_IN.map((s) => (
+        {items.map((s) => (
           <Link key={s.href} href={s.href} onClick={() => setOpen(false)} tabIndex={open ? 0 : -1}
             className="block rounded-lg px-3 py-2.5 hover:bg-surface-2">
             <span className="block text-sm font-medium text-ink">{s.label}</span>
@@ -100,8 +106,8 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
         <div className={cx(capsule, "hidden h-11 items-center gap-1 justify-self-end p-1 pl-2 lg:flex")}>
           <ThemeToggle />
           <span className="mx-1 h-4 w-px bg-line-strong" aria-hidden="true" />
-          <SignIn />
-          <Link href="/signup" className="ml-2 rounded-full bg-ink px-4 py-1.5 text-sm font-medium text-page transition-colors hover:bg-teal-hover">Start free</Link>
+          <NavMenu label="Sign in" items={SIGN_IN} />
+          <NavMenu label="Start free" items={START} solid />
         </div>
         <div className={cx(capsule, "flex h-11 items-center gap-1 justify-self-end p-1 lg:hidden")}>
           <ThemeToggle />
@@ -125,7 +131,15 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
               <span className="block text-sm text-muted">{s.hint}</span>
             </Link>
           ))}
-          <Link href="/signup" onClick={() => setOpen(false)} className="mt-6 block rounded-full bg-ink py-3.5 text-center text-sm font-medium text-page">Start free</Link>
+          <p className="mt-6 text-xs font-medium text-muted">Start free</p>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            {START.map((s) => (
+              <Link key={s.href} href={s.href} onClick={() => setOpen(false)} className="block rounded-2xl bg-ink px-4 py-3 text-page">
+                <span className="block text-sm font-medium">{s.label}</span>
+                <span className="block text-xs opacity-75">{s.hint}</span>
+              </Link>
+            ))}
+          </div>
         </div>
       )}
     </header>

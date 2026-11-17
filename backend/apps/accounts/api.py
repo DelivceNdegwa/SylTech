@@ -441,3 +441,37 @@ def platform_forgot(request, data: ForgotIn):
 @platform_auth_router.post("/password/reset", response=SessionOut, auth=None)
 def platform_reset(request, response: HttpResponse, data: ResetIn):
     return _reset(request, response, data, tokens.PLATFORM)
+
+
+# ---- live password checklist ----------------------------------------------------------------------------
+
+class PasswordCheckIn(Schema):
+    password: str = Field(max_length=128)
+    email: str = Field(default="", max_length=254)
+    full_name: str = Field(default="", max_length=120)
+
+
+@router.post("/password-check", auth=None)
+def password_check(request, data: PasswordCheckIn):
+    """Which of the sign-up rules a password passes, for the form's live checklist. The same validators run again
+    when the account is saved; nothing here is stored or logged."""
+    from django.contrib.auth.password_validation import (
+        CommonPasswordValidator,
+        MinimumLengthValidator,
+        NumericPasswordValidator,
+        UserAttributeSimilarityValidator,
+    )
+
+    check_rate_limit("pwcheck", client_ip(request), limit=120, window_seconds=60)
+    probe = User(email=data.email.strip().lower(), full_name=data.full_name.strip())
+
+    def passes(v) -> bool:
+        try:
+            v.validate(data.password, probe)
+            return True
+        except ValidationError:
+            return False
+
+    return {"length": passes(MinimumLengthValidator(8)), "not_numeric": passes(NumericPasswordValidator()),
+            "not_common": passes(CommonPasswordValidator()),
+            "not_personal": passes(UserAttributeSimilarityValidator(user_attributes=("email", "full_name")))}

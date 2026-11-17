@@ -19,6 +19,7 @@
         dest: "{{ app_dir }}/{{ item }}"
         mode: "0644"
       loop: [docker-compose.prod.yml, infra/caddy/Caddyfile.prod]
+      register: copied
 
     - name: Does .env exist?
       ansible.builtin.stat:
@@ -65,6 +66,13 @@
         set -e
         cd {{ app_dir }}
         IMAGE_TAG={{ image_tag }} docker compose -f docker-compose.prod.yml up -d --remove-orphans --wait --wait-timeout 300
+      changed_when: true
+
+    - name: Reload Caddy if its config changed (graceful: open connections finish)
+      ansible.builtin.command:
+        cmd: docker compose -f docker-compose.prod.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile.prod --adapter caddyfile
+        chdir: "{{ app_dir }}"
+      when: copied.results | selectattr('item', 'equalto', 'infra/caddy/Caddyfile.prod') | selectattr('changed') | list | length > 0
       changed_when: true
 
     - name: First platform admin (only if there are no platform admins yet)

@@ -3,7 +3,8 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
-import { Alert, Button, Logo, Spinner, TextField } from "@/components/ui";
+import { NewPassword } from "@/components/new-password";
+import { Alert, Button, Logo, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 
 type Invite = { email: string; full_name: string; workspace: string; role: string };
@@ -16,6 +17,7 @@ export function JoinForm({ scope }: { scope: "isp" | "platform" }) {
   const [invite, setInvite] = useState<Invite | null>(null);
   const [bad, setBad] = useState("");
   const [password, setPassword] = useState("");
+  const [valid, setValid] = useState(false);
   const [again, setAgain] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -57,10 +59,9 @@ export function JoinForm({ scope }: { scope: "isp" | "platform" }) {
               <form onSubmit={submit} className="mt-6 flex flex-col gap-4" noValidate>
                 {err && <Alert>{err}</Alert>}
                 <input type="email" autoComplete="username" value={invite.email} readOnly hidden />
-                <TextField label="Password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)}
-                  hint="At least 8 characters, not easy to guess." />
-                <TextField label="Type it again" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
-                <Button type="submit" loading={busy} disabled={password.length < 8 || !again} className="mt-1 h-11">Set password and continue</Button>
+                <NewPassword password={password} confirm={again} onPassword={setPassword} onConfirm={setAgain} onValid={setValid}
+                  email={invite.email} fullName={invite.full_name} />
+                <Button type="submit" loading={busy} disabled={!valid} className="mt-1 h-11">Set password and continue</Button>
               </form>
             </>
           )}

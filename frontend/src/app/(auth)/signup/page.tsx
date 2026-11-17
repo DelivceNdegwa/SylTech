@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, Minus } from "lucide-react";
 
+import { NewPassword } from "@/components/new-password";
 import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
 import { Alert, Button, Logo, TextField } from "@/components/ui";
 import { api, ApiError, bandLabel, feeText, money, type Tariff, type Tier } from "@/lib/api";
@@ -25,7 +26,10 @@ export default function SignupPage() {
   const router = useRouter();
   const [tier, setTier] = useState<Tier | null>(null);
   const [form, setForm] = useState({ isp_name: "", owner_name: "", email: "", phone: "", password: "" });
-  const [addons, setAddons] = useState(NO_ADDONS);
+  // Every extra starts ticked: most ISPs want them, and each can be switched off here or later in Settings.
+  const [addons, setAddons] = useState({ ...NO_ADDONS, sms: true, vouchers: true, reports: true });
+  const [confirm, setConfirm] = useState("");
+  const [pwOk, setPwOk] = useState(false);
   const [tariff, setTariff] = useState<Tariff>({ pppoe: [], hotspot: [] });
   const bands = tariff.pppoe;
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -91,15 +95,16 @@ export default function SignupPage() {
               <TextField label="Phone" type="tel" inputMode="tel" placeholder="0712 345 678" autoComplete="tel" required
                 value={form.phone} onChange={set("phone")} error={errors.phone} />
             </div>
-            <TextField label="Password" type="password" autoComplete="new-password" required
-              hint="At least 8 characters. Avoid common words."
-              value={form.password} onChange={set("password")} error={errors.password} />
+            <NewPassword password={form.password} confirm={confirm} error={errors.password}
+              onPassword={(v) => setForm((f) => ({ ...f, password: v }))} onConfirm={setConfirm} onValid={setPwOk}
+              email={form.email} fullName={form.owner_name} />
             <fieldset className="mt-1">
               <legend className="text-sm font-medium text-ink">Optional extras</legend>
-              <p className="mb-3 mt-0.5 text-sm text-muted">Pick any you want now. You can change these later in Settings.</p>
+              <p className="mb-3 mt-0.5 text-sm text-muted">All on to start. Untick any you don&rsquo;t want; you can change them later in Settings.</p>
               <AddonPicker value={addons} onChange={setAddons} only={["sms", "vouchers", "reports"]} />
             </fieldset>
-            <Button type="submit" loading={submitting} className="mt-1 h-11">
+            <Button type="submit" loading={submitting} className="mt-1 h-11"
+              disabled={!pwOk || !form.isp_name.trim() || !form.owner_name.trim() || !form.email.includes("@") || form.phone.replace(/\D/g, "").length < 9}>
               Create workspace
             </Button>
             <p className="-mt-2 text-xs text-muted">

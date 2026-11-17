@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import { NewPassword } from "@/components/new-password";
 import { Alert, Button, Logo, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 
@@ -59,6 +60,7 @@ export function ResetForm({ scope }: { scope: "isp" | "platform" }) {
   const router = useRouter();
   const token = useSearchParams().get("t") ?? "";
   const [password, setPassword] = useState("");
+  const [valid, setValid] = useState(false);
   const [again, setAgain] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -77,10 +79,8 @@ export function ResetForm({ scope }: { scope: "isp" | "platform" }) {
       <p className="mt-2 text-ink-2">You&rsquo;ll be signed out on other devices.</p>
       <form onSubmit={submit} className="mt-6 flex flex-col gap-4" noValidate>
         {err && <Alert>{err}</Alert>}
-        <TextField label="New password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)}
-          hint="At least 8 characters, not easy to guess." />
-        <TextField label="Type it again" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
-        <Button type="submit" loading={busy} disabled={!token || password.length < 8 || !again} className="h-11">Save and sign in</Button>
+        <NewPassword label="New password" password={password} confirm={again} onPassword={setPassword} onConfirm={setAgain} onValid={setValid} />
+        <Button type="submit" loading={busy} disabled={!token || !valid} className="h-11">Save and sign in</Button>
       </form>
     </Shell>
   );

@@ -1,7 +1,8 @@
 # Production edge (staging/production VPS). Set DOMAIN, e.g. app.syltech.co.ke, and publish ports
 # 80/tcp, 443/tcp and 443/udp (HTTP/3). Caddy obtains and renews TLS certificates by itself.
 {
-	admin off
+	# Admin API only inside the container (not published): lets deploys reload the config gracefully.
+	admin localhost:2019
 	servers {
 		protocols h1 h2 h3
 		timeouts {
@@ -12,6 +13,10 @@
 }
 
 (proxy_tuning) {
+	# During a deploy the container restarts for a few seconds: wait for it instead of answering 502.
+	# Retries happen only when the connection fails, so a request never reaches the app twice.
+	lb_try_duration 20s
+	lb_try_interval 250ms
 	transport http {
 		keepalive 60s
 		keepalive_idle_conns 128
@@ -21,6 +26,10 @@
 }
 
 (api_tuning) {
+	# During a deploy the container restarts for a few seconds: wait for it instead of answering 502.
+	# Retries happen only when the connection fails, so a request never reaches the app twice.
+	lb_try_duration 20s
+	lb_try_interval 250ms
 	transport http {
 		keepalive 60s
 		keepalive_idle_conns 128
