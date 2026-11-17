@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 
+import { Pager } from "@/components/pager";
 import { Alert, Button, cx, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { day, INVOICE_STATUS, type Invoice, type InvoiceStatus, monthName } from "@/lib/billing";
@@ -32,7 +33,6 @@ export default function ReceivablesPage() {
   const path = `/platform/billing/invoices?${params}`;
   const { data, error, refresh } = usePoll(() => api<Page>(path), 30000, [path], `recv:${path}`);
   const s = data?.summary;
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
 
   async function roll() {
     setRolling(true);
@@ -94,15 +94,7 @@ export default function ReceivablesPage() {
               </tbody>
             </table>
           </section>
-          {pages > 1 && (
-            <nav className="mt-4 flex items-center justify-between text-sm text-ink-2" aria-label="Pages">
-              <span>{data.total} invoices · page {page} of {pages}</span>
-              <span className="flex gap-1">
-                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page"><ChevronLeft size={16} /></button>
-                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page >= pages} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={16} /></button>
-              </span>
-            </nav>
-          )}
+          <Pager page={page} pageSize={data.page_size} total={data.total} onPage={setPage} noun="invoices" className="mt-2" />
         </>
       )}
     </>

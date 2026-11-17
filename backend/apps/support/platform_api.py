@@ -52,7 +52,11 @@ def _notes(t: PlatformTicket, *, internal: bool) -> list[dict]:
              "created_at": n.created_at} for n in qs[:300]]
 
 
-def _page(qs, before: int | None, limit: int) -> dict:
+def _page(qs, before: int | None, limit: int, page: int | None = None) -> dict:
+    if page:
+        start = (page - 1) * limit
+        rows = list(qs.select_related("isp", "opened_by", "assignee").order_by("-id")[start:start + limit])
+        return {"items": [_row(t) for t in rows], "next": None, "total": qs.count(), "page": page}
     if before:
         qs = qs.filter(id__lt=before)
     rows = list(qs.select_related("isp", "opened_by", "assignee").order_by("-id")[: limit + 1])
@@ -90,6 +94,7 @@ class ReplyIn(Schema):
 class ListQ(Schema):
     status: Literal["open", "resolved", "all"] = "open"
     before: int | None = None
+    page: int | None = Field(None, ge=1, le=10000)
     limit: int = Field(25, ge=1, le=100)
 
 
@@ -101,7 +106,7 @@ def my_tickets(request, q: Query[ListQ]):
         qs = qs.exclude(status="resolved")
     elif q.status == "resolved":
         qs = qs.filter(status="resolved")
-    return _page(qs, q.before, q.limit)
+    return _page(qs, q.before, q.limit, q.page)
 
 
 @isp_router.post("", response={201: dict})
@@ -171,6 +176,7 @@ class InboxQ(Schema):
     status: Literal["active", "open", "in_progress", "waiting", "resolved", "all"] = "active"
     q: str = Field("", max_length=80)
     before: int | None = None
+    page: int | None = Field(None, ge=1, le=10000)
     limit: int = Field(30, ge=1, le=100)
 
 
@@ -188,7 +194,7 @@ def inbox(request, q: Query[InboxQ]):
     if term := q.q.strip():
         by_id = Q(id=int(term)) if term.isdigit() else Q(pk__in=[])
         qs = qs.filter(Q(title__icontains=term) | Q(isp__name__icontains=term) | by_id)
-    return _page(qs, q.before, q.limit)
+    return _page(qs, q.before, q.limit, q.page)
 
 
 @platform_router.get("/stats")

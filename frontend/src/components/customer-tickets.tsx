@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Plus, Search, X } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
+import { Pager } from "@/components/pager";
 import { Tile } from "@/components/bars";
 import { Alert, Button, cx, Segmented, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -31,8 +32,8 @@ export function CustomerTickets() {
   const [term, setTerm] = useState("");
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<Ticket[] | null>(null);
-  const [next, setNext] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
   const [openId, setOpenId] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [version, setVersion] = useState(0);
@@ -43,22 +44,13 @@ export function CustomerTickets() {
     const t = setTimeout(() => setQuery(term.trim()), 300);
     return () => clearTimeout(t);
   }, [term]);
+  useEffect(() => setPage(1), [base]);
   useEffect(() => {
     let alive = true;
     setItems(null);
-    api<{ items: Ticket[]; next: number | null }>(base).then((p) => { if (alive) { setItems(p.items); setNext(p.next); } }).catch(() => alive && setItems([]));
+    api<{ items: Ticket[]; total: number }>(`${base}&page=${page}`).then((p) => { if (alive) { setItems(p.items); setTotal(p.total ?? 0); } }).catch(() => alive && setItems([]));
     return () => { alive = false; };
-  }, [base, version]);
-
-  async function more() {
-    if (!next) return;
-    setBusy(true);
-    try {
-      const p = await api<{ items: Ticket[]; next: number | null }>(`${base}&before=${next}`);
-      setItems((x) => [...(x ?? []), ...p.items]);
-      setNext(p.next);
-    } finally { setBusy(false); }
-  }
+  }, [base, page, version]);
 
   return (
     <>
@@ -114,7 +106,7 @@ export function CustomerTickets() {
             </tbody>
           </table>
         </div>
-        {next && <button onClick={more} disabled={busy} className="w-full border-t border-line py-2.5 text-sm text-ink-2 hover:text-ink">{busy ? "Loading…" : "Show more"}</button>}
+        <Pager page={page} pageSize={25} total={total} onPage={setPage} noun="tickets" className="border-t border-line" />
       </section>
 
       {creating && <NewTicket onClose={() => setCreating(false)} onCreated={(t) => { setCreating(false); setVersion((v) => v + 1); setOpenId(t.id); }} />}

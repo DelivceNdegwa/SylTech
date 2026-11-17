@@ -268,12 +268,14 @@ class MessageOut(Schema):
 
 class MessagePage(Schema):
     items: list[MessageOut]
-    next: int | None
+    next: int | None = None
+    total: int | None = None
+    page: int | None = None
 
 
 @isp_router.get("/messages", response=MessagePage)
 def messages(request, before: int | None = None, purpose: str | None = None, status: str | None = None,
-             limit: int = Query(30, ge=1, le=100)):
+             limit: int = Query(30, ge=1, le=100), page: int | None = Query(None, ge=1, le=10000)):
     ctx = get_tenant(request)
     qs = Message.objects.filter(isp=ctx.isp).only("id", "to", "body", "units", "purpose", "action", "status",
                                                   "error", "created_at", "sent_at")
@@ -281,6 +283,9 @@ def messages(request, before: int | None = None, purpose: str | None = None, sta
         qs = qs.filter(purpose=purpose)
     if status in Message.Status.values:
         qs = qs.filter(status=status)
+    if page:
+        start = (page - 1) * limit
+        return {"items": list(qs.order_by("-id")[start:start + limit]), "total": qs.count(), "page": page}
     if before:
         qs = qs.filter(id__lt=before)
     items = list(qs.order_by("-id")[:limit + 1])

@@ -84,12 +84,15 @@ class ListQuery(Schema):
     subscriber_id: UUID | None = None
     q: str | None = Field(default=None, max_length=60)
     before: int | None = None
+    page: int | None = Field(default=None, ge=1, le=10000)
     limit: int = Field(default=25, ge=1, le=100)
 
 
 class Page(Schema):
     items: list[TicketOut]
-    next: int | None
+    next: int | None = None
+    total: int | None = None
+    page: int | None = None
 
 
 @router.get("", response=Page)
@@ -111,6 +114,10 @@ def list_tickets(request, f: Query[ListQuery]):
         if term.lstrip("#").isdigit():
             cond |= Q(id=int(term.lstrip("#")))
         qs = qs.filter(cond)
+    if f.page:
+        start = (f.page - 1) * f.limit
+        return {"items": [_row(t) for t in qs.order_by("-id")[start:start + f.limit]], "total": qs.count(),
+                "page": f.page}
     if f.before:
         qs = qs.filter(id__lt=f.before)
     items = list(qs.order_by("-id")[:f.limit + 1])

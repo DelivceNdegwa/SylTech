@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "@/lib/api";
 import { dur, type DayDown, type Incident, type IncidentPage, SEVERITY_LABEL, SEVERITY_PAST, type Severity } from "@/lib/analytics";
+import { Pager } from "@/components/pager";
 import { cx } from "@/components/ui";
 
 const SEV_DOT: Record<Severity, string> = { low: "bg-led-amber", high: "bg-led-red", critical: "bg-led-red" };
@@ -53,31 +54,24 @@ export function SeverityTag({ s, over = false }: { s: Severity; over?: boolean }
   );
 }
 
-/** The downtime log, newest first, with "Show more" (keyset pages from the API). */
+const LOG_PAGE = 15;
+
+/** The downtime log, newest first, in numbered pages. */
 export function IncidentLog({ routerId, state = "all", showRouter = true }: { routerId?: string; state?: "open" | "closed" | "all"; showRouter?: boolean }) {
   const [items, setItems] = useState<Incident[] | null>(null);
-  const [next, setNext] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const base = `/analytics/incidents?limit=15&state=${state}${routerId ? `&router_id=${routerId}` : ""}`;
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const base = `/analytics/incidents?limit=${LOG_PAGE}&state=${state}${routerId ? `&router_id=${routerId}` : ""}`;
+  useEffect(() => setPage(1), [base]);
 
   useEffect(() => {
     let alive = true;
-    api<IncidentPage>(base).then((p) => { if (alive) { setItems(p.items); setNext(p.next); } }).catch(() => alive && setItems([]));
+    api<IncidentPage & { total: number }>(`${base}&page=${page}`).then((p) => { if (alive) { setItems(p.items); setTotal(p.total ?? 0); } }).catch(() => alive && setItems([]));
     return () => { alive = false; };
-  }, [base]);
-
-  async function more() {
-    if (!next) return;
-    setBusy(true);
-    try {
-      const p = await api<IncidentPage>(`${base}&before=${encodeURIComponent(next)}`);
-      setItems((x) => [...(x ?? []), ...p.items]);
-      setNext(p.next);
-    } finally { setBusy(false); }
-  }
+  }, [base, page]);
 
   if (!items) return <div className="h-32 animate-pulse rounded-md bg-surface-2" />;
-  if (!items.length) return <p className="py-6 text-center text-sm text-muted">No outages recorded.</p>;
+  if (!items.length && page === 1) return <p className="py-6 text-center text-sm text-muted">No outages recorded.</p>;
   return (
     <div>
       <div className="overflow-x-auto">
@@ -111,11 +105,7 @@ export function IncidentLog({ routerId, state = "all", showRouter = true }: { ro
           </tbody>
         </table>
       </div>
-      {next && (
-        <button onClick={more} disabled={busy} className="mt-3 w-full rounded-md border border-line py-2 text-sm text-ink-2 hover:border-line-strong hover:text-ink disabled:opacity-60">
-          {busy ? "Loading…" : "Show more"}
-        </button>
-      )}
+      <Pager page={page} pageSize={LOG_PAGE} total={total} onPage={setPage} noun="outages" className="-mx-5 mt-1 border-t border-line" />
     </div>
   );
 }

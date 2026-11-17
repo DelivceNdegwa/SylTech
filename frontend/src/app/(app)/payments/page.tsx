@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, CreditCard, Search } from "lucide-react";
+import { CreditCard, Search } from "lucide-react";
 
+import { Pager } from "@/components/pager";
 import { DownloadCsv } from "@/components/download-csv";
 import { Alert, Button, cx, EmptyState, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
@@ -52,7 +53,6 @@ export default function PaymentsPage() {
   const path = `/isp/payments/transactions?${params}`;
   const { data, error, refresh } = usePoll(() => api<Page>(path), 10000, [path], `tx:${path}`);
   const [assigning, setAssigning] = useState<Row | null>(null);
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   const s = data?.summary;
 
   return (
@@ -153,15 +153,7 @@ export default function PaymentsPage() {
               </tbody>
             </table>
           </section>
-          {pages > 1 && (
-            <nav className="mt-4 flex items-center justify-between text-sm text-ink-2" aria-label="Pages">
-              <span>{data.total.toLocaleString()} payments · page {page} of {pages}</span>
-              <span className="flex gap-1">
-                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page"><ChevronLeft size={16} /></button>
-                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page >= pages} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={16} /></button>
-              </span>
-            </nav>
-          )}
+          <Pager page={page} pageSize={data.page_size} total={data.total} onPage={setPage} noun="payments" className="mt-2" />
         </>
       )}
     </>

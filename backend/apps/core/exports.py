@@ -231,19 +231,147 @@ def team(isp, p):
                      m.user.last_login] for m in qs)
 
 
-EXPORTS = {
-    "subscribers": ("/subscribers", subscribers),
-    "payments": ("/isp/payments/transactions", payments),
-    "routers": ("/routers", routers),
-    "packages": ("/packages", packages),
-    "vouchers": ("/vouchers", vouchers),
-    "tickets": ("/tickets", tickets),
-    "outages": ("/analytics/incidents", outages),
-    "customer-issues": ("/analytics/live/issues", customer_issues),
-    "online-now": ("/analytics/live/devices", online_now),
-    "sms": ("/isp/sms", sms),
-    "invoices": ("/isp/billing", invoices),
-    "team": ("/isp/team", team),
+EXPORTS = {  # name: (API path whose read permission applies, builder, report title)
+    "subscribers": ("/subscribers", subscribers, "Subscribers"),
+    "payments": ("/isp/payments/transactions", payments, "Payments"),
+    "routers": ("/routers", routers, "Routers"),
+    "packages": ("/packages", packages, "Packages"),
+    "vouchers": ("/vouchers", vouchers, "Voucher codes"),
+    "tickets": ("/tickets", tickets, "Customer tickets"),
+    "outages": ("/analytics/incidents", outages, "Downtime log"),
+    "customer-issues": ("/analytics/live/issues", customer_issues, "Customer problems"),
+    "online-now": ("/analytics/live/devices", online_now, "Online now"),
+    "sms": ("/isp/sms", sms, "SMS sent"),
+    "invoices": ("/isp/billing", invoices, "Syltech invoices"),
+    "team": ("/isp/team", team, "Team"),
 }
 
 __all__ = ["EXPORTS", "UUID", "stream"]
+
+
+# ---- Excel and PDF ----------------------------------------------------------------------------------------
+
+PDF_MAX_ROWS = 2000  # a PDF is for reading and printing; the full table is the Excel/CSV download
+
+
+def excel(header: list[str], rows, *, title: str, subtitle: str):
+    """An .xlsx file (constant memory: rows are written as they come). Strings are written as strings, never
+    formulas. Returns a temporary file positioned at the start."""
+    import tempfile
+
+    import xlsxwriter
+
+    tmp = tempfile.NamedTemporaryFile(suffix=".xlsx")
+    wb = xlsxwriter.Workbook(tmp.name, {"constant_memory": True, "strings_to_formulas": False,
+                                        "strings_to_urls": False, "default_date_format": "yyyy-mm-dd hh:mm"})
+    ws = wb.add_worksheet(title[:31])
+    bold = wb.add_format({"bold": True, "bottom": 1})
+    head = wb.add_format({"bold": True, "font_size": 13})
+    dt = wb.add_format({"num_format": "yyyy-mm-dd hh:mm"})
+    money = wb.add_format({"num_format": "#,##0.00"})
+    ws.write_string(0, 0, title, head)
+    ws.write_string(1, 0, subtitle)
+    widths = [min(max(len(h) + 2, 10), 40) for h in header]
+    for c, h in enumerate(header):
+        ws.write_string(3, c, h, bold)
+    r = 4
+    for n, row in enumerate(rows):
+        if n >= MAX_ROWS:
+            ws.write_string(r, 0, f"Stopped at {MAX_ROWS:,} rows. Narrow the filters to download the rest.")
+            break
+        for c, v in enumerate(row):
+            if v is None or v == "":
+                continue
+            if isinstance(v, bool):
+                ws.write_string(r, c, "Yes" if v else "No")
+            elif isinstance(v, datetime):
+                ws.write_datetime(r, c, timezone.localtime(v).replace(tzinfo=None), dt)
+            elif isinstance(v, Decimal):
+                ws.write_number(r, c, float(v), money)
+            elif isinstance(v, int | float):
+                ws.write_number(r, c, v)
+            else:
+                text = str(v)
+                ws.write_string(r, c, text)
+                if n < 300:
+                    widths[c] = min(max(widths[c], len(text) + 2), 60)
+        r += 1
+    for c, w in enumerate(widths):
+        ws.set_column(c, c, w)
+    ws.freeze_panes(4, 0)
+    ws.autofilter(3, 0, max(3, r - 1), len(header) - 1)
+    wb.close()
+    tmp.seek(0)
+    return tmp
+
+
+_PDF_SUBS = {"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-",
+             "\u2026": "...", "\u00a0": " ", "\u2192": "->", "\u00b7": "-"}
+
+
+def _latin(s: str) -> str:
+    """PDF core fonts are Latin-1: keep names readable, replace what can't be shown."""
+    for a, b in _PDF_SUBS.items():
+        s = s.replace(a, b)
+    return s.encode("latin-1", "replace").decode("latin-1")
+
+
+def pdf(header: list[str], rows, *, title: str, subtitle: str) -> bytes:
+    """A printable report: landscape A4, header row on every page, page numbers, at most PDF_MAX_ROWS rows."""
+    from fpdf import FPDF
+    from fpdf.fonts import FontFace
+
+    data = []
+    cut = False
+    for n, row in enumerate(rows):
+        if n >= PDF_MAX_ROWS:
+            cut = True
+            break
+        data.append([_latin(cell(v).lstrip("'")) for v in row])
+
+    class Report(FPDF):
+        def header(self):
+            self.set_font("helvetica", "B", 12)
+            self.cell(0, 7, _latin(title), new_x="LMARGIN", new_y="NEXT")
+            self.set_font("helvetica", "", 8)
+            self.set_text_color(110)
+            self.cell(0, 5, _latin(subtitle), new_x="LMARGIN", new_y="NEXT")
+            self.set_text_color(0)
+            self.ln(2)
+
+        def footer(self):
+            self.set_y(-10)
+            self.set_font("helvetica", "", 7)
+            self.set_text_color(130)
+            self.cell(0, 5, f"Syltech · page {self.page_no()} of {{nb}}".replace("·", "-"), align="R")
+
+    doc = Report(orientation="L", unit="mm", format="A4")
+    doc.set_auto_page_break(auto=True, margin=12)
+    doc.set_margins(10, 10, 10)
+    doc.add_page()
+    doc.set_font("helvetica", "", 7)
+    # column widths from content (sample), within the page width
+    sample = [header] + data[:200]
+    raw = [max(min(len(str(r[c])) if c < len(r) else 0, 48) for r in sample) + 2 for c in range(len(header))]
+    total = sum(raw) or 1
+    widths = [max(12.0, doc.epw * w / total) for w in raw]
+    scale = doc.epw / sum(widths)
+    widths = [w * scale for w in widths]
+    heading = FontFace(emphasis="BOLD", fill_color=(236, 233, 226))
+    with doc.table(col_widths=widths, text_align="LEFT", line_height=4.2, padding=1, headings_style=heading,
+                   first_row_as_headings=True, repeat_headings=1) as t:
+        hr = t.row()
+        for h in header:
+            hr.cell(_latin(h))
+        for r in data:
+            tr = t.row()
+            for v in r:
+                tr.cell(v[:140])
+    if cut:
+        doc.ln(3)
+        doc.set_font("helvetica", "I", 8)
+        doc.multi_cell(0, 5, f"Showing the first {PDF_MAX_ROWS:,} rows. Download Excel for the full table.")
+    if not data:
+        doc.set_font("helvetica", "", 9)
+        doc.cell(0, 8, "Nothing to show for these filters.")
+    return bytes(doc.output())

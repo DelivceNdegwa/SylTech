@@ -220,7 +220,8 @@ def update_me(request, data: MeIn):
 TOUR_CHAPTERS = Literal["start", "routers", "packages", "customers", "payments", "vouchers", "analytics",
                         "tickets", "sms", "settings",
                         # platform console
-                        "p_start", "p_inbox", "p_network", "p_isps", "p_money", "p_integrations", "p_content", "p_staff"]
+                        "p_start", "p_inbox", "p_network", "p_isps", "p_money", "p_integrations", "p_content",
+                        "p_staff"]
 
 
 class TourIn(Schema):

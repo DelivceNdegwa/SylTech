@@ -5,6 +5,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Check, RotateCcw, Send, X } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
+import { Pager } from "@/components/pager";
 import { Alert, Button, cx, SectionIntro, SelectField, Spinner, TextField, Toggle } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { REPORT_KEY } from "@/lib/support";
@@ -298,14 +299,11 @@ const PURPOSE: Record<string, string> = { action: "Automatic", broadcast: "Broad
 
 function Sent() {
   const [items, setItems] = useState<Msg[] | null>(null);
-  const [next, setNext] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { api<{ items: Msg[]; next: number | null }>("/isp/sms/messages?limit=30").then((p) => { setItems(p.items); setNext(p.next); }).catch(() => setItems([])); }, []);
-  async function more() {
-    if (!next) return;
-    setBusy(true);
-    try { const p = await api<{ items: Msg[]; next: number | null }>(`/isp/sms/messages?limit=30&before=${next}`); setItems((x) => [...(x ?? []), ...p.items]); setNext(p.next); } finally { setBusy(false); }
-  }
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    api<{ items: Msg[]; total: number }>(`/isp/sms/messages?limit=30&page=${page}`).then((p) => { setItems(p.items); setTotal(p.total ?? 0); }).catch(() => setItems([]));
+  }, [page]);
   if (!items) return <Spinner />;
   return (
     <section className="panel overflow-hidden">
@@ -329,7 +327,7 @@ function Sent() {
           </tbody>
         </table>
       </div>
-      {next && <button onClick={more} disabled={busy} className="w-full border-t border-line py-2.5 text-sm text-ink-2 hover:text-ink">{busy ? "Loading…" : "Show more"}</button>}
+      <Pager page={page} pageSize={30} total={total} onPage={setPage} noun="messages" className="border-t border-line" />
     </section>
   );
 }

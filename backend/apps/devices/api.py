@@ -151,6 +151,7 @@ class IssuesQ(Schema):
     site: str = Field("", max_length=120)
     router: UUID | None = None
     before: int | None = None
+    page: int | None = Field(None, ge=1, le=10000)
     limit: int = Field(25, ge=1, le=100)
 
 
@@ -166,11 +167,18 @@ def issues(request, q: Query[IssuesQ]):
         qs = qs.filter(router_id=q.router)
     elif q.site:
         qs = qs.filter(router__site=q.site)
-    if q.before:
-        qs = qs.filter(id__lt=q.before)
-    page = list(qs.select_related("subscriber", "router").order_by("-id")[: q.limit + 1])
-    more = len(page) > q.limit
-    page = page[: q.limit]
+    total = None
+    if q.page:
+        total = qs.count()
+        start = (q.page - 1) * q.limit
+        page = list(qs.select_related("subscriber", "router").order_by("-id")[start:start + q.limit])
+        more = False
+    else:
+        if q.before:
+            qs = qs.filter(id__lt=q.before)
+        page = list(qs.select_related("subscriber", "router").order_by("-id")[: q.limit + 1])
+        more = len(page) > q.limit
+        page = page[: q.limit]
     items = [{
         "id": i.id, "kind": i.kind, "anomaly": i.anomaly, "text": words(i.kind, i.evidence),
         "started_at": i.started_at, "ended_at": i.ended_at, "subscriber_id": i.subscriber_id,
@@ -178,7 +186,7 @@ def issues(request, q: Query[IssuesQ]):
         "customer_kind": i.subscriber.kind, "phone": i.subscriber.phone,
         "router": i.router.name if i.router else "", "evidence": i.evidence,
     } for i in page]
-    return {"items": items, "next": page[-1].id if more and page else None}
+    return {"items": items, "next": page[-1].id if more and page else None, "total": total, "page": q.page}
 
 
 class DevicesQ(Schema):

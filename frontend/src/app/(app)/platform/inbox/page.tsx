@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 
+import { Pager } from "@/components/pager";
 import { STATUS_LED, type SupportTicket, Thread } from "@/components/support-thread";
 import { Alert, Button, cx, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -25,8 +26,11 @@ export default function InboxPage() {
   const [open, setOpen] = useState<number | null>(null);
   useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 300); return () => clearTimeout(t); }, [q]);
   useEffect(() => { const t = new URLSearchParams(window.location.search).get("t"); if (t) setOpen(Number(t)); }, []);
-  const url = `/platform/inbox?team=${team}&status=${status}${term ? `&q=${encodeURIComponent(term)}` : ""}`;
-  const { data, refresh } = usePoll(() => api<{ items: SupportTicket[]; next: number | null }>(url), 20_000, [url], `inbox:${url}`);
+  const [page, setPage] = useState(1);
+  const filters = `/platform/inbox?team=${team}&status=${status}${term ? `&q=${encodeURIComponent(term)}` : ""}`;
+  useEffect(() => setPage(1), [filters]);
+  const url = `${filters}&page=${page}&limit=25`;
+  const { data, refresh } = usePoll(() => api<{ items: SupportTicket[]; total: number }>(url), 20_000, [url], `inbox:${url}`);
   const seesAll = stats?.can_forward;
   const tabs: [string, string][] = [["all", seesAll ? "All" : "My team"], ["mine", "Assigned to me"], ...(seesAll ? TEAMS : [])];
 
@@ -80,6 +84,7 @@ export default function InboxPage() {
               ))}
             </ul>
           )}
+          <Pager page={page} pageSize={25} total={data?.total ?? 0} onPage={setPage} noun="tickets" className="border-t border-line" />
         </section>
         <section className="panel min-h-64 px-5 py-4">
           {open === null ? <p className="py-16 text-center text-sm text-muted">Pick a ticket to read and answer it.</p>

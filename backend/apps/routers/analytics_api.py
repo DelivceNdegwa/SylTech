@@ -123,12 +123,15 @@ class IncidentQuery(Schema):
     router_id: UUID | None = None
     severity: Literal["low", "high", "critical"] | None = None
     before: str | None = Field(default=None, max_length=64, description="Cursor from the previous page's `next`.")
+    page: int | None = Field(default=None, ge=1, le=10000, description="Numbered pages (with a total) instead.")
     limit: int = Field(default=25, ge=1, le=100)
 
 
 class IncidentPage(Schema):
     items: list[IncidentOut]
-    next: str | None
+    next: str | None = None
+    total: int | None = None
+    page: int | None = None
 
 
 @router.get("/incidents", response=IncidentPage)
@@ -145,6 +148,12 @@ def incident_log(request, q: Query[IncidentQuery]):
         qs = qs.filter(router_id=q.router_id)
     if q.severity:
         qs = qs.filter(severity=q.severity)
+    if q.page:  # numbered pages for the table
+        total = qs.count()
+        start = (q.page - 1) * q.limit
+        now = timezone.now()
+        return {"items": [_incident(i, now) for i in qs.order_by("-started_at", "-id")[start:start + q.limit]],
+                "total": total, "page": q.page}
     if q.before:  # keyset on (started_at, id): newest outage first, stable at any depth
         try:
             ts, last_id = q.before.rsplit("_", 1)

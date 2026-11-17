@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 
+import { Pager } from "@/components/pager";
 import { STATUS_LED, type SupportTicket, Thread } from "@/components/support-thread";
 import { Alert, Button, cx, PageHeader, Segmented, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -19,7 +20,9 @@ const CATEGORIES = [
 /** Tickets → Syltech support: ask Syltech for help and follow the conversation. */
 export default function SyltechSupportPage() {
   const [status, setStatus] = useState<"open" | "resolved" | "all">("open");
-  const { data, refresh } = usePoll(() => api<{ items: SupportTicket[]; next: number | null }>(`/isp/support?status=${status}`), 30_000, [status], `isp-support:${status}`);
+  const [page, setPage] = useState(1);
+  useEffect(() => setPage(1), [status]);
+  const { data, refresh } = usePoll(() => api<{ items: SupportTicket[]; total: number }>(`/isp/support?status=${status}&page=${page}&limit=20`), 30_000, [status, page], `isp-support:${status}:${page}`);
   const [open, setOpen] = useState<number | null>(null);
   const [creating, setCreating] = useState<null | { title: string; category: string; description: string; context: Record<string, unknown> }>(null);
 
@@ -57,6 +60,7 @@ export default function SyltechSupportPage() {
             ))}
           </ul>
         )}
+        <Pager page={page} pageSize={20} total={data?.total ?? 0} onPage={setPage} noun="requests" className="border-t border-line" />
       </section>
       {open !== null && <TicketDrawer id={open} onClose={() => { setOpen(null); refresh(); }} />}
     </div>

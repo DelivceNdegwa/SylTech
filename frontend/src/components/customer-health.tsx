@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Phone, Search } from "lucide-react";
+import { Phone, Search } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
+import { Pager } from "@/components/pager";
 import { Ranked, Tile } from "@/components/bars";
-import { Button, cx, Led, Segmented, Spinner } from "@/components/ui";
+import { cx, Led, Segmented, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
 import { phoneLocal, relative } from "@/lib/subscribers";
@@ -131,18 +132,12 @@ export function CustomerHealth() {
 }
 
 function IssueList({ title, hint, group, kind, site, empty }: { title: string; hint: string; group: "unhealthy" | "anomalies"; kind: Kind; site: string; empty: string }) {
-  const base = `/analytics/live/issues?group=${group}&kind=${kind}${site ? `&site=${encodeURIComponent(site)}` : ""}&limit=8`;
-  const [items, setItems] = useState<Issue[] | null>(null);
-  const [next, setNext] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
-  const { data } = usePoll(() => api<{ items: Issue[]; next: number | null }>(base), 60_000, [base], `issues:${base}`);
-  useEffect(() => { if (data) { setItems(data.items); setNext(data.next); } }, [data]);
-  async function more() {
-    if (!next) return;
-    setBusy(true);
-    try { const p = await api<{ items: Issue[]; next: number | null }>(`${base}&before=${next}`); setItems((x) => [...(x ?? []), ...p.items]); setNext(p.next); }
-    finally { setBusy(false); }
-  }
+  const [page, setPage] = useState(1);
+  const filters = `/analytics/live/issues?group=${group}&kind=${kind}${site ? `&site=${encodeURIComponent(site)}` : ""}&limit=8`;
+  useEffect(() => setPage(1), [filters]);
+  const base = `${filters}&page=${page}`;
+  const { data } = usePoll(() => api<{ items: Issue[]; total: number }>(base), 60_000, [base], `issues:${base}`);
+  const items = data?.items ?? null;
   return (
     <section className="panel px-5 py-4" data-tour={group === "unhealthy" ? "attention" : undefined}>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -159,7 +154,7 @@ function IssueList({ title, hint, group, kind, site, empty }: { title: string; h
           {items.map((i) => <IssueRow key={i.id} i={i} />)}
         </ul>
       )}
-      {next && <Button variant="ghost" className="mt-2 h-8 px-2" loading={busy} onClick={more}>Show more</Button>}
+      <Pager page={page} pageSize={8} total={data?.total ?? 0} onPage={setPage} noun="customers" className="-mx-5 -mb-4 mt-1 border-t border-line" />
     </section>
   );
 }
@@ -195,7 +190,6 @@ function OnlineNow({ kind, site }: { kind: Kind; site: string }) {
   useEffect(() => setPage(1), [kind, site, problems]);
   const url = `/analytics/live/devices?kind=${kind}&page=${page}&page_size=25${site ? `&site=${encodeURIComponent(site)}` : ""}${term ? `&q=${encodeURIComponent(term)}` : ""}${problems ? "&problems=true" : ""}`;
   const { data } = usePoll(() => api<{ items: Row[]; total: number; page: number; page_size: number }>(url), 60_000, [url], `devices:${url}`);
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   return (
     <section className="panel" aria-label="Online now">
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
@@ -259,15 +253,7 @@ function OnlineNow({ kind, site }: { kind: Kind; site: string }) {
               </tbody>
             </table>
           </div>
-          {pages > 1 && (
-            <nav className="flex items-center justify-between border-t border-line px-5 py-3 text-sm text-ink-2" aria-label="Pages">
-              <span>Page {page} of {pages}</span>
-              <span className="flex gap-1">
-                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page"><ChevronLeft size={15} /></button>
-                <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page >= pages} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={15} /></button>
-              </span>
-            </nav>
-          )}
+          <Pager page={page} pageSize={data.page_size} total={data.total} onPage={setPage} noun="online" className="border-t border-line" />
         </>
       )}
     </section>

@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { Search } from "lucide-react";
 
+import { Pager } from "@/components/pager";
 import { Tile } from "@/components/bars";
 import { Led, PageHeader, Segmented, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -33,7 +34,6 @@ export default function NetworkPage() {
   const url = `/platform/network?status=${status}&page=${page}&page_size=50${term ? `&q=${encodeURIComponent(term)}` : ""}`;
   const { data } = usePoll(() => api<Net>(url), 30_000, [url], `net:${url}`);
   const c = data?.counts;
-  const pages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   return (
     <div className="flex flex-col gap-5">
       <PageHeader title="Network" description="Every ISP's routers in one place. Down routers come first, longest outage at the top." />
@@ -84,15 +84,7 @@ export default function NetworkPage() {
             </table>
           </div>
         )}
-        {pages > 1 && (
-          <nav className="flex items-center justify-between border-t border-line px-5 py-3 text-sm text-ink-2" aria-label="Pages">
-            <span>Page {page} of {pages}</span>
-            <span className="flex gap-1">
-              <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="Previous page"><ChevronLeft size={15} /></button>
-              <button className="rounded-md border border-line-strong p-2 disabled:opacity-40" disabled={page >= pages} onClick={() => setPage(page + 1)} aria-label="Next page"><ChevronRight size={15} /></button>
-            </span>
-          </nav>
-        )}
+        {data && <Pager page={page} pageSize={data.page_size} total={data.total} onPage={setPage} noun="routers" className="border-t border-line" />}
       </section>
     </div>
   );
