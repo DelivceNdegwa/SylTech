@@ -10,7 +10,7 @@ import { currentTheme, useTheme } from "@/components/site-theme";
 /**
  * "Clay streets": the visitor's real neighbourhood (OpenStreetMap via MapLibre) rendered as soft clay
  * models, with the network drawn over it. Coral = a provider's site, teal = its reach and signal,
- * sun = homes online, violet = you. See DESIGN.md.
+ * violet = you. Only real data: providers' sites and their reach, never customers. See DESIGN.md.
  *
  * Light by design: no models or textures (vector tiles only), animation updates a few paint
  * properties on a timer (never rebuilds data), and everything pauses when the map is off-screen,
@@ -113,32 +113,12 @@ function circle([lng, lat]: LngLat, km: number, steps = 64): LngLat[] {
 }
 
 /** Deterministic pseudo-random homes around a site (same every visit: nothing flickers or "reshuffles"). */
-function homesFor(site: Site, n: number) {
-  let seed = Math.abs(Math.round(site.lat * 1e5) * 31 + Math.round(site.lng * 1e5));
-  const rnd = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
-  const pts: { at: LngLat; phase: number }[] = [];
-  for (let i = 0; i < n; i++) {
-    const r = Math.sqrt(rnd()) * site.reachKm * 0.85;
-    const a = rnd() * Math.PI * 2;
-    pts.push({
-      at: [site.lng + (r / (111.32 * Math.cos((site.lat * Math.PI) / 180))) * Math.cos(a), site.lat + (r / 111.32) * Math.sin(a)],
-      phase: rnd(),
-    });
-  }
-  return pts;
-}
-
+/** Only real data goes on the public map: each provider site and how far it reaches. (It used to scatter made-up
+ * "homes" with signal lines around each site; people could take them for real customers, so they're gone.) */
 function overlays(sites: Site[]) {
   const reach = { type: "FeatureCollection", features: sites.map((s) => ({ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [circle([s.lng, s.lat], s.reachKm)] } })) };
-  const homes: GeoJSON.Feature[] = [];
-  const links: GeoJSON.Feature[] = [];
-  for (const s of sites) {
-    for (const h of homesFor(s, 14)) {
-      homes.push({ type: "Feature", properties: { phase: h.phase }, geometry: { type: "Point", coordinates: h.at } });
-      links.push({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[s.lng, s.lat], h.at] } });
-    }
-  }
-  return { reach, homes: { type: "FeatureCollection", features: homes }, links: { type: "FeatureCollection", features: links } };
+  const none = { type: "FeatureCollection", features: [] as GeoJSON.Feature[] };
+  return { reach, homes: none, links: none };
 }
 
 // Marching-dash frames for the "signal" lines (MapLibre's recommended way to animate a dashed line).
@@ -266,10 +246,9 @@ export function RegionMap({
           if (!visible || document.hidden || now - last < 90) return; // ~11 fps is plenty for this
           last = now;
           step++;
-          map.setPaintProperty("signal", "line-dasharray", DASHES[step % DASHES.length]);
-          const t = (step % 120) / 120; // homes light up in a wave, then rest
-          map.setPaintProperty("homes", "circle-opacity", ["case", ["<", ["get", "phase"], t * 1.4], 0.95, 0.25]);
-          map.setPaintProperty("homes", "circle-stroke-opacity", ["case", ["<", ["get", "phase"], t * 1.4], 0.95, 0.25]);
+          map.setPaintProperty("reach-edge", "line-dasharray", DASHES[step % DASHES.length]);  // the ring drifts
+          const breath = 0.45 + 0.3 * Math.sin((step / 60) * Math.PI * 2);  // and slowly breathes (~6 s)
+          map.setPaintProperty("reach-edge", "line-opacity", breath);
           if (spin && now - lastTouch > 6000 && !map.isMoving()) map.setBearing(map.getBearing() + 0.08);
         };
         raf = requestAnimationFrame(tick);

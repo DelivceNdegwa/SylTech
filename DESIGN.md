@@ -40,9 +40,7 @@ rows, no icon-card grids, no glow blobs, no gradient text.
 
 ### Motion
 
-One authored moment: the map. Towers pulse their reach, signal runs along streets to homes, homes
-light up. Everything else is still or reacts to input. Respect prefers-reduced-motion (static map, no
-pulsing). Pause all map animation when it is off-screen or the tab is hidden.
+One authored moment: the map. Each provider's tower pulses and its reach ring drifts and breathes. Only real data is drawn: towers and their reach, never customers or made-up homes (they were removed in Nov 2026 because people could read them as real).
 
 ## App (ISP dashboard, platform console): "Telemetry Black"
 

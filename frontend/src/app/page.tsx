@@ -79,7 +79,7 @@ function Hero({ onFind }: { onFind: () => void }) {
 }
 
 function Legend() {
-  const items: [string, string][] = [["bg-coral", "Provider's tower"], ["bg-signal", "Signal and reach"], ["bg-sun", "Homes online"]];
+  const items: [string, string][] = [["bg-coral", "Provider's Wi-Fi"], ["bg-signal", "How far it reaches"]];
   return (
     <ul className="mt-6 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-ink-2" aria-label="Map legend">
       {items.map(([c, l]) => <li key={l} className="inline-flex items-center gap-2"><span className={cx("size-2.5 rounded-full", c)} />{l}</li>)}
