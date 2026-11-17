@@ -5,6 +5,7 @@ table maps API path prefixes to the roles that may read (GET/HEAD) and the roles
 longest matching prefix wins. The dashboard asks /me for the same table to build the menu, so the menu
 and the server never disagree.
 """
+import re
 
 ALL = "*"
 
@@ -22,6 +23,7 @@ PLATFORM_ROLES = {
 # section: (path prefixes, roles that can read, roles that can write)
 PLATFORM_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
     "account": (("/platform-auth",), ALL, ALL),  # your own sign-in, profile and tour
+    "places": (("/geo",), ALL, ALL),  # place search and county/ward outlines for maps
     "overview": (("/platform/stats",), ALL, {SUPER}),
     "network": (("/platform/network",), {SUPER, NETWORK, TECH, SUPPORT}, {SUPER, NETWORK}),
     "isps": (("/platform/isps",), ALL, {SUPER, SUPPORT, FINANCE}),
@@ -105,7 +107,14 @@ def platform_allowed(role: str, method: str, path: str) -> bool:
     return allowed(PLATFORM_SECTIONS, role, method, path, default_read={SUPER}, default_write={SUPER})
 
 
+# Writes a role may make outside its sections: technicians pin a customer's location on site.
+_EXTRA_WRITES = {TECHNICIAN: re.compile(r"^/subscribers/[0-9a-f-]{36}/location$")}
+
+
 def isp_allowed(role: str, method: str, path: str) -> bool:
     if role == OWNER:
+        return True
+    extra = _EXTRA_WRITES.get(role)
+    if extra and method == "PUT" and extra.match(path):
         return True
     return allowed(ISP_SECTIONS, role, method, path)

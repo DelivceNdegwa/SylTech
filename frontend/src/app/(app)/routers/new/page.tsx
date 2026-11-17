@@ -1,15 +1,22 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ArrowLeft } from "lucide-react";
 
-import { Alert, Button, cx, PageHeader, TextField } from "@/components/ui";
+import type { Spot } from "@/components/location-picker";
+import { Alert, Button, cx, PageHeader, Spinner, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { detourParams } from "@/lib/detour";
 import { forget, type RouterDetail } from "@/lib/routers";
 import { useSession } from "@/lib/session";
+
+// The map library is big: load it only on this form, after the page shows.
+const LocationPicker = dynamic(() => import("@/components/location-picker").then((m) => m.LocationPicker), {
+  ssr: false, loading: () => <div className="grid h-72 place-items-center rounded-lg border border-line"><Spinner label="Loading the map" /></div>,
+});
 
 const MODES = [
   { value: "both", title: "Hotspot and PPPoE", body: "Shared Wi-Fi customers and home connections on one router." },
@@ -21,7 +28,7 @@ export default function NewRouterPage() {
   const router = useRouter();
   const { reload } = useSession();
   const [name, setName] = useState("");
-  const [site, setSite] = useState("");
+  const [spot, setSpot] = useState<Spot>({ lat: null, lng: null, area: "", reachKm: 3 });
   const [mode, setMode] = useState<(typeof MODES)[number]["value"]>("both");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
@@ -33,7 +40,8 @@ export default function NewRouterPage() {
     setFormError("");
     setSaving(true);
     try {
-      const created = await api<RouterDetail>("/routers", { method: "POST", body: { name, site, mode } });
+      const created = await api<RouterDetail>("/routers", { method: "POST", body: {
+        name, site: spot.area.trim(), mode, ...(spot.lat !== null ? { latitude: spot.lat, longitude: spot.lng } : {}) } });
       reload();
       forget("routers");
       const { then, label } = detourParams();
@@ -60,12 +68,17 @@ export default function NewRouterPage() {
 
       <form data-tour="router-form" onSubmit={onSubmit} className="panel flex flex-col gap-6 px-6 py-6" noValidate>
         {formError && <Alert tone={formError.includes("plan") ? "amber" : "red"}>{formError}</Alert>}
-        <div data-tour="router-name" className="grid gap-5 sm:grid-cols-2">
+        <div data-tour="router-name">
           <TextField label="Router name" placeholder="e.g. Kahawa West tower" required autoFocus
             value={name} onChange={(e) => setName(e.target.value)} error={errors.name} />
-          <TextField label="Site or location" placeholder="Optional" hint="Where the router is installed."
-            value={site} onChange={(e) => setSite(e.target.value)} error={errors.site} />
         </div>
+
+        <fieldset data-tour="router-location" className="flex flex-col gap-2">
+          <legend className="text-sm font-medium text-ink">Where is it? <span className="font-normal text-muted">Optional, you can set it later</span></legend>
+          <p className="mb-1 text-sm text-ink-2">Standing next to it? Use your location. Otherwise search the area or tap the map. It puts you on Syltech&rsquo;s map for nearby customers and groups your network by county and ward.</p>
+          <LocationPicker value={spot} onChange={setSpot} areaLabel="Area name" areaHint="What your team and customers call this place." height="h-64 sm:h-72" mapLabel="Map: tap to place the router" />
+          {errors.site && <p className="text-sm text-danger-ink">{errors.site}</p>}
+        </fieldset>
 
         <fieldset data-tour="router-mode">
           <legend className="mb-2 text-sm font-medium text-ink">What will this router serve?</legend>

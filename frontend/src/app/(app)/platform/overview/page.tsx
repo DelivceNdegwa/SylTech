@@ -19,12 +19,14 @@ export default function PlatformOverviewPage() {
 function Inner() {
   const [s, setS] = useState<PlatformStats | null>(null);
   const [error, setError] = useState("");
+  const [county, setCounty] = useState("");
+  const [counties, setCounties] = useState<NonNullable<PlatformStats["counties"]>>([]);
 
   useEffect(() => {
     let alive = true;
     const load = () =>
-      api<PlatformStats>("/platform/stats")
-        .then((d) => alive && (setS(d), setError("")))
+      api<PlatformStats>(`/platform/stats${county ? `?county=${encodeURIComponent(county)}` : ""}`)
+        .then((d) => alive && (setS(d), setError(""), !county && d.counties && setCounties(d.counties)))
         .catch((e) => alive && setError(e instanceof ApiError ? e.message : "Couldn't load statistics."));
     load();
     const t = setInterval(load, 30_000);
@@ -32,7 +34,7 @@ function Inner() {
       alive = false;
       clearInterval(t);
     };
-  }, []);
+  }, [county]);
 
   if (!s) return error ? <Alert>{error}</Alert> : <Spinner label="Loading platform statistics" />;
 
@@ -41,7 +43,17 @@ function Inner() {
 
   return (
     <>
-      <PageHeader title="Platform overview" description="Every ISP on Syltech at a glance. Updates every 30 seconds." />
+      <PageHeader title="Platform overview"
+        description={county ? `ISPs with a router in ${county} County, and those routers. Updates every 30 seconds.` : "Every ISP on Syltech at a glance. Updates every 30 seconds."}
+        actions={counties.length > 0 && (
+          <label className="flex items-center gap-2 text-sm text-ink-2">Region
+            <select value={county} onChange={(e) => setCounty(e.target.value)} data-tour="p-region"
+              className="h-9 rounded-md border border-line-strong bg-page px-2 text-sm text-ink">
+              <option value="">All of Kenya</option>
+              {counties.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.isps_active} of {c.isps} active)</option>)}
+            </select>
+          </label>
+        )} />
       {error && <div className="mb-4"><Alert tone="amber">{error} Showing the last figures.</Alert></div>}
 
       <div className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4">

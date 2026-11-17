@@ -13,6 +13,7 @@ from apps.accounts.auth import get_tenant, jwt_auth
 from apps.audit import services as audit
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit
+from apps.geo import places
 from apps.packages.models import Package
 from apps.payments.models import normalize_phone
 from apps.routers.models import Router
@@ -52,6 +53,8 @@ class SubscriberIn(Schema):
     phone: str = Field(default="", max_length=20)
     email: str = Field(default="", max_length=254)
     location: str = Field(default="", max_length=160)
+    latitude: float | None = Field(default=None, ge=-5.5, le=5.5)
+    longitude: float | None = Field(default=None, ge=33.5, le=42.5)
     router_id: UUID | None = None
     username: str = Field(default="", max_length=64)
     password: str = Field(default="", max_length=64)
@@ -95,6 +98,12 @@ class SubscriberOut(Schema):
     phone: str
     email: str
     location: str
+    latitude: float | None = None
+    longitude: float | None = None
+    county: str = ""
+    subcounty: str = ""
+    ward: str = ""
+    located_at: datetime | None = None
     router: Ref | None
     username: str
     mac_address: str
@@ -264,6 +273,9 @@ def create_subscriber(request, data: SubscriberIn):
     sub = Subscriber(isp=ctx.isp, kind=data.kind, full_name=data.full_name.strip(), phone=data.phone or "",
                      email=data.email.strip(), location=data.location.strip(), router=r,
                      notes=data.notes.strip(), mac_address=data.mac_address or "")
+    if data.latitude is not None and data.longitude is not None:
+        sub.latitude, sub.longitude, sub.located_at = round(data.latitude, 5), round(data.longitude, 5), timezone.now()
+        places.fill(sub)
     if data.same_customer_as:
         sub.account = _account_for(_get(ctx, data.same_customer_as))
     password = None
@@ -339,6 +351,41 @@ def update_subscriber(request, sub_id: UUID, data: SubscriberPatch):
     for k, v in fields.items():
         setattr(sub, k, (v or "").strip() if isinstance(v, str) or v is None else v)
     services.save(sub, request=request, previous_router_id=previous_router)
+    return _detail(_get(ctx, sub.pk))
+
+
+LOCATE_ROLES = (*WRITE_ROLES, "technician")  # the installer sets it on site
+
+
+class LocationIn(Schema):
+    """The customer's exact spot (both null clears it) and, optionally, the written address."""
+    latitude: float | None = Field(default=None, ge=-5.5, le=5.5)
+    longitude: float | None = Field(default=None, ge=33.5, le=42.5)
+    location: str | None = Field(default=None, max_length=160)
+
+
+@router.put("/{sub_id}/location", response=SubscriberDetailOut)
+def set_location(request, sub_id: UUID, data: LocationIn):
+    """Pin where the customer is: at sign-up, or later on site (e.g. the installer's phone GPS). Doesn't touch the
+    router, so it's safe at any time."""
+    ctx = get_tenant(request, roles=LOCATE_ROLES)
+    sub = _get(ctx, sub_id)
+    if (data.latitude is None) != (data.longitude is None):
+        raise ApiError("Send both latitude and longitude.", code="validation_error")
+    before = (sub.latitude, sub.longitude)
+    if data.latitude is None:
+        sub.latitude = sub.longitude = sub.located_at = None
+    else:
+        sub.latitude, sub.longitude, sub.located_at = (round(data.latitude, 5), round(data.longitude, 5),
+                                                       timezone.now())
+    fields = ["latitude", "longitude", "located_at", *places.fill(sub)]
+    if data.location is not None:
+        sub.location = data.location.strip()
+        fields.append("location")
+    Subscriber.objects.filter(pk=sub.pk).update(**{f: getattr(sub, f) for f in fields})
+    audit.record("subscriber.located", request=request, isp=ctx.isp, target=sub,
+                 payload={"from": [str(v) if v is not None else None for v in before],
+                          "to": [data.latitude, data.longitude], "ward": sub.ward, "county": sub.county})
     return _detail(_get(ctx, sub.pk))
 
 

@@ -30,7 +30,7 @@ const steps = (c: Chapter): Step[] => c.steps.filter((s) => !s.desktopOnly || is
  * Only the sections someone's role covers are offered. */
 export function TourProvider({ children, scope = "isp" }: { children: React.ReactNode; scope?: "isp" | "platform" }) {
   const { user, isp } = useSession();
-  const access = scope === "platform" ? user.platform_access ?? {} : isp?.access ?? null;
+  const access = useMemo(() => (scope === "platform" ? user.platform_access ?? {} : isp?.access ?? null), [scope, user.platform_access, isp?.access]);
   const role = scope === "platform" ? user.platform_role : isp?.role;
   const list = useMemo(() => chaptersFor(scope === "platform" ? PLATFORM_CHAPTERS : CHAPTERS, access, role), [scope, access, role]);
   const workspace = scope === "platform" ? "the Syltech console" : isp?.name ?? "";

@@ -6,6 +6,7 @@ import { Suspense, use, useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, KeyRound, Power, RefreshCw, Smartphone, Ticket } from "lucide-react";
 
 import { SubscriberLive } from "@/components/customer-health";
+import { CustomerLocation } from "@/components/customer-location";
 import { Alert, Button, cx, Led, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { type PackageList, validity } from "@/lib/packages";
@@ -43,6 +44,7 @@ function Detail({ id }: { id: string }) {
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex flex-col gap-4">
           <Service s={s} canEdit={canEdit} onChange={changed} />
+          <CustomerLocation s={s} onChange={changed} canLocate={["owner", "admin", "support", "technician"].includes(isp?.role ?? "")} />
           <History s={s} />
         </div>
         <div className="flex flex-col gap-4">

@@ -146,6 +146,7 @@ export type PlatformStats = {
   by_band: Record<"pppoe" | "hotspot", { start: number; up_to: number | null; monthly_fee: string; per_subscriber: string; isps: number }[]>;
   signups_30d: number[];
   top_isps: { id: string; name: string; subscribers: number; pppoe: number; hotspot: number; routers: number; monthly_fee: string }[];
+  counties?: { name: string; isps: number; isps_active: number }[];
 };
 export const money = (amount: string | number, currency = "KES") =>
   `${currency} ${Number(amount).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;

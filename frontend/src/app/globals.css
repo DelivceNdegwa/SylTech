@@ -539,3 +539,14 @@ html[data-theme-set]:is([data-theme="dark"], [data-theme="dusk"]):has(.portal) {
   .guide-burst { display: none; }
 }
 .guide-still, .guide-still * { animation: none !important; }
+
+/* Map hover cards (components/area-map.tsx): plain, in the dashboard's colours. */
+.area-popup .maplibregl-popup-content { background: var(--surface-solid); color: var(--ink); border: 1px solid var(--line-strong);
+  border-radius: 8px; padding: 7px 10px; font-size: 12.5px; box-shadow: 0 10px 30px -14px rgb(0 0 0 / 0.5); }
+.area-popup .maplibregl-popup-content strong { display: block; font-weight: 500; }
+.area-popup .maplibregl-popup-content span { display: block; color: var(--ink-2); font-size: 11.5px; }
+.area-popup .maplibregl-popup-tip { display: none; }
+.area-map .maplibregl-ctrl.maplibregl-ctrl-attrib, .area-map .maplibregl-ctrl-attrib.maplibregl-compact { background: color-mix(in srgb, var(--surface-solid) 88%, transparent); color: var(--muted); }
+.area-map .maplibregl-ctrl-attrib a { color: var(--ink-2); }
+.area-map .maplibregl-ctrl-attrib-button { filter: invert(var(--map-invert, 0)); }
+html:not([data-theme="light"]):not([data-theme="linen"]) .area-map { --map-invert: 1; }

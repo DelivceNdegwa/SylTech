@@ -12,6 +12,7 @@ from apps.core.errors import ApiError
 from apps.core.exports_api import router as exports_router
 from apps.core.renderers import ORJSONRenderer
 from apps.devices import api as devices_api
+from apps.geo.api import router as geo_router
 from apps.notifications.api import router as notifications_router
 from apps.packages.api import router as packages_router
 from apps.payments import api as payments_api
@@ -71,6 +72,7 @@ api.add_router("/exports", exports_router)
 api.add_router("/isp/sms", sms_api.isp_router)
 api.add_router("/platform/sms", sms_api.platform_router)
 api.add_router("/notifications", notifications_router)
+api.add_router("/geo", geo_router)
 
 if settings.DEBUG:  # stand-ins for routers and phones, for trying the customer journey locally
     from apps.core.demo_api import router as dev_router

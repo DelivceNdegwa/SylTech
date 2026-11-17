@@ -7,6 +7,12 @@ export type Subscriber = {
   phone: string;
   email: string;
   location: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  county?: string;
+  subcounty?: string;
+  ward?: string;
+  located_at?: string | null;
   router: Ref | null;
   username: string;
   mac_address: string;
@@ -55,6 +61,7 @@ export function relative(iso: string | null): string {
   const ms = new Date(iso).getTime() - Date.now();
   const abs = Math.abs(ms);
   const m = Math.round(abs / 60000);
+  if (m < 1) return "just now";
   const unit = m < 60 ? `${m} min` : m < 60 * 48 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`;
   return ms >= 0 ? `in ${unit}` : `${unit} ago`;
 }

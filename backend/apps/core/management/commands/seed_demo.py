@@ -23,6 +23,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.core import demo
+from apps.geo import places
 
 # name, [(site, lat, lng, reach_km, board)], hotspot price list, home packages
 PROVIDERS = [
@@ -80,6 +81,11 @@ class Command(BaseCommand):
         for name, sites, tier, homes in PROVIDERS:
             accounts[name] = self._provider(name, sites, tier, homes)
         OUT.write_text(json.dumps(accounts, indent=2))
+        from apps.routers.models import Router
+
+        for r in Router.objects.filter(latitude__isnull=False, county=""):  # county / sub-county / ward from the pin
+            places.fill(r)
+            Router.objects.filter(pk=r.pk).update(county=r.county, subcounty=r.subcounty, ward=r.ward)
         try:
             from apps.subscribers.portal_api import forget_near
 
@@ -240,6 +246,11 @@ class Command(BaseCommand):
             sub = Subscriber(isp=isp, kind="pppoe", username=f"{'sample' if tag else 'home'}{n + 1}",
                              full_name=f"{'Sample' if tag else 'Home'} customer {n + 1}", notes=tag,
                              phone=f"2547{rng.randint(10000000, 99999999)}", router=r, location=r.site)
+            if r.latitude is not None and rng.random() < 0.7:  # most homes have a pin, near their router
+                sub.latitude = (r.latitude + Decimal(str(round(rng.uniform(-0.008, 0.008), 5))))
+                sub.longitude = (r.longitude + Decimal(str(round(rng.uniform(-0.008, 0.008), 5))))
+                places.fill(sub)
+                sub.located_at = now
             sub.created_at_seed = now - timedelta(days=rng.uniform(5, 90))
             subs.append(sub)
         Subscriber.objects.bulk_create(subs)

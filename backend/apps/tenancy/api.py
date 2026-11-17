@@ -214,6 +214,7 @@ class PlatformStatsOut(Schema):
     monthly_revenue: Decimal
     currency: str
     by_band: dict[str, list[dict]]
+    counties: list[dict] = []  # [{name, isps, isps_active}] for the region filter
     signups_30d: list[int]
     top_isps: list[dict]
 
@@ -322,21 +323,27 @@ def update_current_isp(request, data: ISPProfileIn):
 # ---- platform admin --------------------------------------------------------------------------
 
 @platform_router.get("/stats", response=PlatformStatsOut)
-def platform_stats(request):
-    """Everything on the platform overview, in a fixed number of queries (not one per ISP)."""
+def platform_stats(request, county: str = ""):
+    """Everything on the platform overview, in a fixed number of queries (not one per ISP). With `county`: only
+    ISPs with a router there, and only the routers there."""
     require_platform_admin(request)
     from apps.routers.models import Router
 
-    agg = ISP.objects.aggregate(
+    isps = ISP.objects.all()
+    routers_qs = Router.objects.filter(enabled=True)
+    if county:
+        routers_qs = routers_qs.filter(county=county)
+        isps = isps.filter(pk__in=Router.objects.filter(county=county).values("isp_id"))
+    agg = isps.aggregate(
         total=Count("id"),
         active=Count("id", filter=Q(status=ISP.Status.ACTIVE)),
         suspended=Count("id", filter=Q(status=ISP.Status.SUSPENDED)),
         expired=Count("id", filter=Q(status=ISP.Status.EXPIRED)),
     )
     by_tier = [{"code": c, "name": n, "isps": k} for c, n, k in
-               Tier.objects.annotate(isp_count=Count("isps")).order_by("sort_order")
+               Tier.objects.annotate(isp_count=Count("isps", filter=Q(isps__in=isps))).order_by("sort_order")
                .values_list("code", "name", "isp_count")]
-    r = Router.objects.filter(enabled=True).aggregate(
+    r = routers_qs.aggregate(
         total=Count("id"),
         online=Count("id", filter=Q(status=Router.Status.ONLINE)),
         down=Count("id", filter=Q(status__in=[Router.Status.OFFLINE, Router.Status.ERROR])),
@@ -344,7 +351,7 @@ def platform_stats(request):
     )
 
     # Revenue: active ISPs only; each pays the PPPoE tariff plus the hotspot tariff.
-    active = list(ISP.objects.filter(status=ISP.Status.ACTIVE).values_list("id", "name"))
+    active = list(isps.filter(status=ISP.Status.ACTIVE).values_list("id", "name"))
     ids = [i for i, _ in active]
     counts = tariff.active_counts(ids)
     routers = limits.usage_for_many("routers", ids)
@@ -365,7 +372,7 @@ def platform_stats(request):
 
     today = timezone.localdate()
     since = today - timedelta(days=29)
-    per_day = dict(ISP.objects.filter(created_at__date__gte=since)
+    per_day = dict(isps.filter(created_at__date__gte=since)
                    .annotate(day=TruncDate("created_at")).values("day").annotate(n=Count("id"))
                    .values_list("day", "n"))
     return {"isps_total": agg["total"], "isps_active": agg["active"],
@@ -379,6 +386,11 @@ def platform_stats(request):
                              "per_subscriber": b.per_subscriber, "isps": band_counts[k].get(b.start, 0)}
                             for b in tables[k]] for k in tariff.KINDS},
             "signups_30d": [per_day.get(since + timedelta(days=d), 0) for d in range(30)],
+            "counties": [{"name": c["county"], "isps": c["n"], "isps_active": c["active"]} for c in
+                         Router.objects.exclude(county="").values("county").annotate(
+                             n=Count("isp", distinct=True),
+                             active=Count("isp", distinct=True, filter=Q(isp__status=ISP.Status.ACTIVE)))
+                         .order_by("-n", "county")],
             "top_isps": rows[:8]}
 
 

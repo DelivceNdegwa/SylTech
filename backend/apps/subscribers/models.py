@@ -48,6 +48,14 @@ class Subscriber(TenantModel):
     phone = models.CharField(max_length=12, blank=True, help_text="2547XXXXXXXX")
     email = models.EmailField(blank=True)
     location = models.CharField(max_length=160, blank=True, help_text="Estate, building, house number.")
+    # Exact spot (set at sign-up or later on site, e.g. by the installer with their phone's GPS); county, sub-county
+    # and ward are filled from it (apps.geo.kenya).
+    latitude = models.DecimalField(max_digits=8, decimal_places=5, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=8, decimal_places=5, null=True, blank=True)
+    county = models.CharField(max_length=40, blank=True)
+    subcounty = models.CharField(max_length=60, blank=True)
+    ward = models.CharField(max_length=60, blank=True)
+    located_at = models.DateTimeField(null=True, blank=True)
     router = models.ForeignKey(Router, null=True, blank=True, on_delete=models.SET_NULL, related_name="subscribers",
                                help_text="PPPoE: the router that serves them. Hotspot: empty = all hotspot routers.")
     # PPPoE

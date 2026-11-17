@@ -34,6 +34,10 @@ class Router(TenantModel):
     # Where the router/tower is: shows the ISP on the public "internet near you" map. Optional.
     latitude = models.DecimalField(max_digits=8, decimal_places=5, null=True, blank=True)
     longitude = models.DecimalField(max_digits=8, decimal_places=5, null=True, blank=True)
+    # Filled from the pin (apps.geo.kenya, offline): for grouping and filtering by county, sub-county and ward.
+    county = models.CharField(max_length=40, blank=True, db_index=True)
+    subcounty = models.CharField(max_length=60, blank=True)
+    ward = models.CharField(max_length=60, blank=True)
     reach_km = models.DecimalField(max_digits=4, decimal_places=1, default=3,
                                    help_text="How far this site's service reaches; customers inside see this ISP.")
     mode = models.CharField(max_length=10, choices=Mode.choices, default=Mode.BOTH)

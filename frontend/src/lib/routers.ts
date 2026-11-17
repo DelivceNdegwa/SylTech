@@ -10,6 +10,9 @@ export type RouterRow = {
   site: string;
   latitude?: number | null;
   longitude?: number | null;
+  county?: string;
+  subcounty?: string;
+  ward?: string;
   reach_km?: number;
   mode: "hotspot" | "pppoe" | "both";
   status: RouterStatus;

@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     "apps.sms",
     "apps.devices",
     "apps.mail",
+    "apps.geo",
 ]
 
 MIDDLEWARE = [

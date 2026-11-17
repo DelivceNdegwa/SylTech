@@ -224,7 +224,6 @@ function TemplatesTab() {
 }
 
 function segments(text: string) {
-  // eslint-disable-next-line no-control-regex
   const gsm = /^[\x0A\x0D\x20-\x7E£¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ¤¡ÄÖÑÜ§¿äöñüà€]*$/.test(text);
   const n = text.length;
   return gsm ? (n <= 160 ? 1 : Math.ceil(n / 153)) : (n <= 70 ? 1 : Math.ceil(n / 67));

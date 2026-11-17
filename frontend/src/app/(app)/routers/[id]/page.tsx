@@ -495,6 +495,7 @@ function RouterLocation({ r }: { r: RouterDetail }) {
   const { isp } = useSession();
   return (
     <LocationEditor routerId={r.id} site={r.site} lat={r.latitude ?? null} lng={r.longitude ?? null} reachKm={Number(r.reach_km ?? 3)}
+      county={r.county} subcounty={r.subcounty} ward={r.ward}
       canEdit={isp?.access?.routers === "write"} onSaved={() => { forget("routers"); forget(`router:${r.id}`); }} />
   );
 }

@@ -1,6 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useState } from "react";
 import { Plus, Router as RouterIcon } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
@@ -11,7 +13,13 @@ import { dur } from "@/lib/analytics";
 import { MODE_LABEL, type RouterPage, shortModel, STATUS_LABEL, STATUS_LED, statsOf, timeAgo, usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
 
+const AreaMap = dynamic(() => import("@/components/area-map").then((m) => m.AreaMap), {
+  ssr: false, loading: () => <div className="panel grid h-[470px] place-items-center"><Spinner label="Loading the map" /></div>,
+});
+
 export default function RoutersPage() {
+  const [county, setCounty] = useState("");
+  const [ward, setWard] = useState("");
   const { isp } = useSession();
   const { data, error } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000, [], "routers");
   const limit = isp?.usage.routers.limit ?? null;
@@ -83,7 +91,7 @@ export default function RoutersPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {data.items.map((r) => (
+                  {data.items.filter((r) => (!county || r.county === county) && (!ward || r.ward === ward)).map((r) => (
                     <tr key={r.id} className="group transition-colors hover:bg-teal-soft/40">
                       <td className="px-5 py-3.5">
                         <Link href={`/routers/${r.id}`} className="font-medium text-ink after:absolute group-hover:text-teal">
@@ -121,6 +129,15 @@ export default function RoutersPage() {
                 </tbody>
               </table>
             </section>
+          )}
+
+          {data.items.length > 0 && (
+            <div data-tour="routers-map" className="mt-1.5">
+              <AreaMap endpoint="/routers/map" county={county} ward={ward} title="Your routers and customers on the map"
+                onCounty={(c) => { setCounty(c); setWard(""); }} onWard={setWard} routerHref={(id) => `/routers/${id}`} />
+              {(county || ward) && <p className="mt-2 text-sm text-ink-2">The table above shows only routers in {ward ? `${ward} ward` : `${county} County`}.{" "}
+                <button className="underline underline-offset-2 hover:text-ink" onClick={() => { setCounty(""); setWard(""); }}>Show all</button></p>}
+            </div>
           )}
         </>
       )}

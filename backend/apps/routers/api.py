@@ -9,6 +9,7 @@ from ninja import Router as NinjaRouter
 
 from apps.accounts.auth import get_tenant, jwt_auth
 from apps.core.errors import NotFound
+from apps.geo import places
 
 from . import script, services, tasks
 from .models import Router, RouterEvent, RouterIncident, RouterSample
@@ -22,6 +23,8 @@ MAX_PAGE_SIZE = 100
 class RouterIn(Schema):
     name: str = Field(min_length=2, max_length=80)
     site: str = Field(default="", max_length=120)
+    latitude: float | None = Field(default=None, ge=-5.5, le=5.5)
+    longitude: float | None = Field(default=None, ge=33.5, le=42.5)
     mode: Router.Mode = Router.Mode.BOTH
     connection: Router.Connection = Router.Connection.VPN
     # Direct (development) only
@@ -47,6 +50,9 @@ class RouterOut(Schema):
     site: str
     latitude: float | None
     longitude: float | None
+    county: str = ""
+    subcounty: str = ""
+    ward: str = ""
     reach_km: float
     mode: str
     status: str
@@ -144,6 +150,22 @@ def list_routers(request, filters: Query[RouterListQuery]):
             "page": filters.page, "page_size": filters.page_size, "counts": counts}
 
 
+class MapQ(Schema):
+    county: str = Field("", max_length=40)
+
+
+@router.get("/map")
+def routers_map(request, q: Query[MapQ]):
+    """Your routers and located customers on a map: counties, then wards inside one, then the exact pins."""
+    from apps.subscribers.models import Subscriber
+
+    from .platform_api import area_map
+
+    ctx = get_tenant(request)
+    return area_map(Router.objects.filter(isp=ctx.isp), q.county,
+                    customers=Subscriber.objects.filter(isp=ctx.isp))
+
+
 @router.post("", response={201: RouterDetailOut})
 def create_router(request, data: RouterIn):
     ctx = get_tenant(request, roles=WRITE_ROLES)
@@ -151,6 +173,9 @@ def create_router(request, data: RouterIn):
                                  connection_type=data.connection, host=data.host,
                                  api_port=data.api_port, api_username=data.api_username,
                                  api_password=data.api_password, request=request)
+    if data.latitude is not None and data.longitude is not None:
+        obj.latitude, obj.longitude = round(data.latitude, 5), round(data.longitude, 5)
+        obj.save(update_fields=["latitude", "longitude", *places.fill(obj)])
     return 201, _detail(obj)
 
 
@@ -177,6 +202,8 @@ def update_router(request, router_id: UUID, data: RouterPatch):
             services.set_enabled(obj, enabled, request=request)
     for field, value in changes.items():
         setattr(obj, field, value.strip() if isinstance(value, str) else value)
+    if changes.keys() & {"latitude", "longitude"}:
+        changes.update(dict.fromkeys(places.fill(obj)))
     if changes:
         obj.save(update_fields=[*changes.keys(), "updated_at"])
     if changes.keys() & {"latitude", "longitude", "reach_km"}:
