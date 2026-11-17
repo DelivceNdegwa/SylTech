@@ -66,6 +66,8 @@ class ISP(TimeStampedModel):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120)
+    # The Wi-Fi name customers see on this ISP's routers (blank = the business name). Pushed only when asked.
+    wifi_name = models.CharField(max_length=32, blank=True)
     slug = models.SlugField(max_length=60, unique=True)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
                               related_name="owned_isps")

@@ -1,7 +1,7 @@
 """Thin RouterOS API client. Always called from Celery tasks, never from a web request."""
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from django.conf import settings
 from librouteros import connect
@@ -48,6 +48,7 @@ class RouterInfo:
     memory_free: int | None
     ports: list
     counters: dict  # raw counters; tasks turn them into rates (see stats.py)
+    radios: list = field(default_factory=list)
 
 
 def _first(api, *path) -> dict:
@@ -71,7 +72,9 @@ def read_info(router) -> RouterInfo:
         except LibRouterosError:
             ports = []
         counters = read_counters(api)
+        radios = read_radios(api)
     return RouterInfo(
+        radios=radios,
         identity=ident.get("name", ""),
         board_name=res.get("board-name", ""),
         model=board.get("model", "") or res.get("board-name", ""),
@@ -128,3 +131,45 @@ def read_counters(api) -> dict:
         "connections": connections,
         "interfaces": interfaces,
     }
+
+
+# ---- Wi-Fi -----------------------------------------------------------------------------------------------------
+# Two menus exist: /interface/wireless (RouterOS 6, and 7 on older radios like the RB951) and /interface/wifi
+# (RouterOS 7's newer driver). Only radios in access-point mode are ever renamed or switched on: a radio in
+# station mode is how some routers reach the internet, and touching it could cut the router off.
+AP_MODES = {"ap-bridge", "bridge", "ap", "wds-slave", ""}
+
+
+def read_radios(api) -> list[dict]:
+    out = []
+    try:
+        for r in api.path("interface", "wireless"):
+            out.append({"id": r.get(".id"), "menu": "wireless", "name": r.get("name", ""),
+                        "ssid": r.get("ssid", ""), "mode": r.get("mode", ""), "disabled": bool(r.get("disabled")),
+                        "running": bool(r.get("running")), "band": r.get("band", "")})
+    except LibRouterosError:
+        pass
+    try:
+        for r in api.path("interface", "wifi"):
+            out.append({"id": r.get(".id"), "menu": "wifi", "name": r.get("name", ""),
+                        "ssid": r.get("configuration.ssid", r.get("ssid", "")),
+                        "mode": r.get("configuration.mode", r.get("mode", "ap")), "disabled": bool(r.get("disabled")),
+                        "running": bool(r.get("running")), "band": r.get("channel.band", "")})
+    except LibRouterosError:
+        pass
+    return out[:8]
+
+
+def set_wifi_name(router, ssid: str, switch_on: bool = False) -> list[dict]:
+    """Broadcast `ssid` on every access-point radio (optionally switching them on). Returns the radios after."""
+    with session(router) as api:
+        for r in read_radios(api):
+            if r["mode"] not in AP_MODES:
+                continue
+            path = api.path("interface", r["menu"])
+            key = "ssid" if r["menu"] == "wireless" else "configuration.ssid"
+            changes = {key: ssid}
+            if switch_on and r["disabled"]:
+                changes["disabled"] = False
+            path.update(**{".id": r["id"]}, **changes)
+        return read_radios(api)

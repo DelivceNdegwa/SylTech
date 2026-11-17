@@ -178,6 +178,7 @@ export type CurrentISP = {
   slug: string;
   email: string;
   phone: string;
+  wifi_name: string;
   status: "active" | "suspended" | "expired";
   role: string;
   tier: Tier;

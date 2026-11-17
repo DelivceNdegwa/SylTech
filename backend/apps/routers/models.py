@@ -8,6 +8,14 @@ from apps.core import crypto
 from apps.tenancy.models import TenantModel
 
 
+def wifi_name_or_default(name: str) -> str:
+    """A valid Wi-Fi name: printable, single spaces, at most 32 bytes (the Wi-Fi limit)."""
+    clean = " ".join("".join(ch for ch in name if ch.isprintable()).split())
+    while len(clean.encode()) > 32:
+        clean = clean[:-1].rstrip()
+    return clean or "Wi-Fi"
+
+
 class Router(TenantModel):
     """A MikroTik router an ISP has registered with Syltech."""
 
@@ -59,6 +67,12 @@ class Router(TenantModel):
     last_handshake_at = models.DateTimeField(null=True, blank=True)
     wg_endpoint = models.CharField(max_length=64, blank=True,
                                    help_text="Router's last public ip:port seen by the hub.")
+
+    # Wi-Fi (radios this router broadcasts on). wifi_name: blank = the ISP's Wi-Fi name.
+    wifi_name = models.CharField(max_length=32, blank=True)
+    radios = models.JSONField(default=list, blank=True,
+                              help_text="Last read: [{name, menu, ssid, mode, disabled, running, band}].")
+    wifi_error = models.CharField(max_length=255, blank=True)
 
     # RouterOS API access
     host = models.CharField(max_length=255, blank=True, help_text="Direct mode only.")
@@ -116,6 +130,10 @@ class Router(TenantModel):
     @api_password.setter
     def api_password(self, value: str) -> None:
         self.api_password_enc = crypto.encrypt(value)
+
+    @property
+    def effective_wifi_name(self) -> str:
+        return wifi_name_or_default(self.wifi_name or self.isp.wifi_name or self.isp.name)
 
     @property
     def ovpn_password(self) -> str:

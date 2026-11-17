@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
 import { YourDetails } from "@/components/your-details";
+import { BusinessWifiName } from "@/components/wifi-name";
 import { Alert, Button, SectionIntro, TextField } from "@/components/ui";
 import { ADDONS, type Addon, api, ApiError, type CurrentISP, PAID_ADDONS } from "@/lib/api";
 import { useSession } from "@/lib/session";
@@ -110,6 +111,7 @@ export default function SettingsPage() {
           )}
         </div>
       </form>
+      <BusinessWifiName current={isp.wifi_name ?? ""} businessName={isp.name} canEdit={canEdit} onSaved={reload} />
       {confirming !== null && (
         <ConfirmCharges isp={isp} adding={confirming} teamOff={isp.addons.team && !addons.team} busy={saving}
           onCancel={() => setConfirming(null)}

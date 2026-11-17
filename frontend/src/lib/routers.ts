@@ -14,6 +14,10 @@ export type RouterRow = {
   subcounty?: string;
   ward?: string;
   tunnel?: "wireguard" | "openvpn";
+  wifi_name?: string;
+  wifi_default?: string;
+  radios?: Radio[];
+  wifi_error?: string;
   reach_km?: number;
   mode: "hotspot" | "pppoe" | "both";
   status: RouterStatus;
@@ -80,6 +84,10 @@ export type RouterSample = {
 };
 
 export type RouterEvent = { kind: string; message: string; created_at: string };
+export type Radio = { name: string; menu: "wireless" | "wifi"; ssid: string; mode: string; disabled: boolean; running: boolean; band: string };
+/** Radios Syltech may rename and switch on (access points; never a station-mode uplink). Mirrors routeros.AP_MODES. */
+export const isAccessPoint = (r: Radio) => ["ap-bridge", "bridge", "ap", "wds-slave", ""].includes(r.mode);
+
 export type RouterDetail = RouterRow & { events: RouterEvent[] };
 export type RouterPage = {
   items: RouterRow[];

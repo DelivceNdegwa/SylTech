@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, KeyRound, Pencil, Power, RefreshCw, Trash2 } from "lucide-react";
 
 import { EditRouter } from "@/components/edit-router";
+import { RouterWifi } from "@/components/wifi-name";
 import { NotConnecting } from "@/components/not-connecting";
 import { Sparkline } from "@/components/sparkline";
 import { LocationEditor } from "@/components/location-editor";
@@ -200,6 +201,7 @@ function Connected({ r }: { r: RouterDetail }) {
       </div>
 
       <RouterReliability id={r.id} />
+      <RouterWifiPanel r={r} />
       <RouterLocation r={r} />
 
       {/* trends */}
@@ -530,6 +532,13 @@ function RouterReliability({ id }: { id: string }) {
       </details>
     </section>
   );
+}
+
+function RouterWifiPanel({ r }: { r: RouterDetail }) {
+  const { isp } = useSession();
+  const [cur, setCur] = useState(r);
+  useEffect(() => setCur(r), [r]);
+  return <RouterWifi r={cur} canEdit={isp?.access?.routers === "write"} onChange={(next) => { setCur(next); forget(`router:${r.id}`); }} />;
 }
 
 function RouterLocation({ r }: { r: RouterDetail }) {

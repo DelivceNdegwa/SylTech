@@ -178,6 +178,31 @@ def verify_router(router_id: str) -> str:
         return "online"
 
 
+@shared_task(name="apps.routers.apply_wifi")
+def apply_wifi(router_id: str, switch_on: bool = False) -> str:
+    """Broadcast the router's Wi-Fi name on its access-point radios (and switch them on if asked)."""
+    with router_lock(router_id) as ok:
+        if not ok:
+            apply_wifi.apply_async((router_id, switch_on), countdown=5)
+            return "busy, retrying"
+        router = Router.objects.select_related("isp").filter(pk=router_id).first()
+        if router is None or router.connection == Router.Connection.DEMO:
+            return "skipped"
+        name = router.effective_wifi_name
+        try:
+            radios = routeros.set_wifi_name(router, name, switch_on=switch_on)
+        except Exception as exc:  # unreachable, refused, or the router rejected a value: say so on the page
+            Router.objects.filter(pk=router.pk).update(wifi_error=f"Couldn't update the Wi-Fi: {exc}"[:255])
+            return "failed"
+        aps = [r for r in radios if r["mode"] in routeros.AP_MODES]
+        error = "" if aps else "This router has no Wi-Fi radio set up as an access point."
+        Router.objects.filter(pk=router.pk).update(radios=radios, wifi_error=error)
+        if aps:
+            services.event(router, "wifi", f"Wi-Fi name set to \u201c{name}\u201d"
+                           + (" and switched on." if switch_on else "."))
+        return "ok" if aps else "no-ap"
+
+
 @shared_task(name="apps.routers.refresh_health")
 def refresh_health() -> int:
     """Every minute: refresh CPU/memory/uptime for routers that are up. Fans out one task each."""

@@ -126,6 +126,7 @@ class CurrentISPOut(Schema):
     slug: str
     email: str
     phone: str
+    wifi_name: str = ""
     status: str
     role: str
     tier: TierOut
@@ -147,6 +148,7 @@ class ISPProfileIn(Schema):
     email: EmailStr | None = None
     phone: str | None = Field(default=None, description=KE_PHONE_HELP)
     addons: dict[Literal["sms", "vouchers", "reports", "team"], bool] | None = None
+    wifi_name: str | None = Field(default=None, max_length=64)  # "" = the business name
     accept_charges: list[Literal["sms", "team"]] = Field(default_factory=list, max_length=2)
 
     @field_validator("name")
@@ -241,6 +243,7 @@ def _current_out(ctx) -> dict:
     return {
         "billing": tariff.bill(tariff.active_counts([isp.pk])[isp.pk]),
         "id": isp.pk, "name": isp.name, "slug": isp.slug, "email": isp.email, "phone": isp.phone,
+        "wifi_name": isp.wifi_name,
         "status": isp.status, "role": ctx.role, "tier": isp.tier,
         "tier_started_at": isp.tier_started_at, "tier_expires_at": isp.tier_expires_at,
         "created_at": isp.created_at,
@@ -297,6 +300,10 @@ def update_current_isp(request, data: ISPProfileIn):
     if ctx.role not in PROFILE_EDITORS:
         raise PermissionDenied("Only the owner or an admin can change the business profile.")
     changes = data.dict(exclude_unset=True, exclude_none=True)
+    if "wifi_name" in changes:
+        from apps.routers.models import wifi_name_or_default
+
+        changes["wifi_name"] = wifi_name_or_default(changes["wifi_name"]) if changes["wifi_name"].strip() else ""
     accepted = set(changes.pop("accept_charges", []))
     isp = ctx.isp
     switched_on: list[str] = []

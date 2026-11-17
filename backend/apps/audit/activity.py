@@ -42,6 +42,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "router.deleted": ("network", "deleted the router"),
     "router.enabled": ("network", "switched on or off the router"),
     "router.credentials_rotated": ("security", "renewed the sign-in Syltech uses on"),
+    "router.wifi_changed": ("network", "changed the Wi-Fi name of"),
     "router.setup_downloaded": ("network", "downloaded the setup (the router ran the one-paste script) for"),
     "bandwidth.created": ("packages", "created the speed"),
     "bandwidth.updated": ("packages", "changed the speed"),

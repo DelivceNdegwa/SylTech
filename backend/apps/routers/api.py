@@ -56,6 +56,10 @@ class RouterOut(Schema):
     subcounty: str = ""
     ward: str = ""
     tunnel: str = "wireguard"
+    wifi_name: str = ""
+    wifi_default: str = ""
+    radios: list = []
+    wifi_error: str = ""
     reach_km: float
     mode: str
     status: str
@@ -157,6 +161,48 @@ def list_routers(request, filters: Query[RouterListQuery]):
             "page": filters.page, "page_size": filters.page_size, "counts": counts}
 
 
+class WifiIn(Schema):
+    name: str = Field("", max_length=64)  # "" = use the ISP's Wi-Fi name
+    switch_on: bool = False
+
+
+@router.post("/{router_id}/wifi", response=RouterDetailOut)
+def set_wifi(request, router_id: UUID, data: WifiIn):
+    """Name this router's Wi-Fi (blank = the ISP's Wi-Fi name) and push it to the router's access-point radios,
+    switching them on if asked. Never touches a radio that's in station mode (some routers' internet uplink)."""
+    from apps.audit import services as audit
+
+    from .models import wifi_name_or_default
+
+    obj = _get(request, router_id, roles=WRITE_ROLES)
+    name = wifi_name_or_default(data.name) if data.name.strip() else ""
+    Router.objects.filter(pk=obj.pk).update(wifi_name=name, wifi_error="")
+    obj.wifi_name = name
+    from . import tasks
+
+    tasks.apply_wifi.delay(str(obj.pk), data.switch_on)
+    audit.record("router.wifi_changed", request=request, isp=obj.isp, target=obj,
+                 payload={"wifi_name": obj.effective_wifi_name, "switch_on": data.switch_on})
+    return _detail(obj)
+
+
+@router.post("/wifi/apply-all", response=OkOut)
+def apply_wifi_everywhere(request):
+    """After changing the business Wi-Fi name: push it to every router that uses it (not those with their own)."""
+    from apps.audit import services as audit
+
+    from . import tasks
+
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    ids = list(Router.objects.filter(isp=ctx.isp, enabled=True, wifi_name="").exclude(
+        connection=Router.Connection.DEMO).values_list("id", flat=True)[:500])
+    for rid in ids:
+        tasks.apply_wifi.delay(str(rid))
+    audit.record("router.wifi_changed", request=request, isp=ctx.isp, target=ctx.isp,
+                 payload={"routers": len(ids), "wifi_name": ctx.isp.wifi_name or ctx.isp.name})
+    return {"ok": True}
+
+
 class MapQ(Schema):
     county: str = Field("", max_length=40)
 
@@ -191,6 +237,9 @@ def create_router(request, data: RouterIn):
 
 
 def _detail(obj: Router) -> dict:
+    from .models import wifi_name_or_default
+
+    obj.wifi_default = wifi_name_or_default(obj.isp.wifi_name or obj.isp.name)  # what a blank name means
     obj.down_since = (RouterIncident.objects.filter(router=obj, ended_at__isnull=True)
                       .values_list("started_at", flat=True).first())
     data = RouterOut.from_orm(obj).dict()
