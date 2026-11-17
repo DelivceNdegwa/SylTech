@@ -1,5 +1,6 @@
 import secrets
 import string
+from datetime import timedelta
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -88,6 +89,39 @@ def assign_package(sub: Subscriber, package: Package, *, source=Subscription.Sou
                      payload={"package": package.name, "source": source, "until": end.isoformat()})
         changed(sub)
     return period
+
+
+MAX_EXPIRY_AHEAD = timedelta(days=2 * 365)
+
+
+def set_expiry(sub: Subscriber, expires_at, *, reason: str = "", user=None, request=None, now=None) -> Subscriber:
+    """Staff set exactly when this customer's service ends (a goodwill extension, a correction, or ending it now).
+    The current period is updated too, the routers re-sync (extending reconnects an expired customer; a time in
+    the past ends the service at once via the expiry sweep), and the change is audited with the reason."""
+    now = now or timezone.now()
+    if expires_at > now + MAX_EXPIRY_AHEAD:
+        raise ApiError("Pick a date within the next two years.", code="validation_error",
+                       details={"field": "expires_at"})
+    with transaction.atomic():
+        sub = Subscriber.objects.select_for_update().get(pk=sub.pk)
+        if sub.package_id is None:
+            raise ApiError("Give this customer a package first; then you can change when it ends.",
+                           code="no_package")
+        before = sub.expires_at
+        sub.expires_at, sub.expired_handled_at = expires_at, None  # past: the sweep ends it now
+        sub.save(update_fields=["expires_at", "expired_handled_at", "updated_at"])
+        period = sub.subscriptions.order_by("-starts_at", "-created_at").first()
+        if period is not None:
+            Subscription.objects.filter(pk=period.pk).update(expires_at=expires_at)
+        audit.record("subscriber.expiry_changed", request=request, actor=user, isp=sub.isp, target=sub,
+                     payload={"from": before.isoformat() if before else None, "to": expires_at.isoformat(),
+                              "reason": reason[:200]})
+        changed(sub)
+    if expires_at <= now:
+        from .tasks import expire_due
+
+        transaction.on_commit(lambda: expire_due.delay())
+    return sub
 
 
 def set_disabled(sub: Subscriber, disabled: bool, request=None) -> Subscriber:

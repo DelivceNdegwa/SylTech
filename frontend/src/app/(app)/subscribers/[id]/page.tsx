@@ -61,6 +61,8 @@ function Detail({ id }: { id: string }) {
 }
 
 function Service({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boolean; onChange: (d: SubscriberDetail) => void }) {
+  const { isp } = useSession();
+  const canSetExpiry = ["owner", "admin"].includes(isp?.role ?? "");  // it can give free time
   const { data: packages } = usePoll(() => api<PackageList>("/packages"), 120000, [], "packages");
   const options = (packages?.items ?? []).filter((p) => p.kind === s.kind && p.is_active);
   const [pkg, setPkg] = useState(s.package?.id ?? "");
@@ -112,6 +114,7 @@ function Service({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
           <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line-strong" aria-hidden>
             <div className={cx("h-full rounded-full", s.state === "expiring" ? "bg-led-amber" : live ? "bg-teal" : "bg-led-red/70")} style={{ width: `${pct}%` }} />
           </div>
+          {canSetExpiry && <ExpiryEditor s={s} onChange={onChange} />}
         </div>
       ) : (
         <p className="mt-2 text-ink-2">No package yet. Give them one below, or they can pay by M-Pesa.</p>
@@ -140,6 +143,63 @@ function Service({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
 type Tx = { id: string; status: "queued" | "prompted" | "paid" | "failed"; failure_reason: string; amount: string };
 
 /** Other ways to give a package: an M-Pesa prompt to the customer's phone, or a voucher code. */
+/** "Change when it ends": an exact date and time, or a quick +1 day / +1 week / end now, with an optional reason.
+ * Owner and admins only (it can give free time). Ending it now disconnects them; extending reconnects them. */
+function ExpiryEditor({ s, onChange }: { s: SubscriberDetail; onChange: (d: SubscriberDetail) => void }) {
+  const [open, setOpen] = useState(false);
+  const [when, setWhen] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  // datetime-local wants local time without a zone: "2026-11-18T14:30"
+  const local = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const base = () => { const cur = s.expires_at ? new Date(s.expires_at) : new Date(); return cur > new Date() ? cur : new Date(); };
+  function begin() { setWhen(local(s.expires_at ? new Date(s.expires_at) : new Date())); setReason(""); setErr(""); setOpen(true); }
+  const chosen = when ? new Date(when) : null;
+  const endsNow = chosen ? chosen <= new Date() : false;
+
+  async function save() {
+    if (!chosen) return;
+    setBusy(true); setErr("");
+    try {
+      onChange(await api<SubscriberDetail>(`/subscribers/${s.id}/expiry`, { method: "PUT", body: { expires_at: chosen.toISOString(), reason: reason.trim() } }));
+      setOpen(false);
+    } catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't save."); } finally { setBusy(false); }
+  }
+
+  if (!open) return (
+    <button type="button" onClick={begin} className="mt-2 text-sm text-ink-2 underline underline-offset-2 hover:text-ink" data-tour="sub-expiry">
+      Change when it ends
+    </button>
+  );
+  return (
+    <div className="mt-3 flex flex-col gap-3 rounded-lg border border-line-strong p-4" data-tour="sub-expiry">
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="flex flex-col gap-1.5 text-sm font-medium text-ink">Service ends
+          <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)}
+            className="h-10 rounded-lg border border-line-strong bg-page px-3 text-sm text-ink focus:border-teal focus:outline-none" />
+        </label>
+        {([["+1 day", 1], ["+1 week", 7], ["+30 days", 30]] as const).map(([label, days]) => (
+          <button key={label} type="button" onClick={() => setWhen(local(new Date(base().getTime() + days * 86400000)))}
+            className="h-10 rounded-lg border border-line-strong px-3 text-sm text-ink-2 hover:text-ink">{label}</button>
+        ))}
+        <button type="button" onClick={() => setWhen(local(new Date()))} className="h-10 rounded-lg border border-line-strong px-3 text-sm text-danger-ink hover:border-led-red">End now</button>
+      </div>
+      <TextField label="Reason (optional, kept in the activity log)" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Goodwill: outage last week" />
+      {chosen && (
+        <p className={cx("text-sm", endsNow ? "text-danger-ink" : "text-ink-2")}>
+          {endsNow ? "Their service ends now and they're disconnected." : `Their service runs until ${fmtDate(chosen.toISOString())} (${relative(chosen.toISOString())}). If it had ended, they're reconnected.`}
+        </p>
+      )}
+      {err && <Alert>{err}</Alert>}
+      <div className="flex gap-2">
+        <Button loading={busy} disabled={!chosen} variant={endsNow ? "danger" : "primary"} onClick={save}>{endsNow ? "End service now" : "Save"}</Button>
+        <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 function PayOrVoucher({ s, packageId, onDone }: { s: SubscriberDetail; packageId: string; onDone: (d: SubscriberDetail) => void }) {
   const { isp } = useSession();
   const [mode, setMode] = useState<"" | "pay" | "voucher">("");

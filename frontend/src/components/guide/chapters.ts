@@ -94,7 +94,7 @@ export const CHAPTERS: Chapter[] = [
       { route: "/subscribers", target: ["filters", "header"], mood: "point", title: "Know who's about to run out",
         body: "“Expiring” shows who runs out soon, so you can remind them before they leave. With SMS set up, Syltech reminds them for you." },
       { route: "/subscribers", target: ["sub-list", "header"], mood: "think", title: "Open a customer for everything else",
-        body: "Extend or change their package, take a cash payment, see their M-Pesa history, or open a ticket. Under Location, pin where they live: the installer can do it at their door with “Use my location”. A second line for the same person? Use “Add another service”.",
+        body: "Extend or change their package, change exactly when their service ends (owners and admins), take a cash payment, see their M-Pesa history, or open a ticket. Under Location, pin where they live: the installer can do it at their door with “Use my location”. A second line for the same person? Use “Add another service”.",
         tip: "Customers who keep renewing are gold. Analytics → Customers shows how many come back to buy again." },
       { route: "/subscribers", target: ["download", "header"], mood: "point", title: "Take it with you",
         body: "Every table has a Download menu: Excel for working with the numbers, a PDF report to print or send, or CSV. It uses the filters you've chosen on screen." },

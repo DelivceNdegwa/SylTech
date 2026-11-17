@@ -508,3 +508,33 @@ def test_public_place_search_is_kenya_only_and_quiet_when_photon_is_down(client)
     with mock.patch("apps.geo.api.httpx.get", side_effect=httpx.ConnectError("down")):
         assert client.get("/api/v1/portal/places?q=chiefs road").json() == []
     assert client.get("/api/v1/portal/places?q=k").json() == []
+
+
+@pytest.mark.django_db
+def test_staff_can_set_exactly_when_service_ends(client, setup):
+    from apps.accounts.models import User
+    from apps.audit.models import AuditLog
+    from apps.subscribers.models import Subscription
+    from apps.tenancy.models import Membership
+
+    user, isp, r, home, _ = setup
+    sid = call(client, "post", "/subscribers", user, pppoe(r, home)).json()["id"]
+    support = User.objects.create_user(email="s@k.co.ke", password="x" * 12, full_name="S")
+    Membership.objects.create(user=support, isp=isp, role="support")
+    later = (timezone.now() + timedelta(days=45)).replace(microsecond=0)
+    body = {"expires_at": later.isoformat(), "reason": "Goodwill: outage last week"}
+    assert call(client, "put", f"/subscribers/{sid}/expiry", support, body).status_code == 403  # owner/admin only
+    d = call(client, "put", f"/subscribers/{sid}/expiry", user, body).json()
+    sub = Subscriber.objects.get(pk=sid)
+    assert sub.expires_at == later and d["state"] in ("active", "expiring")
+    assert Subscription.objects.filter(subscriber=sub).order_by("-starts_at").first().expires_at == later
+    log = AuditLog.objects.filter(action="subscriber.expiry_changed").latest("id")
+    assert log.payload["reason"] == "Goodwill: outage last week"
+    # a time in the past ends the service now (the expiry sweep runs and marks it handled)
+    with mock.patch("apps.subscribers.tasks.expire_due.delay") as sweep:
+        call(client, "put", f"/subscribers/{sid}/expiry", user, {"expires_at": timezone.now().isoformat()})
+    sub.refresh_from_db()
+    assert sub.expires_at <= timezone.now() and sub.expired_handled_at is None
+    too_far = {"expires_at": (timezone.now() + timedelta(days=900)).isoformat()}
+    assert call(client, "put", f"/subscribers/{sid}/expiry", user, too_far).status_code == 400
+    del sweep

@@ -57,6 +57,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "subscriber.disabled": ("customers", "blocked or unblocked"),
     "subscriber.located": ("customers", "pinned the location of"),
     "subscriber.package_assigned": ("customers", "changed the package of"),
+    "subscriber.expiry_changed": ("customers", "changed when the service ends for"),
     "subscriber.password_viewed": ("security", "viewed the PPPoE password of"),
     "subscriber.password_reset": ("security", "reset the PPPoE password of"),
     "vouchers.batch_created": ("payments", "printed vouchers"),

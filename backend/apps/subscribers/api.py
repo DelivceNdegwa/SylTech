@@ -391,6 +391,20 @@ def set_location(request, sub_id: UUID, data: LocationIn):
     return _detail(_get(ctx, sub.pk))
 
 
+class ExpiryIn(Schema):
+    expires_at: datetime
+    reason: str = Field("", max_length=200)
+
+
+@router.put("/{sub_id}/expiry", response=SubscriberDetailOut)
+def set_expiry(request, sub_id: UUID, data: ExpiryIn):
+    """Set exactly when this customer's service ends. Owner and admins only: it can give free time."""
+    ctx = get_tenant(request, roles=("owner", "admin"))
+    sub = _get(ctx, sub_id)
+    services.set_expiry(sub, data.expires_at, reason=data.reason.strip(), user=request.auth, request=request)
+    return _detail(_get(ctx, sub.pk))
+
+
 class AssignIn(Schema):
     package_id: UUID
     price: Decimal | None = Field(default=None, ge=0, le=1_000_000)
