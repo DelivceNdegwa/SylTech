@@ -231,6 +231,27 @@ def team(isp, p):
                      m.user.last_login] for m in qs)
 
 
+def activity_log(isp, p):
+    from apps.audit import activity
+    from apps.audit.api import ActivityQ, _filtered, rows
+    from apps.audit.models import AuditLog
+
+    f = ActivityQ(category=p.get("category", ""), q=p.get("q", ""), since=p.get("since") or None,
+                  until=p.get("until") or None, actor=p.get("actor") or None)
+    qs = _filtered(AuditLog.objects.filter(isp=isp), f).select_related("actor").order_by("-created_at", "-id")
+    header = ["When", "Who", "What", "Area", "Details", "IP address"]
+
+    def gen():
+        viewer = p.get("_viewer")
+        for chunk_start in range(0, 200_000, 2000):  # bounded: at most 200k rows per download
+            chunk = rows(qs[chunk_start:chunk_start + 2000], viewer, platform=False)
+            if not chunk:
+                return
+            for r in chunk:
+                yield [r["at"], r["who"], r["what"], activity.CATEGORIES.get(r["category"], ""), r["details"], r["ip"]]
+    return header, gen()
+
+
 EXPORTS = {  # name: (API path whose read permission applies, builder, report title)
     "subscribers": ("/subscribers", subscribers, "Subscribers"),
     "payments": ("/isp/payments/transactions", payments, "Payments"),
@@ -244,6 +265,7 @@ EXPORTS = {  # name: (API path whose read permission applies, builder, report ti
     "sms": ("/isp/sms", sms, "SMS sent"),
     "invoices": ("/isp/billing", invoices, "Syltech invoices"),
     "team": ("/isp/team", team, "Team"),
+    "activity": ("/isp/activity", activity_log, "Activity log"),
 }
 
 __all__ = ["EXPORTS", "UUID", "stream"]

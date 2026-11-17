@@ -10,6 +10,7 @@ const TABS = [
   { href: "/settings/payments", label: "Payments", section: "payment_settings" },
   { href: "/settings/sms", label: "SMS", section: "sms" },
   { href: "/settings/billing", label: "Billing", section: "billing" },
+  { href: "/settings/activity", label: "Activity", section: "activity" },
 ];
 
 export default function IspSettingsLayout({ children }: { children: React.ReactNode }) {

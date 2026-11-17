@@ -30,7 +30,7 @@ def export(request, name: str):
     fmt = request.GET.get("format", "csv")
     if fmt not in ("csv", "xlsx", "pdf"):
         raise NotFound("Choose csv, xlsx or pdf.")
-    header, rows = build(ctx.isp, params)
+    header, rows = build(ctx.isp, {**params, "_viewer": request.auth})  # who is downloading (activity names)
     audit.record("isp.export", request=request, isp=ctx.isp, actor=ctx.user,
                  payload={"table": name, "format": fmt, "filters": params})
     filename = f"{ctx.isp.slug}-{name}-{timezone.localdate():%Y-%m-%d}.{fmt}"

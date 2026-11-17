@@ -12,6 +12,7 @@ class AuditLog(models.Model):
     action = models.CharField(max_length=64)  # e.g. "isp.registered", "tier.updated"
     target_type = models.CharField(max_length=64, blank=True)
     target_id = models.CharField(max_length=64, blank=True)
+    target_label = models.CharField(max_length=120, blank=True)  # its name then ("Juja tower"), for the activity log
     payload = models.JSONField(default=dict, blank=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

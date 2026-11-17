@@ -384,8 +384,7 @@ def set_location(request, sub_id: UUID, data: LocationIn):
         fields.append("location")
     Subscriber.objects.filter(pk=sub.pk).update(**{f: getattr(sub, f) for f in fields})
     audit.record("subscriber.located", request=request, isp=ctx.isp, target=sub,
-                 payload={"from": [str(v) if v is not None else None for v in before],
-                          "to": [data.latitude, data.longitude], "ward": sub.ward, "county": sub.county})
+                 payload={"moved": bool(before[0]), "place": sub.location, "ward": sub.ward, "county": sub.county})
     return _detail(_get(ctx, sub.pk))
 
 

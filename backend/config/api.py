@@ -5,6 +5,7 @@ from ninja.errors import AuthenticationError, ValidationError
 from apps.accounts.api import platform_auth_router
 from apps.accounts.api import router as auth_router
 from apps.accounts.staff_api import router as staff_router
+from apps.audit import api as activity_api
 from apps.billing import api as billing_api
 from apps.content import api as content_api
 from apps.core.api import router as core_router
@@ -73,6 +74,8 @@ api.add_router("/isp/sms", sms_api.isp_router)
 api.add_router("/platform/sms", sms_api.platform_router)
 api.add_router("/notifications", notifications_router)
 api.add_router("/geo", geo_router)
+api.add_router("/isp/activity", activity_api.isp_router)
+api.add_router("/platform/activity", activity_api.platform_router)
 
 if settings.DEBUG:  # stand-ins for routers and phones, for trying the customer journey locally
     from apps.core.demo_api import router as dev_router

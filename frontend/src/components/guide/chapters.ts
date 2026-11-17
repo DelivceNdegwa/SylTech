@@ -23,7 +23,7 @@ export type Step = {
 };
 
 export type ChapterId = "start" | "routers" | "packages" | "customers" | "payments" | "vouchers" | "analytics" | "tickets" | "sms" | "settings"
-  | "p_start" | "p_inbox" | "p_network" | "p_isps" | "p_money" | "p_integrations" | "p_content" | "p_staff";
+  | "p_start" | "p_inbox" | "p_network" | "p_isps" | "p_money" | "p_integrations" | "p_content" | "p_staff" | "p_activity";
 
 /** `section`: shown only to roles whose access table includes it (none: everyone). */
 export type Chapter = { id: ChapterId; title: string; blurb: string; minutes: number; steps: Step[]; section?: string | string[] };
@@ -180,6 +180,9 @@ export const CHAPTERS: Chapter[] = [
         body: "Every alert appears in the bell. Choose which ones also come by email (outages to technicians, invoices to finance), and whether customers get receipts by email." },
       { route: "/settings/billing", target: ["billing", "settings-tabs"], mood: "think", title: "Your Syltech bill",
         body: "Based on how many subscribers you have. SMS you send through Syltech and Team members appear as their own lines." },
+      { route: "/settings/activity", target: ["activity", "settings-tabs"], mood: "point", title: "Who did what",
+        body: "Every change your team makes is written down here: routers, packages, customers moved, passwords viewed, sign-ins. Filter by area, person or dates, and download it.",
+        tip: "Only you and your admins can see it, and nobody can edit it." },
     ],
   },
 ];
@@ -191,11 +194,11 @@ const ROUTE_SECTIONS: [string, string][] = [
   ["/routers", "routers"], ["/packages", "packages"], ["/subscribers", "subscribers"], ["/payments", "payments"],
   ["/vouchers", "vouchers"], ["/analytics/availability", "availability"], ["/analytics/customers", "customer_analytics"],
   ["/analytics/payments", "payment_analytics"], ["/tickets", "tickets"], ["/settings/payments", "payment_settings"],
-  ["/settings/sms", "sms"], ["/settings/billing", "billing"], ["/settings/team", "team"],
+  ["/settings/sms", "sms"], ["/settings/billing", "billing"], ["/settings/team", "team"], ["/settings/activity", "activity"],
   ["/settings/notifications", "notify_settings"], ["/tickets/syltech", "syltech_support"],
   ["/platform/inbox", "inbox"],
   ["/platform/network", "network"], ["/platform/isps", "isps"], ["/platform/billing", "billing"], ["/platform/tariff", "tariff"],
-  ["/platform/tiers", "tariff"], ["/platform/content", "content"], ["/platform/sms", "sms"], ["/platform/staff", "staff"],
+  ["/platform/tiers", "tariff"], ["/platform/content", "content"], ["/platform/sms", "sms"], ["/platform/staff", "staff"], ["/platform/activity", "activity"],
   ["/platform/settings/security", "security"], ["/platform/settings", "payments"],
 ];
 
@@ -297,6 +300,14 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
       { route: "/platform/staff", target: ["header"], mood: "point", title: "Your team",
         body: "Invite someone with a role, send them their link, change roles or remove access. There's always at least one super admin.",
         as: { super_admin: { body: "Invite someone with a role, send them their link, change roles or remove access. You can't remove the last super admin, so Syltech is never locked out." } } },
+    ],
+  },
+  {
+    id: "p_activity", section: "activity", title: "Activity", blurb: "Everything done on Syltech.", minutes: 1,
+    steps: [
+      { route: "/platform/activity", target: ["p-activity", "header"], mood: "point", title: "Who did what, everywhere",
+        body: "Every change by ISPs and by the Syltech team, newest first and grouped by day: plans changed, routers added, keys rotated, sign-ins. Filter by area, person, dates or ISP name.",
+        tip: "It can't be edited, so it's the record to check when something changed and nobody remembers why." },
     ],
   },
 ];

@@ -153,7 +153,11 @@ def login(request, response: HttpResponse, data: LoginIn):
         raise PermissionDenied("This is a Syltech platform account. Sign in at /platform/login.",
                                code="use_platform_login")
     User.objects.filter(pk=user.pk).update(last_login=datetime.now().astimezone())
-    audit.record("auth.login", request=request, actor=user)
+    # Tied to their workspace so it shows in that ISP's activity log (people belong to one workspace).
+    from apps.tenancy.models import Membership
+
+    workspace = Membership.objects.filter(user=user, is_active=True).values_list("isp_id", flat=True).first()
+    audit.record("auth.login", request=request, actor=user, isp_id=workspace)
     return _session(request, response, user)
 
 
@@ -221,7 +225,7 @@ TOUR_CHAPTERS = Literal["start", "routers", "packages", "customers", "payments",
                         "tickets", "sms", "settings",
                         # platform console
                         "p_start", "p_inbox", "p_network", "p_isps", "p_money", "p_integrations", "p_content",
-                        "p_staff"]
+                        "p_staff", "p_activity"]
 
 
 class TourIn(Schema):
