@@ -68,7 +68,7 @@
         IMAGE_TAG={{ image_tag }} docker compose -f docker-compose.prod.yml up -d --remove-orphans --wait --wait-timeout 300
       changed_when: true
 
-    - name: Reload Caddy if its config changed (graceful: open connections finish)
+    - name: Reload Caddy if its config changed (graceful, open connections finish)
       ansible.builtin.command:
         cmd: docker compose -f docker-compose.prod.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile.prod --adapter caddyfile
         chdir: "{{ app_dir }}"
