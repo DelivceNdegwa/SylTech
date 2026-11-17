@@ -140,6 +140,16 @@ def read_counters(api) -> dict:
 AP_MODES = {"ap-bridge", "bridge", "ap", "wds-slave", ""}
 
 
+def is_spare(r: dict) -> bool:
+    """A radio that's off and not running can't be the router's internet connection, whatever its mode (new
+    MikroTiks often ship wlan1 switched off in station mode). It may become customer Wi-Fi when asked."""
+    return r["disabled"] and not r["running"]
+
+
+def usable(r: dict, switch_on: bool) -> bool:
+    return r["mode"] in AP_MODES or (switch_on and is_spare(r))
+
+
 def read_radios(api) -> list[dict]:
     out = []
     try:
@@ -164,11 +174,14 @@ def set_wifi_name(router, ssid: str, switch_on: bool = False) -> list[dict]:
     """Broadcast `ssid` on every access-point radio (optionally switching them on). Returns the radios after."""
     with session(router) as api:
         for r in read_radios(api):
-            if r["mode"] not in AP_MODES:
-                continue
+            if not usable(r, switch_on):
+                continue  # a station radio in use: possibly this router's internet, never touched
             path = api.path("interface", r["menu"])
             key = "ssid" if r["menu"] == "wireless" else "configuration.ssid"
             changes = {key: ssid}
+            if r["mode"] not in AP_MODES:  # a spare radio becomes an access point
+                changes["mode" if r["menu"] == "wireless" else "configuration.mode"] = (
+                    "ap-bridge" if r["menu"] == "wireless" else "ap")
             if switch_on and r["disabled"]:
                 changes["disabled"] = False
             path.update(**{".id": r["id"]}, **changes)

@@ -87,6 +87,8 @@ export type RouterEvent = { kind: string; message: string; created_at: string };
 export type Radio = { name: string; menu: "wireless" | "wifi"; ssid: string; mode: string; disabled: boolean; running: boolean; band: string };
 /** Radios Syltech may rename and switch on (access points; never a station-mode uplink). Mirrors routeros.AP_MODES. */
 export const isAccessPoint = (r: Radio) => ["ap-bridge", "bridge", "ap", "wds-slave", ""].includes(r.mode);
+/** Off and not running: can't be the router's own internet, so it may become customer Wi-Fi (routeros.is_spare). */
+export const isSpare = (r: Radio) => r.disabled && !r.running;
 
 export type RouterDetail = RouterRow & { events: RouterEvent[] };
 export type RouterPage = {

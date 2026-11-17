@@ -195,7 +195,8 @@ def apply_wifi(router_id: str, switch_on: bool = False) -> str:
             Router.objects.filter(pk=router.pk).update(wifi_error=f"Couldn't update the Wi-Fi: {exc}"[:255])
             return "failed"
         aps = [r for r in radios if r["mode"] in routeros.AP_MODES]
-        error = "" if aps else "This router has no Wi-Fi radio set up as an access point."
+        error = "" if aps else ("This router's Wi-Fi is in use to connect the router itself, so Syltech left it alone."
+                                if radios else "This router has no Wi-Fi radio.")
         Router.objects.filter(pk=router.pk).update(radios=radios, wifi_error=error)
         if aps:
             services.event(router, "wifi", f"Wi-Fi name set to \u201c{name}\u201d"

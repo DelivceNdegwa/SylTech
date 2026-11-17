@@ -5,7 +5,7 @@ import { Wifi } from "lucide-react";
 
 import { Alert, Button, cx, Led, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { isAccessPoint, type RouterDetail } from "@/lib/routers";
+import { isAccessPoint, isSpare, type RouterDetail } from "@/lib/routers";
 
 const MAX = 32;
 const bytes = (s: string) => new TextEncoder().encode(s.trim()).length;
@@ -20,8 +20,8 @@ export function RouterWifi({ r, canEdit, onChange }: { r: RouterDetail; canEdit:
   const [busy, setBusy] = useState<"save" | "on" | null>(null);
   const [err, setErr] = useState("");
   const [sent, setSent] = useState(false);
-  const aps = (r.radios ?? []).filter(isAccessPoint);
-  const others = (r.radios ?? []).filter((x) => !isAccessPoint(x));
+  const aps = (r.radios ?? []).filter((x) => isAccessPoint(x) || isSpare(x));
+  const others = (r.radios ?? []).filter((x) => !isAccessPoint(x) && !isSpare(x));
   const allOff = aps.length > 0 && aps.every((x) => x.disabled);
   const effective = (r.wifi_name || r.wifi_default || "").trim();
   const showing = aps.find((x) => !x.disabled)?.ssid;

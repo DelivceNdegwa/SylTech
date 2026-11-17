@@ -93,3 +93,15 @@ def test_router_without_an_access_point_says_so(free_tier):
         assert tasks.apply_wifi(str(r.pk)) == "no-ap"
     r.refresh_from_db()
     assert "no Wi-Fi radio" in r.wifi_error
+
+
+def test_a_spare_radio_in_station_mode_becomes_customer_wifi_only_when_switching_on():
+    api = FakeApi(wireless=[{".id": "*1", "name": "wlan1", "ssid": "MikroTik", "mode": "station", "disabled": True,
+                             "running": False}])
+    with mock.patch.object(routeros, "session", fake_session(api)):
+        routeros.set_wifi_name(Router(), "NeraBand Internet")  # just renaming: left alone
+    assert api.menus["wireless"][0]["mode"] == "station" and not api.menus["wireless"].updates
+    with mock.patch.object(routeros, "session", fake_session(api)):
+        routeros.set_wifi_name(Router(), "NeraBand Internet", switch_on=True)
+    w = api.menus["wireless"][0]
+    assert (w["mode"], w["ssid"], w["disabled"]) == ("ap-bridge", "NeraBand Internet", False)
