@@ -315,9 +315,17 @@ export function RegionMap({
     for (const [id, prop, v] of themed(theme === "dark" ? DARK : LIGHT)) if (map.getLayer(id)) map.setPaintProperty(id, prop as Parameters<MlMap["setPaintProperty"]>[1], v as never);
   }, [theme, ready]);
 
+  // Go where `focus` says once the map exists. The view often arrives (e.g. providers' coverage) while the map is
+  // still loading: then it jumps there before anything is drawn; afterwards it flies.
+  const drawnRef = useRef(false);
+  drawnRef.current = drawn;
   useEffect(() => {
-    if (focus && mapRef.current) mapRef.current.flyTo({ center: focus.center, zoom: focus.zoom ?? 13.6, pitch: 58, speed: 0.9, essential: true });
-  }, [focus]);
+    const map = mapRef.current;
+    if (!focus || !map || !ready) return;
+    const to = { center: focus.center, zoom: focus.zoom ?? 13.6, pitch: 58 };
+    if (drawnRef.current) map.flyTo({ ...to, speed: 0.9, essential: true });
+    else map.jumpTo(to);
+  }, [focus, ready]);
 
   if (failed) {
     return (
