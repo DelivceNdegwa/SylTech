@@ -67,7 +67,7 @@ export const CHAPTERS: Chapter[] = [
         tip: "You can leave this form now. Nothing is saved until you press the button." },
       { route: "/routers", target: ["fleet", "header"], mood: "point", title: "Watch them here",
         body: "Each router shows whether it's online, how busy it is and how many customers it has. Open one to see its reliability, or to move its pin and set how far it reaches.",
-        tip: "Not using a router any more? Switch it off on its page. It stops alerts and leaves your map, and its history is kept." },
+        tip: "Not using a router any more? Press “Not in use” on its page (it doesn't turn the router off). Alerts stop, it leaves your map, and its history is kept." },
       { route: "/routers", target: ["routers-map", "fleet"], mood: "wave", title: "Your network on the map",
         body: "Your routers and pinned customers by county, then ward, then the exact spot. Pick an area to narrow the table; tap a router to open it." },
     ],

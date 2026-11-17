@@ -72,7 +72,7 @@ export default function RouterDetailPage() {
             {r.enabled && r.down_since && <span className="text-danger-ink">DOWN {dur((Date.now() - new Date(r.down_since).getTime()) / 1000).toUpperCase()}</span>}
           </div>
           {!r.enabled && (
-            <p className="mt-2 text-sm text-warn-ink">Switched off: Syltech isn&rsquo;t checking this router, recording downtime or sending alerts for it, and it&rsquo;s hidden from the dashboard and the public map.</p>
+            <p className="mt-2 text-sm text-warn-ink">Marked as not in use: Syltech isn&rsquo;t checking this router, recording downtime or sending alerts for it, and it&rsquo;s hidden from the dashboard and the public map.</p>
           )}
         </div>
         <Actions r={r} onChange={(next) => (next ? setData(next) : refresh())} />
@@ -423,11 +423,11 @@ function Actions({ r, onChange }: { r: RouterDetail; onChange: (next?: RouterDet
   if (confirm === "disable") {
     return (
       <div className="panel flex flex-wrap items-center gap-3 px-4 py-3" role="alertdialog" aria-label="Confirm">
-        <p className="max-w-sm text-sm text-ink">Switch {r.name} off? Use this for a router you no longer use: no health checks, downtime records or alerts, and it leaves the dashboard and the public map. Its settings and history stay.</p>
+        <p className="max-w-sm text-sm text-ink">Stop using {r.name} in Syltech? This doesn&rsquo;t turn the router off: Syltech just stops checking it, recording downtime and sending alerts, and it leaves the dashboard and the public map. Its settings and history stay, and you can start again any time.</p>
         <Button variant="ghost" className="h-9" onClick={() => setConfirm(null)}>Cancel</Button>
         <Button className="h-9" loading={busy === "disable"}
           onClick={() => run("disable", async () => onChange(await api<RouterDetail>(`/routers/${r.id}`, { method: "PATCH", body: { enabled: false } })))}>
-          Switch off
+          Stop using it
         </Button>
       </div>
     );
@@ -473,11 +473,11 @@ function Actions({ r, onChange }: { r: RouterDetail; onChange: (next?: RouterDet
       {canAdmin && (
         <>
           {r.enabled ? (
-            <Button variant="secondary" className="h-9" onClick={() => setConfirm("disable")}><Power size={15} /> Switch off</Button>
+            <Button variant="secondary" className="h-9" title="For a router you no longer use. Doesn't turn it off." onClick={() => setConfirm("disable")}><Power size={15} /> Not in use</Button>
           ) : (
             <Button className="h-9" loading={busy === "enable"}
               onClick={() => run("enable", async () => onChange(await api<RouterDetail>(`/routers/${r.id}`, { method: "PATCH", body: { enabled: true } })))}>
-              <Power size={15} /> Switch on
+              <Power size={15} /> Use it again
             </Button>
           )}
           <Button variant="secondary" className="h-9" onClick={() => setConfirm("rotate")}><KeyRound size={15} /> Replace credentials</Button>
