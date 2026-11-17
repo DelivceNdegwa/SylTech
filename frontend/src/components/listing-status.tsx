@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { Check, Circle } from "lucide-react";
 
 import { api } from "@/lib/api";
@@ -42,5 +43,47 @@ export function ListingStatus() {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** "See why" next to a hidden router: a small popup with the reason, the account checklist, and where to fix it. */
+export function WhyHidden({ reason, vis }: { reason: string; vis: Visibility }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const missing = vis.checks.filter((c) => !c.ok);
+  return (
+    <div ref={box} className="relative inline-block">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog"
+        className="text-xs text-ink underline underline-offset-2">See why</button>
+      {open && (
+        <div role="dialog" aria-label="Why this router is hidden"
+          className="absolute right-0 top-full z-30 mt-2 w-80 rounded-lg border border-line-strong bg-surface p-4 text-left shadow-[0_16px_40px_-16px_rgb(0_0_0/0.45)]">
+          <p className="text-sm font-medium text-ink">Hidden from customers</p>
+          <p className="mt-1 text-sm text-ink-2">{reason}.</p>
+          {missing.length > 0 && (
+            <>
+              <p className="mt-3 text-xs text-muted">To appear when customers search near them:</p>
+              <ul className="mt-1.5 flex flex-col gap-1.5">
+                {vis.checks.map((c) => (
+                  <li key={c.key} className="flex items-start gap-2 text-sm">
+                    {c.ok ? <Check size={14} className="mt-0.5 shrink-0 text-led-green" aria-hidden /> : <Circle size={8} className="mx-[3px] mt-1.5 shrink-0 text-led-amber" aria-hidden />}
+                    {c.ok ? <span className="text-ink-2">{c.label}</span>
+                      : <Link href={c.href} className="text-ink underline underline-offset-2">{c.label}</Link>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

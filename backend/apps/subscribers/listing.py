@@ -57,6 +57,15 @@ def listable(isp_ids) -> set:
     return ok
 
 
+SHORT = {
+    "active": "your Syltech account isn't active",
+    "router": "no router is switched on",
+    "pin": "no router has its location pinned",
+    "payments": "payments aren't connected with a live account",
+    "online": "no router is online right now",
+}
+
+
 def status(isp) -> dict:
     """Why an ISP is or isn't shown to customers (the dashboard's 'Can customers find you?')."""
     from apps.payments.models import KopoKopoConfig, MpesaConfig, PaymentProfile
@@ -74,7 +83,8 @@ def status(isp) -> dict:
         {"key": "pin", "ok": routers.filter(latitude__isnull=False).exists(),
          "label": "A router has its location pinned (customers search by where they are)", "href": "/routers"},
         {"key": "payments", "ok": bool(cfg and cfg.ready and (not live_needed or cfg.environment == "production")),
-         "label": "Payments are connected" + (" with a live (production) account" if live_needed else ""),
+         "label": "Payments are connected" + (" with a live (production) account; sandbox keys count only while "
+                                              "Syltech's payments are in test mode" if live_needed else ""),
          "href": "/settings/payments"},
     ]
     if not show_unhealthy():
@@ -91,7 +101,11 @@ def status(isp) -> dict:
         if not unhealthy_ok and r["status"] != Router.Status.ONLINE:
             return "Offline right now: it shows again when it's back"
         if not listed:
-            return "Your account isn't listed yet (see the overview)"
+            todo = next(c for c in checks if not c["ok"])
+            short = SHORT.get(todo["key"], todo["label"])
+            if todo["key"] == "payments" and not live_needed:
+                short = "payments aren't connected"
+            return "Your account isn't listed yet: " + short
         return ""
 
     per_router = [{"id": str(r["id"]), "name": r["name"], "visible": not why_not(r), "reason": why_not(r)}

@@ -7,7 +7,7 @@ import { Pencil, Plus, Router as RouterIcon } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
 import { FleetPanel } from "@/components/fleet-panel";
-import { useVisibility } from "@/components/listing-status";
+import { useVisibility, WhyHidden } from "@/components/listing-status";
 import { Alert, cx, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { dur } from "@/lib/analytics";
@@ -130,7 +130,9 @@ export default function RoutersPage() {
                       </td>
                       <td className="px-5 py-3.5 text-ink-2">{timeAgo(r.last_seen_at)}</td>
                       <td className="px-5 py-3.5">{(() => { const v = vis?.routers.find((x) => x.id === r.id); return !v ? <span className="text-muted">…</span>
-                        : v.visible ? <Led color="green">Shown</Led> : <span className="block max-w-48 text-xs text-ink-2"><Led color="off">Hidden</Led><span className="mt-0.5 block text-muted">{v.reason}</span></span>; })()}</td>
+                        : v.visible ? <Led color="green">Shown</Led> : (
+                          <span className="flex flex-col items-start gap-0.5"><Led color="off">Hidden</Led>{vis && <WhyHidden reason={v.reason} vis={vis} />}</span>
+                        ); })()}</td>
                       {canEditRouters && (
                         <td className="px-5 py-3.5 text-right">
                           <Link href={`/routers/${r.id}?edit=1`} className="inline-flex items-center gap-1.5 rounded-md border border-line-strong px-2.5 py-1 text-sm text-ink-2 hover:border-ink-2 hover:text-ink">
