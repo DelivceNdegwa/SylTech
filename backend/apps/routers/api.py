@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 from django.conf import settings
@@ -54,6 +55,7 @@ class RouterOut(Schema):
     county: str = ""
     subcounty: str = ""
     ward: str = ""
+    tunnel: str = "wireguard"
     reach_km: float
     mode: str
     status: str
@@ -112,6 +114,9 @@ class ScriptOut(Schema):
     endpoint: str
     vpn_ip: str
     check: str = ""  # read-only troubleshooting command (routers/script.py: check_command)
+    version: str = "auto"  # auto = the one-paste starter for RouterOS 6 and 7; "7" / "6" = paste-it-all scripts
+    tunnel: str = ""
+    check_v6: str = ""
 
 
 class OkOut(Schema):
@@ -227,12 +232,50 @@ def delete_router(request, router_id: UUID):
 
 
 @router.get("/{router_id}/setup-script", response=ScriptOut)
-def setup_script(request, router_id: UUID):
+def setup_script(request, router_id: UUID, version: Literal["auto", "7", "6"] = "auto"):
+    """The script to paste. `auto` (default) works on any RouterOS; asking for 7 or 6 explicitly also moves the
+    router to that version's tunnel (WireGuard / OpenVPN)."""
     obj = _get(request, router_id, roles=WRITE_ROLES)
     if obj.connection != Router.Connection.VPN:
         raise NotFound("Direct routers don't use a setup script.")
-    return {"script": script.render(obj), "endpoint": settings.WG_PUBLIC_ENDPOINT, "vpn_ip": obj.vpn_ip,
-            "check": script.check_command(obj)}
+    if version == "auto":
+        text = script.starter(obj)
+    else:
+        _use_tunnel(obj, Router.Tunnel.OPENVPN if version == "6" else Router.Tunnel.WIREGUARD)
+        text = script.render_v6(obj) if version == "6" else script.render(obj)
+    return {"script": text, "endpoint": settings.WG_PUBLIC_ENDPOINT, "vpn_ip": obj.vpn_ip, "version": version,
+            "tunnel": obj.tunnel, "check": script.check_command(obj), "check_v6": script.check_command_v6(obj)}
+
+
+def _use_tunnel(obj: Router, tunnel: str) -> None:
+    """Switch the router's tunnel if needed and tell the gateway (WireGuard peers / OpenVPN logins)."""
+    from . import openvpn, tasks
+
+    if openvpn.switch_tunnel(obj, tunnel):
+        services.event(obj, "tunnel", f"Using {obj.get_tunnel_display()}.")
+        tasks.sync_peers.delay()
+
+
+@router.get("/setup/{token}/{major}.rsc", auth=None)
+def setup_download(request, token: str, major: str):
+    """What the one-paste starter downloads: the setup for the router's RouterOS major version. The private link
+    names the router and expires (script.setup_token); it is rate-limited and every download is audited."""
+    from django.http import HttpResponse
+
+    from apps.audit import services as audit
+    from apps.core.ratelimit import check_rate_limit, client_ip
+
+    check_rate_limit("router-setup", client_ip(request), limit=20, window_seconds=600)
+    obj = script.router_for_token(token)
+    if obj is None or not major.isdigit():
+        body = ':put "Syltech: this setup link has expired. Copy the script again from the router page."\n'
+        return HttpResponse(body, content_type="text/plain; charset=utf-8", status=404)
+    six = int(major) <= 6
+    _use_tunnel(obj, Router.Tunnel.OPENVPN if six else Router.Tunnel.WIREGUARD)
+    text = script.render_v6(obj) if six else script.render(obj)
+    audit.record("router.setup_downloaded", request=request, isp=obj.isp, target=obj,
+                 payload={"routeros": major, "tunnel": obj.tunnel})
+    return HttpResponse(text, content_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
 
 
 @router.post("/{router_id}/check", response=OkOut)

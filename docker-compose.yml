@@ -128,11 +128,14 @@ services:
     user: "0:0"                  # needs root + NET_ADMIN to manage the wg0 interface
     cap_add:
       - NET_ADMIN
+    devices:
+      - /dev/net/tun             # OpenVPN hub for RouterOS 6 routers
     command: /app/scripts/gateway-entrypoint.sh
     sysctls:
       net.ipv4.ip_forward: "0"   # the hub talks to routers; it never relays router-to-router traffic
     ports:
       - "51820:51820/udp"        # physical routers on your LAN dial the laptop's IP on this port
+      - "1194:1194/tcp"          # RouterOS 6 routers (OpenVPN)
     networks:
       default:
         ipv4_address: 10.231.0.10
@@ -193,6 +196,20 @@ services:
     ports:
       - "127.0.0.1:8182:80"
       - "127.0.0.1:8292:8291"   # WinBox: connect to 127.0.0.1:8292
+  # RouterOS 6 (OpenVPN tunnel). WebFig http://localhost:8186, WinBox 127.0.0.1:8296
+  chr6:
+    <<: *chr
+    image: evilfreelancer/docker-routeros:6.49.23
+    # Two networks: the image then keeps eth0's address and forwards the router's ports (API 8728 etc.) to it,
+    # instead of bridging eth0 into the VM (which leaves a RouterOS 6 guest unreachable here).
+    networks:
+      default: {}
+      zlan: {}
+    volumes:
+      - chr6data:/data
+    ports:
+      - "127.0.0.1:8186:80"
+      - "127.0.0.1:8296:8291"
   chr3:
     <<: *chr
     volumes:
@@ -202,6 +219,7 @@ services:
       - "127.0.0.1:8293:8291"   # WinBox: connect to 127.0.0.1:8293
 
 networks:
+  zlan: {}   # second NIC for the RouterOS 6 lab router (see chr6); named to sort after "default" (eth0)
   default:
     ipam:
       config:
@@ -215,3 +233,4 @@ volumes:
   chr1data:
   chr2data:
   chr3data:
+  chr6data:

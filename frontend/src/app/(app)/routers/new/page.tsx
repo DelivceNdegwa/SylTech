@@ -100,7 +100,7 @@ export default function NewRouterPage() {
         </fieldset>
 
         <div data-tour="router-save" className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
-          <p className="text-sm text-muted">Needs RouterOS 7 or newer.</p>
+          <p className="text-sm text-muted">Works with RouterOS 6 and 7.</p>
           <Button type="submit" loading={saving} disabled={name.trim().length < 2}>
             Create router and get script
           </Button>

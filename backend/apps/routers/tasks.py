@@ -35,17 +35,35 @@ def router_lock(router_id: str, ttl: int = 60):
 @shared_task(name="apps.routers.add_peer", autoretry_for=(OSError,), retry_backoff=True, max_retries=5)
 def add_peer(router_id: str) -> None:
     router = Router.objects.filter(pk=router_id, connection=Router.Connection.VPN).first()
-    if router and wireguard.hub_available():
+    if router is None:
+        return
+    if router.tunnel == Router.Tunnel.OPENVPN:
+        sync_openvpn()
+    elif wireguard.hub_available():
         wireguard.set_peer(router.wg_public_key, router.vpn_ip, router.wg_endpoint)
+
+
+@shared_task(name="apps.routers.sync_openvpn")
+def sync_openvpn() -> int:
+    """Rewrite the OpenVPN hub's logins and fixed addresses from the database (RouterOS 6 routers)."""
+    from . import openvpn
+
+    if not openvpn.hub_available():
+        return 0
+    return openvpn.write_state(Router.objects.filter(connection=Router.Connection.VPN, tunnel=Router.Tunnel.OPENVPN)
+                               .only("id", "vpn_ip", "ovpn_password_enc"))
 
 
 @shared_task(name="apps.routers.replace_peer")
 def replace_peer(router_id: str, old_public_key: str) -> None:
-    if not wireguard.hub_available():
-        return
-    if old_public_key:
+    if old_public_key and wireguard.hub_available():
         wireguard.remove_peer(old_public_key)
     add_peer(router_id)
+    router = Router.objects.filter(pk=router_id).only("id", "tunnel").first()
+    if router and router.tunnel == Router.Tunnel.OPENVPN:
+        from . import openvpn
+
+        openvpn.kick(router.ovpn_username)  # it reconnects only with the new password
 
 
 @shared_task(name="apps.routers.remove_peer")
@@ -57,17 +75,18 @@ def remove_peer(public_key: str) -> None:
 @shared_task(name="apps.routers.sync_peers")
 def sync_peers() -> dict:
     """Make wg0's peer list match the database. Runs at gateway start-up and every few minutes."""
+    ovpn = sync_openvpn()
     if not wireguard.hub_available():
-        return {"skipped": "no wg0"}
+        return {"skipped": "no wg0", "openvpn": ovpn}
     wanted = {key: (ip, endpoint) for key, ip, endpoint in
-              Router.objects.filter(connection=Router.Connection.VPN)
+              Router.objects.filter(connection=Router.Connection.VPN, tunnel=Router.Tunnel.WIREGUARD)
               .values_list("wg_public_key", "vpn_ip", "wg_endpoint")}
     present = wireguard.configured_peers()
     for key in present - wanted.keys():
         wireguard.remove_peer(key)
     for key, (ip, endpoint) in wanted.items():
         wireguard.set_peer(key, ip, endpoint)  # idempotent; also fixes a changed IP
-    return {"peers": len(wanted), "removed": len(present - wanted.keys())}
+    return {"peers": len(wanted), "removed": len(present - wanted.keys()), "openvpn": ovpn}
 
 
 # ---- status ------------------------------------------------------------------------------------
@@ -75,14 +94,24 @@ def sync_peers() -> dict:
 @shared_task(name="apps.routers.poll_handshakes")
 def poll_handshakes() -> None:
     """Every few seconds: notice tunnels coming up (-> verify) and going quiet (-> offline)."""
-    if not wireguard.hub_available():
+    from . import openvpn
+
+    wg_up, ovpn_up = wireguard.hub_available(), openvpn.hub_available()
+    if not wg_up and not ovpn_up:
         return
-    states = wireguard.peer_states()
+    states = wireguard.peer_states() if wg_up else {}
+    sessions = openvpn.connected() if ovpn_up else {}
     now = timezone.now()
     routers = Router.objects.filter(connection=Router.Connection.VPN, enabled=True).only(
-        "id", "status", "wg_public_key", "last_handshake_at", "wg_endpoint", "name")
+        "id", "status", "wg_public_key", "last_handshake_at", "wg_endpoint", "name", "tunnel")
     for router in routers:
-        state = states.get(router.wg_public_key)
+        if router.tunnel == Router.Tunnel.OPENVPN:
+            # A TCP session has no handshake clock: connected right now counts as "just seen".
+            real = sessions.get(router.ovpn_username)
+            last = int(router.last_handshake_at.timestamp()) if router.last_handshake_at else 0
+            state = wireguard.PeerState(endpoint=real or "", latest_handshake=int(now.timestamp()) if real else last)
+        else:
+            state = states.get(router.wg_public_key)
         ts = state.latest_handshake if state else 0
         seen = datetime.fromtimestamp(ts, tz=UTC) if ts else None
         fresh = seen is not None and now - seen < HANDSHAKE_STALE_AFTER

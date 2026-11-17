@@ -13,6 +13,7 @@ export type RouterRow = {
   county?: string;
   subcounty?: string;
   ward?: string;
+  tunnel?: "wireguard" | "openvpn";
   reach_km?: number;
   mode: "hotspot" | "pppoe" | "both";
   status: RouterStatus;

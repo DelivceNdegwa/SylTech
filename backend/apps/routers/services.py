@@ -81,6 +81,8 @@ def rotate_credentials(router: Router, request=None) -> Router:
         router.wg_public_key = keys.public
         router.wg_private_key = keys.private
         router.api_password = new_api_password()
+        if router.tunnel == Router.Tunnel.OPENVPN:
+            router.ovpn_password = new_api_password()  # the old OpenVPN login stops working too
         router.status = Router.Status.PENDING
         router.last_handshake_at = None
         router.save()
@@ -94,6 +96,7 @@ def delete_router(router: Router, request=None) -> None:
     from . import tasks
 
     key = router.wg_public_key
+    was_openvpn = router.tunnel == Router.Tunnel.OPENVPN
     audit.record("router.deleted", request=request, isp=router.isp, target=router,
                  payload={"name": router.name})
     router.delete()
@@ -102,6 +105,8 @@ def delete_router(router: Router, request=None) -> None:
     transaction.on_commit(forget_near)
     if key:
         transaction.on_commit(lambda: tasks.remove_peer.delay(key))
+    if was_openvpn:  # its login and address file go, and its session is dropped
+        transaction.on_commit(lambda: tasks.sync_openvpn.delay())
 
 
 def set_status(router: Router, status: str, message: str = "", **fields) -> None:

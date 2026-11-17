@@ -119,6 +119,7 @@ services:
     image: ghcr.io/delivcendegwa/syltech-gateway:${IMAGE_TAG:-latest}
     user: "0:0"
     cap_add: [NET_ADMIN]
+    devices: [/dev/net/tun]   # OpenVPN hub for RouterOS 6 routers
     command: /app/scripts/gateway-entrypoint.sh
     environment:
       GATEWAY_CONCURRENCY: "4"
@@ -126,6 +127,7 @@ services:
       net.ipv4.ip_forward: "0"
     ports:
       - "51820:51820/udp"
+      - "1194:1194/tcp"   # RouterOS 6 routers (OpenVPN)
     mem_limit: 400m
 
   frontend:

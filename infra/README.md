@@ -5,7 +5,7 @@ One server on AWS (us-east-1), the "Syltech" instance: c7i-flex.large (2 vCPU, 4
 
 | Piece | Where | What it does |
 |---|---|---|
-| Terraform | `infra/terraform` | Elastic IP and firewall openings (WireGuard 51820/udp, HTTP/3 443/udp) around the existing instance |
+| Terraform | `infra/terraform` | Elastic IP and firewall openings (WireGuard 51820/udp, OpenVPN 1194/tcp for RouterOS 6, HTTP/3 443/udp) around the existing instance |
 | Ansible setup | `infra/ansible/setup.yml` | Docker, 2 GB swap, automatic security updates, key-only SSH, fail2ban (safe to re-run) |
 | Ansible deploy | `infra/ansible/deploy.yml` | Copies compose/Caddy files, creates `.env` once with fresh secrets, pulls images, migrates, restarts, checks HTTPS |
 | GitHub Actions | `.github/workflows/ci.yml` | On push to `main`: tests → build and push images to ghcr.io → run the Ansible deploy |

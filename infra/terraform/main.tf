@@ -56,6 +56,15 @@ resource "aws_vpc_security_group_ingress_rule" "wireguard" {
   cidr_ipv4         = "0.0.0.0/0"
 }
 
+resource "aws_vpc_security_group_ingress_rule" "openvpn" {
+  security_group_id = local.security_group_id
+  description       = "RouterOS 6 router tunnels (OpenVPN over TCP)"
+  ip_protocol       = "tcp"
+  from_port         = 1194
+  to_port           = 1194
+  cidr_ipv4         = "0.0.0.0/0"
+}
+
 resource "aws_vpc_security_group_ingress_rule" "http3" {
   security_group_id = local.security_group_id
   description       = "HTTP/3 (QUIC)"

@@ -115,7 +115,7 @@ def test_setup_script_contents(client, owner_isp, settings):
     user, _ = owner_isp
     rid = call(client, "post", "/routers", user, {"name": "Site 1"}).json()["id"]
     router = Router.objects.get(pk=rid)
-    text = call(client, "get", f"/routers/{rid}/setup-script", user).json()["script"]
+    text = call(client, "get", f"/routers/{rid}/setup-script?version=7", user).json()["script"]
     assert router.wg_private_key in text
     assert wireguard.hub_public_key() in text
     assert "endpoint-address=vpn.syltech.co.ke endpoint-port=51820" in text
@@ -134,11 +134,11 @@ def test_setup_script_name_cannot_inject_commands(client, owner_isp):
     user, _ = owner_isp
     evil = 'Site\n/system reset-configuration "x"; [:put 1]'
     rid = call(client, "post", "/routers", user, {"name": evil}).json()["id"]
-    text = call(client, "get", f"/routers/{rid}/setup-script", user).json()["script"]
-    first, second = text.splitlines()[:2]
-    assert first.startswith("# Syltech Telecom setup for Site") and not any(ch in first for ch in '/;"[]')
-    assert second.startswith(":if ")
-    assert "reset-configuration" not in "\n".join(text.splitlines()[1:])
+    for version in ("7", "6", "auto"):  # the name only ever appears in the comment line, cleaned
+        text = call(client, "get", f"/routers/{rid}/setup-script?version={version}", user).json()["script"]
+        first = text.splitlines()[0]
+        assert first.startswith("# Syltech Telecom setup for Site") and not any(ch in first for ch in '/;"[]')
+        assert "reset-configuration" not in "\n".join(text.splitlines()[1:])
 
 
 @pytest.mark.django_db

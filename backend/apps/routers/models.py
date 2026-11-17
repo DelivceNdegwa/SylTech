@@ -46,7 +46,13 @@ class Router(TenantModel):
     # Off = no longer in use: not health-checked, no downtime records or alerts, left off the dashboard and map.
     enabled = models.BooleanField(default=True)
 
-    # WireGuard (connection = vpn)
+    class Tunnel(models.TextChoices):
+        WIREGUARD = "wireguard", "WireGuard (RouterOS 7)"
+        OPENVPN = "openvpn", "OpenVPN (RouterOS 6)"
+
+    # Secure tunnel (connection = vpn). RouterOS 7 uses WireGuard; RouterOS 6 OpenVPN (see routers/openvpn.py).
+    tunnel = models.CharField(max_length=10, choices=Tunnel.choices, default=Tunnel.WIREGUARD)
+    ovpn_password_enc = models.TextField(blank=True)
     vpn_ip = models.GenericIPAddressField(protocol="IPv4", null=True, blank=True, unique=True)
     wg_public_key = models.CharField(max_length=60, blank=True)
     wg_private_key_enc = models.TextField(blank=True)
@@ -110,6 +116,18 @@ class Router(TenantModel):
     @api_password.setter
     def api_password(self, value: str) -> None:
         self.api_password_enc = crypto.encrypt(value)
+
+    @property
+    def ovpn_password(self) -> str:
+        return crypto.decrypt(self.ovpn_password_enc) if self.ovpn_password_enc else ""
+
+    @ovpn_password.setter
+    def ovpn_password(self, value: str) -> None:
+        self.ovpn_password_enc = crypto.encrypt(value)
+
+    @property
+    def ovpn_username(self) -> str:
+        return f"syltech-{str(self.pk).replace('-', '')[:16]}"
 
     @property
     def wg_private_key(self) -> str:

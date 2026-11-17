@@ -63,7 +63,7 @@ export const CHAPTERS: Chapter[] = [
       { route: "/routers/new", target: ["router-mode", "router-form"], mood: "point", title: "Who will it serve?",
         body: "Hotspot customers buy time on shared Wi-Fi. PPPoE customers are homes and businesses with their own login. One router can do both." },
       { route: "/routers/new", target: ["router-save", "router-form"], mood: "think", title: "Then paste one script",
-        body: "After saving, you get a script to paste into WinBox → New Terminal. The router connects to Syltech through its own secure tunnel. You don't need to open anything on your firewall.",
+        body: "After saving, you get one script to paste into WinBox → New Terminal. It works on RouterOS 6 and 7: it checks the version and sets up the right secure tunnel by itself. You don't need to open anything on your firewall.",
         tip: "You can leave this form now. Nothing is saved until you press the button." },
       { route: "/routers", target: ["fleet", "header"], mood: "point", title: "Watch them here",
         body: "Each router shows whether it's online, how busy it is and how many customers it has. Open one to see its reliability, or to move its pin and set how far it reaches.",

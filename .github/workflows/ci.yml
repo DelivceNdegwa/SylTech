@@ -76,6 +76,24 @@ jobs:
       - run: npx eslint src
       - run: npm run build
 
+  # Deployment files: a typo here only shows when deploying, so check them on every push.
+  infra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install --quiet "ansible-core>=2.17,<2.22"
+      - name: Ansible playbooks parse
+        working-directory: infra/ansible
+        run: |
+          ansible-playbook --syntax-check setup.yml
+          ansible-playbook --syntax-check deploy.yml
+      - name: Compose files are valid
+        run: |
+          touch .env
+          IMAGE_TAG=ci DOMAIN=example.com docker compose -f docker-compose.prod.yml config -q
+          docker compose -f docker-compose.yml config -q
+
   # Pull requests: make sure the production images still build.
   images:
     if: github.event_name == 'pull_request'
@@ -93,7 +111,7 @@ jobs:
   # main: build the images here (the server never builds) and push them to GitHub's registry.
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [backend, frontend]
+    needs: [backend, frontend, infra]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

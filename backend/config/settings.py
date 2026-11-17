@@ -204,6 +204,12 @@ DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", "Syltech <no-reply@syltech.co.ke>
 WG_SERVER_PRIVATE_KEY = env("WG_SERVER_PRIVATE_KEY", "")
 WG_VPN_SUBNET = env("WG_VPN_SUBNET", "10.66.0.0/16")
 WG_PUBLIC_ENDPOINT = env("WG_PUBLIC_ENDPOINT", "10.231.0.10:51820")
+# RouterOS 6 has no WireGuard: those routers dial an OpenVPN hub (TCP, in the same gateway container) instead.
+# Same host numbers on a sister network: a router at 10.66.0.7 on WireGuard is 10.67.0.7 on OpenVPN.
+OVPN_SUBNET = env("OVPN_SUBNET", "10.67.0.0/16")
+OVPN_PORT = int(env("OVPN_PORT", "1194"))
+# Where the router's one-paste starter downloads its version-specific setup from (https, public).
+SETUP_BASE_URL = env("SETUP_BASE_URL", "")
 
 from celery.schedules import crontab  # noqa: E402
 

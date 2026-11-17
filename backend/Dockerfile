@@ -44,5 +44,5 @@ CMD ["sh", "-c", "exec gunicorn config.wsgi:application -k gthread --preload --w
 
 FROM runtime AS gateway
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 \
+RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 openvpn openssl \
     && rm -rf /var/lib/apt/lists/*
