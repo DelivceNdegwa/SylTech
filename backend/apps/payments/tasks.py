@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from celery import shared_task
+from django.core.cache import cache
 from django.utils import timezone
 
 from . import daraja, kopokopo, services
@@ -55,6 +56,9 @@ def reconcile_prompts(limit: int = 200) -> int:
         "config", "k2_config")[:limit]
     done = 0
     for tx in stale:
+        # Ask about each quiet prompt at most every 2 minutes: Safaricom rate-limits status queries (429).
+        if not cache.add(f"stk-query:{tx.pk}", 1, 120):
+            continue
         if tx.checkout_request_id.startswith("SIM-"):  # simulated prompt: answered on /dev/phone
             if tx.created_at < now - timedelta(minutes=10):
                 services.apply_result(tx.pk, code="1037", desc="No answer from the phone.")
@@ -65,9 +69,9 @@ def reconcile_prompts(limit: int = 200) -> int:
             else:
                 res = daraja.stk_query(tx.config, tx.checkout_request_id)
                 code, desc, meta = str(res.get("ResultCode", "")), str(res.get("ResultDesc", "")), None
-        except daraja.DarajaError as exc:
-            if exc.code == "500.001.1001":  # Daraja: "still being processed"
-                continue
+        except daraja.DarajaError:
+            # e.g. "500.001.1001 still being processed", or the sandbox answering 500: no verdict yet. Keep
+            # asking, but only until GIVE_UP_AFTER (below), so a lost prompt never stays "pending" forever.
             code, desc, meta = "", "", None
         if code:
             services.apply_result(tx.pk, code=code, desc=desc, meta=meta)

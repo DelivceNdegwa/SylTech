@@ -42,6 +42,7 @@ function Portal({ slug }: { slug: string }) {
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState<"buy" | "voucher">("buy");
   const [online, setOnline] = useState<Status | null>(null);
+  const [step, setStep] = useState(1);  // 1 choose · 2 pay (prompt sent) · 3 online
 
   useEffect(() => {
     call<Portal>(slug).then(setData).catch((e) => setLoadError(e.message));
@@ -76,7 +77,7 @@ function Portal({ slug }: { slug: string }) {
           <Online status={online} canContinue={!!loginUrl} onContinue={goOnline} />
         ) : (
           <>
-            {!mac && <SignInHere slug={slug} name={data.isp.name} />}
+            {!mac ? <SignInHere slug={slug} name={data.isp.name} /> : <Steps at={step} />}
             {data.vouchers && (
               <div role="tablist" className="mb-4 grid grid-cols-2 rounded-xl border border-line-strong bg-surface p-1">
                 {(["buy", "voucher"] as const).map((t) => (
@@ -88,7 +89,7 @@ function Portal({ slug }: { slug: string }) {
               </div>
             )}
             {tab === "buy" ? (
-              <Buy slug={slug} mac={mac} data={data} onOnline={setOnline} />
+              <Buy slug={slug} mac={mac} data={data} onOnline={setOnline} onStep={setStep} onVoucher={data.vouchers ? () => setTab("voucher") : undefined} />
             ) : (
               <Voucher slug={slug} mac={mac} onOnline={setOnline} />
             )}
@@ -102,7 +103,9 @@ function Portal({ slug }: { slug: string }) {
   );
 }
 
-function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: Portal; onOnline: (s: Status) => void }) {
+function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
+  slug: string; mac: string; data: Portal; onOnline: (s: Status) => void; onStep: (n: number) => void; onVoucher?: () => void;
+}) {
   const [pkg, setPkg] = useState<string>(data.packages[0]?.id ?? "");
   const [phone, setPhone] = useState("");
   const [err, setErr] = useState("");
@@ -111,6 +114,13 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
   const [status, setStatus] = useState<Status | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chosen = data.packages.find((p) => p.id === pkg);
+  const [slow, setSlow] = useState(false);  // no answer after 45 s: offer to resend or use a voucher
+  useEffect(() => {
+    onStep(waiting && status?.status !== "failed" ? 2 : 1);
+    if (!waiting || status?.status === "paid" || status?.status === "failed") { setSlow(false); return; }
+    const t = setTimeout(() => setSlow(true), 45_000);
+    return () => clearTimeout(t);
+  }, [waiting, status?.status, onStep]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
@@ -122,7 +132,7 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
         if (s.online) return onOnline(s);
         if (s.status === "failed") return;
       } catch { /* keep trying */ }
-      if (n < 80) poll(id, token, n + 1);
+      if (n < 150) poll(id, token, n + 1);  // ~9 minutes; "Send again" starts a fresh one
     }, n < 30 ? 2000 : 4000);
   }
 
@@ -171,6 +181,17 @@ function Buy({ slug, mac, data, onOnline }: { slug: string; mac: string; data: P
               </a>
             )}
             <p className="mt-5 text-sm text-muted">{status?.status === "paid" ? "Paid. Connecting you…" : status?.status === "prompted" ? "Waiting for your PIN…" : "Sending the prompt…"}</p>
+            {slow && (
+              <div className="mt-5 border-t border-line pt-4 text-left">
+                <p className="text-sm font-medium text-ink">No prompt on your phone?</p>
+                <p className="mt-1 text-sm text-ink-2">M-Pesa is sometimes slow. Make sure your phone is on and the number is right, then send it again. If the first prompt shows up later, ignore it so you don&rsquo;t pay twice.</p>
+                <div className="mt-3 flex flex-col gap-2">
+                  <button onClick={() => { if (timer.current) clearTimeout(timer.current); setWaiting(null); setStatus(null); setSlow(false); }}
+                    className="h-11 rounded-xl border border-line-strong font-medium text-ink">Send the prompt again</button>
+                  {onVoucher && <button onClick={onVoucher} className="h-11 rounded-xl text-sm text-ink-2 underline underline-offset-4">Use a voucher instead</button>}
+                </div>
+              </div>
+            )}
           </>
         )}
       </section>
@@ -262,6 +283,24 @@ function Online({ status, canContinue, onContinue }: { status: Status; canContin
   );
 }
 
+/** Where the customer is: choose → pay → online. */
+function Steps({ at }: { at: number }) {
+  const steps = ["Choose a package", "Pay with M-Pesa", "You're online"];
+  return (
+    <ol className="mb-5 grid grid-cols-3 gap-2" aria-label="Steps">
+      {steps.map((s, i) => {
+        const n = i + 1;
+        return (
+          <li key={s} aria-current={n === at ? "step" : undefined} className="flex flex-col gap-1.5">
+            <span className={cx("h-1 rounded-full", n <= at ? "bg-teal" : "bg-line-strong")} />
+            <span className={cx("text-xs", n === at ? "font-medium text-ink" : n < at ? "text-ink-2" : "text-muted")}>{n}. {s}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** Why Pay / Use voucher are off when the page was opened from the website: the package goes to the device on the
  * provider's Wi-Fi, and only the hotspot's sign-in tells us which one that is. */
 function NeedsWifi({ name, what }: { name?: string; what: string }) {
@@ -276,17 +315,29 @@ function NeedsWifi({ name, what }: { name?: string; what: string }) {
 // Every Syltech hotspot answers on this name inside its own Wi-Fi (hotspot dns-name, docs/HOTSPOT_PORTAL.md).
 const HOTSPOT_LOGIN = process.env.NEXT_PUBLIC_HOTSPOT_LOGIN || "http://login.wifi/login";
 
-/** Opened from the website rather than the Wi-Fi: send the phone to its hotspot, which comes back with its device. */
+/** Opened from the website rather than the Wi-Fi: how to get online, step by step, and the shortcut button. */
 function SignInHere({ slug, name }: { slug: string; name: string }) {
   const href = slug.startsWith("demo-") ? `/dev/hotspot?join=${encodeURIComponent(slug)}` : HOTSPOT_LOGIN;
+  const steps: [string, string][] = [
+    [`Join “${name}” Wi-Fi`, "In your phone's Wi-Fi settings. No password needed."],
+    ["Tap “Sign in to network”", "Your phone shows it by itself (a notification or pop-up) and opens this page. Nothing yet? Turn mobile data off for a moment: some phones use it instead of the Wi-Fi."],
+    ["Choose a package and pay", "Pay with M-Pesa (you'll get a prompt for your PIN) or use a voucher. You're online straight away."],
+  ];
   return (
     <section className="mb-4 rounded-2xl border border-line-strong bg-surface px-4 py-4">
-      <p className="font-medium text-ink">On {name}&rsquo;s Wi-Fi right now?</p>
-      <p className="mt-1 text-sm text-ink-2">Tap below and your phone signs in to this Wi-Fi, then comes back here to pay or use a voucher. It only works while you&rsquo;re connected to their Wi-Fi, not on mobile data.</p>
-      <a href={href} className="mt-3 flex h-12 items-center justify-center gap-2 rounded-xl bg-teal font-semibold text-teal-ink">
-        <Wifi size={17} aria-hidden /> Sign in on this phone
+      <p className="font-medium text-ink">How to get online</p>
+      <ol className="mt-3 flex flex-col gap-3">
+        {steps.map(([title, body], i) => (
+          <li key={title} className="flex gap-3">
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-teal text-xs font-semibold text-teal-ink">{i + 1}</span>
+            <span><span className="block text-sm font-medium text-ink">{title}</span><span className="block text-sm text-ink-2">{body}</span></span>
+          </li>
+        ))}
+      </ol>
+      <a href={href} className="mt-4 flex h-12 items-center justify-center gap-2 rounded-xl bg-teal font-semibold text-teal-ink">
+        <Wifi size={17} aria-hidden /> Already on their Wi-Fi? Sign in
       </a>
-      <p className="mt-2 text-xs text-muted">Not connected yet? Join their Wi-Fi in your phone&rsquo;s settings first (it usually shows a sign-in page by itself).</p>
+      <p className="mt-2 text-xs text-muted">This button only works while you&rsquo;re connected to {name}&rsquo;s Wi-Fi, with mobile data off.</p>
     </section>
   );
 }
