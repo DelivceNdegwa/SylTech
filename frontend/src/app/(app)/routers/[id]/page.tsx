@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, KeyRound, Power, RefreshCw, Trash2 } from "lucide-react";
 
+import { NotConnecting } from "@/components/not-connecting";
 import { Sparkline } from "@/components/sparkline";
 import { LocationEditor } from "@/components/location-editor";
 import { Crops, Readout, TileHead } from "@/components/telemetry";
@@ -246,6 +247,15 @@ function ConnectFlow({ r }: { r: RouterDetail }) {
     { key: "login", title: "Syltech login", body: r.status === "error" ? r.last_error || "The router refused the login." : stage === "online" ? "Logged in" : "Logging in to the router…", done: stage === "online", auto: true, failed: r.status === "error" },
   ];
   const current = steps.findIndex((s) => !s.done);
+  // Opens the troubleshooting by itself after 2 minutes of waiting once they've pasted (or 10 since it was added).
+  const [waitedLong, setWaitedLong] = useState(false);
+  useEffect(() => {
+    if (stage !== "waiting") return;
+    const since = Date.now() - new Date(r.created_at).getTime();
+    const wait = copied ? 120_000 : Math.max(0, 600_000 - since);
+    const t = setTimeout(() => setWaitedLong(true), wait);
+    return () => clearTimeout(t);
+  }, [stage, copied, r.created_at]);
 
   return (
     <div className="grid gap-1.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
@@ -275,11 +285,7 @@ function ConnectFlow({ r }: { r: RouterDetail }) {
             );
           })}
         </ol>
-        {stage === "waiting" && (copied || inTerminal) && (
-          <p className="mt-6 border-t border-line pt-4 font-mono text-[0.7rem] text-muted">
-            Nothing after a minute? Check the router has internet and that outgoing UDP port 51820 isn&rsquo;t blocked.
-          </p>
-        )}
+        {stage === "waiting" && <NotConnecting routerId={r.id} routerName={r.name} startOpen={waitedLong} />}
       </section>
 
       <section className="panel overflow-hidden" aria-label="Live connection">

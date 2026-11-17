@@ -31,7 +31,10 @@ export default function SyltechSupportPage() {
     if (q.get("t")) setOpen(Number(q.get("t")));
     // ?new=payments (from a guide or a settings page): open a request already filed under that topic
     const topic = q.get("new");
-    if (topic) setCreating({ title: topic === "payments" ? "Help setting up M-Pesa payments" : "", category: topic, description: "", context: { from: q.get("from") ?? "" } });
+    const name = q.get("name") ?? "";
+    const titles: Record<string, string> = { payments: "Help setting up M-Pesa payments", routers: name ? `Router “${name}” won't connect` : "A router won't connect" };
+    if (topic) setCreating({ title: titles[topic] ?? "", category: topic, description: topic === "routers" ? "What the check printed:\n\n" : "",
+      context: { from: q.get("from") ?? "", ...(q.get("router") ? { router: q.get("router") } : {}) } });
     try {
       const pre = sessionStorage.getItem(REPORT_KEY);
       if (pre) { sessionStorage.removeItem(REPORT_KEY); setCreating(JSON.parse(pre)); }

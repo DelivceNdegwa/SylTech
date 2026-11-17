@@ -55,6 +55,30 @@ def render(router: Router) -> str:
         f':if ([:len [/user find name={user}]] = 0) do={{ /user add name={user} group=syltech password={q}{pw}{q} address={hub_ip}/32 comment={q}{COMMENT}{q} }} else={{ /user set [find name={user}] group=syltech password={q}{pw}{q} address={hub_ip}/32 }}',
         # 5. API service on
         "/ip service set api disabled=no",
-        ':put "Syltech: setup finished. Return to the Syltech dashboard."',
+        # 6. Self-check: the most common reason a router never connects is that it isn't online itself.
+        f':if ([/ping {endpoint_host if _is_ip(endpoint_host) else "1.1.1.1"} count=3] = 0) do={{ :put "Syltech: setup saved, but this router has NO INTERNET yet. Connect your internet cable to ether1 and run: /ip dhcp-client add interface=ether1 disabled=no  -- it connects to Syltech by itself once online." }} else={{ :put "Syltech: setup finished. Return to the Syltech dashboard; it connects within a minute." }}',
     ]
     return "\n".join(lines) + "\n"
+
+
+def _is_ip(host: str) -> bool:
+    return bool(re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", host))
+
+
+def check_command(router: Router) -> str:
+    """A read-only command the ISP pastes when a router won't connect: prints a short report they can send to
+    support. Each part is guarded, so one missing piece doesn't stop the rest."""
+    endpoint_host, _, _ = settings.WG_PUBLIC_ENDPOINT.rpartition(":")
+    target = endpoint_host if _is_ip(endpoint_host) else "1.1.1.1"
+    parts = [
+        ':put "--- Syltech check ---"',
+        ':put ("RouterOS: " . [/system resource get version] . " on " . [/system resource get board-name])',
+        f':do {{ :put ("Internet (ping {target}): " . [/ping {target} count=3] . " of 3 replies") }} on-error={{ :put "Internet: ping failed" }}',
+        ':put ("Default routes: " . [:len [/ip route find dst-address=0.0.0.0/0]])',
+        ':do { :put ("DNS works: " . [:resolve "one.one.one.one"]) } on-error={ :put "DNS works: no" }',
+        ':put ("Syltech tunnel: " . [:len [/interface wireguard find name=syltech-wg]] . " interface(s)")',
+        ':do { :put ("Last handshake: " . [/interface wireguard peers get [find comment="Syltech Telecom"] last-handshake]) } on-error={ :put "Last handshake: no Syltech peer (paste the setup script again)" }',
+        ':put ("API service turned off: " . [/ip service get api disabled])',
+        ':put "--- end ---"',
+    ]
+    return " ; ".join(parts) + "\n"

@@ -110,6 +110,7 @@ class ScriptOut(Schema):
     script: str
     endpoint: str
     vpn_ip: str
+    check: str = ""  # read-only troubleshooting command (routers/script.py: check_command)
 
 
 class OkOut(Schema):
@@ -225,7 +226,8 @@ def setup_script(request, router_id: UUID):
     obj = _get(request, router_id, roles=WRITE_ROLES)
     if obj.connection != Router.Connection.VPN:
         raise NotFound("Direct routers don't use a setup script.")
-    return {"script": script.render(obj), "endpoint": settings.WG_PUBLIC_ENDPOINT, "vpn_ip": obj.vpn_ip}
+    return {"script": script.render(obj), "endpoint": settings.WG_PUBLIC_ENDPOINT, "vpn_ip": obj.vpn_ip,
+            "check": script.check_command(obj)}
 
 
 @router.post("/{router_id}/check", response=OkOut)
