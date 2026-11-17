@@ -40,7 +40,7 @@ def add_peer(router_id: str) -> None:
     if router.tunnel == Router.Tunnel.OPENVPN:
         sync_openvpn()
     elif wireguard.hub_available():
-        wireguard.set_peer(router.wg_public_key, router.vpn_ip, router.wg_endpoint)
+        wireguard.set_peer(router.wg_public_key, router.vpn_ip)
 
 
 @shared_task(name="apps.routers.sync_openvpn")
@@ -84,8 +84,8 @@ def sync_peers() -> dict:
     present = wireguard.configured_peers()
     for key in present - wanted.keys():
         wireguard.remove_peer(key)
-    for key, (ip, endpoint) in wanted.items():
-        wireguard.set_peer(key, ip, endpoint)  # idempotent; also fixes a changed IP
+    for key, (ip, _endpoint) in wanted.items():
+        wireguard.set_peer(key, ip)  # idempotent; also fixes a changed IP
     return {"peers": len(wanted), "removed": len(present - wanted.keys()), "openvpn": ovpn}
 
 

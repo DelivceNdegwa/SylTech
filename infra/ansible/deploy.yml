@@ -75,8 +75,12 @@
       become: true
       ansible.builtin.shell: |
         command -v conntrack >/dev/null || apt-get install -y -qq conntrack >/dev/null
-        conntrack -D -p udp --orig-port-dst 51820 >/dev/null 2>&1 || true
-        conntrack -D -p udp --orig-port-src 51820 >/dev/null 2>&1 || true
+        # twice: once now, and again after the new gateway has finished starting up
+        for pass in 1 2; do
+          conntrack -D -p udp --orig-port-dst 51820 >/dev/null 2>&1 || true
+          conntrack -D -p udp --orig-port-src 51820 >/dev/null 2>&1 || true
+          [ "$pass" = 1 ] && sleep 20
+        done
       changed_when: false
 
     - name: Reload Caddy if its config changed (graceful, open connections finish)

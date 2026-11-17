@@ -69,8 +69,9 @@ def hub_available() -> bool:
 
 
 def set_peer(public_key: str, vpn_ip: str, endpoint: str = "") -> None:
-    """Add/update a peer. Passing the last known endpoint lets the hub re-dial routers straight
-    after a restart instead of waiting up to ~2 minutes for each router to re-handshake."""
+    """Add/update a peer. The hub doesn't dial routers (no endpoint): routers dial in every 25 s by themselves,
+    and a hub that dials first after a restart can leave a stale port mapping on the host that keeps the router's
+    packets from reaching the new gateway (seen after deploys). `endpoint` stays for tests and manual use."""
     args = ["set", WG_INTERFACE, "peer", public_key, "allowed-ips", f"{vpn_ip}/32"]
     if endpoint:
         args += ["endpoint", endpoint, "persistent-keepalive", "25"]
