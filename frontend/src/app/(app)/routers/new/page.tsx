@@ -41,7 +41,8 @@ export default function NewRouterPage() {
     setSaving(true);
     try {
       const created = await api<RouterDetail>("/routers", { method: "POST", body: {
-        name, site: spot.area.trim(), mode, ...(spot.lat !== null ? { latitude: spot.lat, longitude: spot.lng } : {}) } });
+        name, site: spot.area.trim(), mode,
+        ...(spot.lat !== null ? { latitude: spot.lat, longitude: spot.lng, reach_km: Math.round((spot.reachKm ?? 3) * 10) / 10 } : {}) } });
       reload();
       forget("routers");
       const { then, label } = detourParams();
@@ -76,7 +77,7 @@ export default function NewRouterPage() {
         <fieldset data-tour="router-location" className="flex flex-col gap-2">
           <legend className="text-sm font-medium text-ink">Where is it? <span className="font-normal text-muted">Optional, you can set it later</span></legend>
           <p className="mb-1 text-sm text-ink-2">Standing next to it? Use your location. Otherwise search the area or tap the map. It puts you on Syltech&rsquo;s map for nearby customers and groups your network by county and ward.</p>
-          <LocationPicker value={spot} onChange={setSpot} areaLabel="Area name" areaHint="What your team and customers call this place." height="h-64 sm:h-72" mapLabel="Map: tap to place the router" />
+          <LocationPicker value={spot} onChange={setSpot} reach areaLabel="Area name" areaHint="What your team and customers call this place." height="h-64 sm:h-72" mapLabel="Map: tap to place the router" />
           {errors.site && <p className="text-sm text-danger-ink">{errors.site}</p>}
         </fieldset>
 

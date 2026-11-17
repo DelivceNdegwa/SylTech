@@ -7,7 +7,7 @@ import { ArrowRight, ChevronDown, Crosshair, Wifi } from "lucide-react";
 
 import { Markdown } from "@/components/markdown";
 import { MapLoader } from "@/components/map-loader";
-import { HOME_AREA, Near, NearViewport, nearby, type NearIsp, sitesOf } from "@/components/near-you";
+import { coverage, HOME_AREA, Near, NearViewport, viewOf } from "@/components/near-you";
 import { CATEGORY, SiteFooter, SiteNav, type SiteFaq, type SitePost } from "@/components/site-chrome";
 import { cx } from "@/components/ui";
 import type { Band, Tariff } from "@/lib/api";
@@ -45,13 +45,15 @@ export default function Landing() {
 /* ---- hero: your area, connected ----------------------------------------------------------------- */
 
 function Hero({ onFind }: { onFind: () => void }) {
-  const [isps, setIsps] = useState<NearIsp[] | null>(null);
-  useEffect(() => { nearby(HOME_AREA[1], HOME_AREA[0]).then(setIsps).catch(() => setIsps([])); }, []);
-  const sites = useMemo(() => sitesOf(isps ?? []), [isps]);
+  // Every provider's Wi-Fi on Syltech; the map opens fitted to them (close up if they're in one area).
+  const [cov, setCov] = useState<Awaited<ReturnType<typeof coverage>>>([]);
+  useEffect(() => { void coverage().then(setCov).catch(() => {}); }, []);
+  const sites = useMemo(() => cov.map((c, k) => ({ id: `${c.slug}-${k}`, lat: c.lat, lng: c.lng, reachKm: c.reach_km, label: c.isp, sub: c.area })), [cov]);
+  const view = useMemo(() => viewOf(cov), [cov]);
   return (
     <section className="relative">
       <NearViewport className="hero-map h-[78svh] min-h-[520px] w-full sm:h-[86svh]">
-        <RegionMap center={HOME_AREA} zoom={13.7} sites={sites} inset={{ bottom: 0.42, left: 0.3 }} className="h-full w-full" label="3D map of Kahawa, Ruiru and Juja with internet providers' towers and their reach" />
+        <RegionMap center={view?.center ?? HOME_AREA} zoom={view ? Math.min(view.zoom, 13.7) : 13.7} focus={view} sites={sites} inset={{ bottom: 0.42, left: 0.3 }} className="h-full w-full" label="3D map of internet providers on Syltech, their towers and how far they reach" />
       </NearViewport>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-page from-35% via-page/80 to-transparent pb-8 pt-24 sm:pb-12">
         <div className="pointer-events-auto mx-auto max-w-6xl px-4">

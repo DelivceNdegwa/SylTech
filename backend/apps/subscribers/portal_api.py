@@ -147,6 +147,43 @@ def near(request, lat: float, lng: float):
     return HttpResponse(body, content_type="application/json", headers={"Cache-Control": "no-store"})
 
 
+@router.get("/places", auth=None)
+def public_places(request, q: str = ""):
+    """Place search for the public site ('Kawangware', 'Chiefs Road'): Kenya only, cached a day, rate-limited."""
+    from apps.geo.api import places_for
+
+    if len(q.strip()) < 2:
+        return []
+    check_rate_limit("portal-places", client_ip(request), limit=40, window_seconds=60)
+    try:
+        return [{"name": p["name"], "detail": p["detail"], "lat": p["latitude"], "lng": p["longitude"]}
+                for p in places_for(q)]
+    except ApiError:
+        return []  # the page still has its built-in list of areas
+
+
+@router.get("/coverage", auth=None)
+def coverage(request):
+    """Every listed provider's router sites, for the public map's first view (it fits itself to them).
+    One cached answer for everyone; cleared whenever routers or payment settings change (forget_near)."""
+    from apps.routers.models import Router
+
+    from .listing import listable
+
+    key = f"portal:coverage:{near_version()}"
+    body = cache.get(key)
+    if body is None:
+        rows = list(Router.objects.filter(isp__status=ISP.Status.ACTIVE, enabled=True, latitude__isnull=False)
+                    .values("isp_id", "isp__name", "isp__slug", "latitude", "longitude", "site", "reach_km",
+                            "status")[:3000])
+        ok = listable({r["isp_id"] for r in rows})
+        body = orjson.dumps([{"isp": r["isp__name"], "slug": r["isp__slug"], "lat": float(r["latitude"]),
+                              "lng": float(r["longitude"]), "area": r["site"], "reach_km": float(r["reach_km"]),
+                              "online": r["status"] == Router.Status.ONLINE} for r in rows if r["isp_id"] in ok])
+        cache.set(key, body, 300)
+    return HttpResponse(body, content_type="application/json", headers={"Cache-Control": "public, max-age=60"})
+
+
 @router.get("/{slug}", auth=None)
 def portal(request, slug: str):
     """What the portal shows. Served from cache as ready-made JSON bytes."""

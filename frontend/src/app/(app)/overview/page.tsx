@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { FleetPanel } from "@/components/fleet-panel";
+import { ListingStatus } from "@/components/listing-status";
 import { DownNow } from "@/components/reliability";
 import type { Incident } from "@/lib/analytics";
 import { RouterScene } from "@/components/three/router-scene";
@@ -70,6 +71,7 @@ function Overview() {
   return (
     <div className="flex flex-col gap-1.5">
       <DownNow items={downNow} />
+      <ListingStatus />
       {/* status bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 pb-3">
         <h1 className="font-mono text-[0.95rem] font-medium tracking-tight text-ink">

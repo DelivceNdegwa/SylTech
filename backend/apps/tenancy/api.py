@@ -275,6 +275,14 @@ def _isp_access(role: str) -> dict:
     return {k: "write" for k in roles.ISP_SECTIONS} if role == roles.OWNER else roles.access(roles.ISP_SECTIONS, role)
 
 
+@isp_router.get("/listing")
+def listing_status(request):
+    """'Can customers find you?': each condition for appearing in Syltech's public search, and whether it's met."""
+    from apps.subscribers import listing
+
+    return listing.status(get_tenant(request).isp)
+
+
 @isp_router.get("/current", response=CurrentISPOut)
 def current_isp(request):
     return _current_out(get_tenant(request))

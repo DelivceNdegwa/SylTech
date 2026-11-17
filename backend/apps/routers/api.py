@@ -25,6 +25,7 @@ class RouterIn(Schema):
     site: str = Field(default="", max_length=120)
     latitude: float | None = Field(default=None, ge=-5.5, le=5.5)
     longitude: float | None = Field(default=None, ge=33.5, le=42.5)
+    reach_km: float | None = Field(default=None, ge=0.2, le=30)
     mode: Router.Mode = Router.Mode.BOTH
     connection: Router.Connection = Router.Connection.VPN
     # Direct (development) only
@@ -160,11 +161,11 @@ def routers_map(request, q: Query[MapQ]):
     """Your routers and located customers on a map: counties, then wards inside one, then the exact pins."""
     from apps.subscribers.models import Subscriber
 
-    from .platform_api import area_map
+    from .platform_api import area_map, cached_map
 
     ctx = get_tenant(request)
-    return area_map(Router.objects.filter(isp=ctx.isp), q.county,
-                    customers=Subscriber.objects.filter(isp=ctx.isp))
+    return cached_map(f"isp:{ctx.isp.pk}:{q.county}", lambda: area_map(
+        Router.objects.filter(isp=ctx.isp), q.county, customers=Subscriber.objects.filter(isp=ctx.isp)))
 
 
 @router.post("", response={201: RouterDetailOut})
@@ -176,7 +177,11 @@ def create_router(request, data: RouterIn):
                                  api_password=data.api_password, request=request)
     if data.latitude is not None and data.longitude is not None:
         obj.latitude, obj.longitude = round(data.latitude, 5), round(data.longitude, 5)
-        obj.save(update_fields=["latitude", "longitude", *places.fill(obj)])
+        fields = ["latitude", "longitude", *places.fill(obj)]
+        if data.reach_km is not None:
+            obj.reach_km = round(data.reach_km, 1)
+            fields.append("reach_km")
+        obj.save(update_fields=fields)
     return 201, _detail(obj)
 
 

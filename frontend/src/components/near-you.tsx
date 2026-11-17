@@ -47,6 +47,27 @@ export function sitesOf(isps: NearIsp[]): Site[] {
   })));
 }
 
+type Coverage = { isp: string; slug: string; lat: number; lng: number; area: string; reach_km: number; online: boolean };
+type PlaceHit = { name: string; detail: string; lat: number; lng: number };
+
+/** Every listed provider's sites, for the first view (one cached answer for everyone). */
+export async function coverage(): Promise<Coverage[]> {
+  const r = await fetch("/api/v1/portal/coverage");
+  return r.ok ? r.json() : [];
+}
+
+/** Where the map should open so all of these show: one area close up, providers across the country from afar. */
+export function viewOf(points: { lat: number; lng: number; reach_km?: number }[]): { center: LngLat; zoom: number } | null {
+  if (!points.length) return null;
+  const pad = (p: { reach_km?: number }) => (p.reach_km ?? 1) / 111;
+  const lats = points.flatMap((p) => [p.lat - pad(p), p.lat + pad(p)]);
+  const lngs = points.flatMap((p) => [p.lng - pad(p), p.lng + pad(p)]);
+  const [y0, y1, x0, x1] = [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)];
+  const span = Math.max(y1 - y0, (x1 - x0) * Math.cos(((y0 + y1) / 2) * Math.PI / 180), 0.01);
+  const zoom = Math.max(6, Math.min(13.4, Math.log2(180 / span) - 0.6));
+  return { center: [(x0 + x1) / 2, (y0 + y1) / 2], zoom };
+}
+
 export async function nearby(lat: number, lng: number): Promise<NearIsp[]> {
   const r = await fetch(`/api/v1/portal/near?lat=${lat.toFixed(2)}&lng=${lng.toFixed(2)}`);
   if (!r.ok) throw new Error("search");
@@ -96,9 +117,27 @@ export function Near({ handle, title = "Internet near you.", headingLevel = 2 }:
   }, [search]);
   useEffect(() => { if (handle) handle.current = { locate }; }, [handle, locate]);
 
-  const matches = query.trim().length >= 2 ? PLACES.filter(([n]) => n.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 6) : [];
-  const sites = useMemo(() => sitesOf(isps ?? []), [isps]);
-  const focus = useMemo(() => (you ? { center: you, zoom: 13.4 } : null), [you]);
+  // Typed places: the built-in list answers at once, then real places anywhere in Kenya ("Kawangware", "Chiefs Road")
+  const [found, setFound] = useState<PlaceHit[]>([]);
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 3) { setFound([]); return; }
+    let alive = true;
+    const t = setTimeout(() => {
+      fetch(`/api/v1/portal/places?q=${encodeURIComponent(q)}`).then((r) => (r.ok ? r.json() : [])).then((x: PlaceHit[]) => alive && setFound(x)).catch(() => {});
+    }, 350);
+    return () => { alive = false; clearTimeout(t); };
+  }, [query]);
+  const quick = query.trim().length >= 2 ? PLACES.filter(([n]) => n.toLowerCase().includes(query.trim().toLowerCase())).slice(0, 4) : [];
+  const matches: PlaceHit[] = [...quick.map(([name, lat, lng]) => ({ name, detail: "", lat, lng })),
+    ...found.filter((f) => !quick.some(([n]) => n.toLowerCase() === f.name.toLowerCase()))].slice(0, 7);
+
+  // Before anyone searches: every provider's coverage, and a view that fits them
+  const [cov, setCov] = useState<Coverage[]>([]);
+  useEffect(() => { void coverage().then(setCov).catch(() => {}); }, []);
+  const overview = useMemo(() => viewOf(cov), [cov]);
+  const sites = useMemo(() => (isps ? sitesOf(isps) : cov.map((c, k) => ({ id: `${c.slug}-${k}`, lat: c.lat, lng: c.lng, reachKm: c.reach_km, label: c.isp, sub: c.area }))), [isps, cov]);
+  const focus = useMemo(() => (you ? { center: you, zoom: 13.4 } : overview), [you, overview]);
 
   return (
     <section id="near" className="scroll-mt-16">
@@ -117,8 +156,9 @@ export function Near({ handle, title = "Internet near you.", headingLevel = 2 }:
               className="h-12 w-full rounded-xl border border-line-strong bg-surface pl-10 pr-3 text-ink placeholder:text-muted focus:border-violet focus:outline-none focus:ring-3 focus:ring-violet/20" />
             {matches.length > 0 && (
               <ul className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-line bg-surface shadow-[0_16px_32px_-16px_rgb(30_26_43/0.35)]">
-                {matches.map(([n, lat, lng]) => (
-                  <li key={n}><button onClick={() => { setQuery(""); search(lat, lng, n); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-ink hover:bg-clay"><MapPin size={15} className="text-violet" />{n}</button></li>
+                {matches.map((m) => (
+                  <li key={`${m.name}-${m.lat}`}><button onClick={() => { setQuery(""); search(m.lat, m.lng, m.name); }} className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-ink hover:bg-clay">
+                    <MapPin size={15} className="shrink-0 text-violet" /><span className="min-w-0"><span className="block truncate">{m.name}</span>{m.detail && <span className="block truncate text-xs text-muted">{m.detail}</span>}</span></button></li>
                 ))}
               </ul>
             )}
@@ -129,7 +169,7 @@ export function Near({ handle, title = "Internet near you.", headingLevel = 2 }:
 
         <div className="mt-8 grid gap-4 lg:grid-cols-[1.35fr_1fr]">
           <NearViewport className="h-[420px] overflow-hidden rounded-2xl shadow-[0_16px_40px_-20px_rgb(30_26_43/0.4)] lg:h-[520px]">
-            <RegionMap center={you ?? HOME_AREA} zoom={you ? 13.4 : 12} sites={sites} you={you} focus={focus} spin={!you}
+            <RegionMap center={you ?? overview?.center ?? HOME_AREA} zoom={you ? 13.4 : overview?.zoom ?? 12} sites={sites} you={you} focus={focus} spin={!you}
               onSiteClick={(s) => setFocusSlug(s.id.replace(/-\d+$/, ""))} className="h-full w-full" label="Map of internet providers near you" />
           </NearViewport>
           <div className="flex flex-col gap-2" aria-live="polite">
@@ -137,6 +177,7 @@ export function Near({ handle, title = "Internet near you.", headingLevel = 2 }:
               <div className="rounded-2xl border border-dashed border-line-strong px-6 py-10 text-center text-ink-2">
                 <MapPin className="mx-auto text-violet" />
                 <p className="mt-3">Share your location or pick your area to see who covers it.</p>
+                {cov.length > 0 && <p className="mt-1 text-sm text-muted">The map shows every provider&rsquo;s Wi-Fi on Syltech: {new Set(cov.map((c) => c.slug)).size} provider{new Set(cov.map((c) => c.slug)).size === 1 ? "" : "s"}, {cov.length} site{cov.length === 1 ? "" : "s"}.</p>}
               </div>
             ) : isps.length === 0 ? (
               <div className="rounded-2xl bg-surface px-6 py-8">

@@ -93,6 +93,7 @@ export function LocationPicker({ value, onChange, canEdit = true, areaLabel = "P
         m.addLayer({ id: "reach-fill", type: "fill", source: "reach", paint: { "fill-color": "#0e9f9a", "fill-opacity": 0.12 } });
         m.addLayer({ id: "reach-edge", type: "line", source: "reach", paint: { "line-color": "#0e9f9a", "line-width": 1.5, "line-dasharray": [2, 2] } });
         draw(m);
+        fitReach(m, false);
       });
       if (canEdit) m.on("click", (e: { lngLat: { lng: number; lat: number } }) => void setPin([e.lngLat.lng, e.lngLat.lat]));
     })();
@@ -115,6 +116,19 @@ export function LocationPicker({ value, onChange, canEdit = true, areaLabel = "P
   useEffect(() => { if (map.current?.isStyleLoaded()) draw(map.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value.lat, value.lng, value.reachKm]);
+
+  // Editing the reach: zoom so the whole circle is in view (a 2 km reach is wider than a street-level view).
+  function fitReach(m: MlMap, animate: boolean) {
+    if (!reach || !point || !value.reachKm) return;
+    const dLat = value.reachKm / 111, dLng = value.reachKm / (111 * Math.cos((point[1] * Math.PI) / 180));
+    m.fitBounds([[point[0] - dLng, point[1] - dLat], [point[0] + dLng, point[1] + dLat]], { padding: 28, duration: animate ? 350 : 0, maxZoom: 16 });
+  }
+  useEffect(() => {
+    const m = map.current; if (!m) return;
+    const t = setTimeout(() => fitReach(m, true), 150);  // after the slider settles
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value.reachKm]);
 
   // a plain box, not a <form>: the picker sits inside other forms (adding a router)
   function goCoords() {

@@ -18,7 +18,17 @@ import { onThemeChange, themeColors } from "@/lib/places";
  * all drawn in the dashboard's colours so it fits every theme.
  */
 export type AreaRow = { name: string; routers: number; online: number; down: number; setup: number; isps: number; customers: number };
-export type Pin = { id: string; name: string; site: string; ward: string; state: "online" | "down" | "setup" | "off"; latitude: number; longitude: number; isp?: string };
+export type Pin = { id: string; name: string; site: string; ward: string; state: "online" | "down" | "setup" | "off"; latitude: number; longitude: number; reach_km: number; isp?: string };
+
+/** A router's reach as a circle (64 points), for the coverage layer. */
+function reachCircle(p: Pin): GeoJSON.Feature {
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * 2 * Math.PI;
+    pts.push([p.longitude + (p.reach_km / (111 * Math.cos((p.latitude * Math.PI) / 180))) * Math.cos(a), p.latitude + (p.reach_km / 111) * Math.sin(a)]);
+  }
+  return { type: "Feature", properties: { state: p.state }, geometry: { type: "Polygon", coordinates: [pts] } };
+}
 type Home = { id: string; name: string; ward: string; latitude: number; longitude: number };
 export type MapData = { level: "county" | "ward"; county: string; areas: AreaRow[]; routers: Pin[]; customers: Home[]; unlocated_routers: number };
 
@@ -59,6 +69,8 @@ export function AreaMap({ endpoint, county, ward, onCounty, onWard, routerHref, 
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<MlMap | null>(null);
   const popup = useRef<Popup | null>(null);
+  const fitted = useRef(false);  // the first view was fitted to the pins
+  const wasCounty = useRef("");  // so "Kenya" in the breadcrumb zooms out, but loading the outlines doesn't
   const [ready, setReady] = useState(false);
   const [data, setData] = useState<MapData | null>(null);
   const [counties, setCounties] = useState<GeoJSON.FeatureCollection | null>(null);
@@ -100,6 +112,7 @@ export function AreaMap({ endpoint, county, ward, onCounty, onWard, routerHref, 
             areas: { type: "geojson", data: EMPTY, promoteId: "name" },
             labels: { type: "geojson", data: EMPTY },
             routers: { type: "geojson", data: EMPTY },
+            reach: { type: "geojson", data: EMPTY },
             homes: { type: "geojson", data: EMPTY },
           },
           layers: [
@@ -122,6 +135,11 @@ export function AreaMap({ endpoint, county, ward, onCounty, onWard, routerHref, 
             { id: "area-label", type: "symbol", source: "labels", maxzoom: 12,
               layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 11.5, "text-allow-overlap": false },
               paint: { "text-color": C.ink2, "text-halo-color": C.surface2, "text-halo-width": 1.4 } },
+            // how far each router's signal reaches (set on the router): shown once you're inside a county
+            { id: "reach-fill", type: "fill", source: "reach", minzoom: 8, paint: {
+              "fill-color": ["match", ["get", "state"], "down", C.red, C.accent], "fill-opacity": 0.1 } },
+            { id: "reach-edge", type: "line", source: "reach", minzoom: 8, paint: {
+              "line-color": ["match", ["get", "state"], "down", C.red, C.accent], "line-width": 1, "line-dasharray": [2, 2], "line-opacity": 0.7 } },
             { id: "homes", type: "circle", source: "homes", minzoom: 9, paint: {
               "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 1.6, 15, 4], "circle-color": C.home,
               "circle-opacity": 0.85, "circle-stroke-width": 0.6, "circle-stroke-color": C.surface } },
@@ -196,7 +214,8 @@ export function AreaMap({ endpoint, county, ward, onCounty, onWard, routerHref, 
     if (county && counties) {
       const f = counties.features.find((x) => x.properties?.name === county);
       if (f) m.fitBounds(boundsOf(f.geometry), { padding: 24, duration: 700 });
-    } else m.fitBounds(KENYA, { padding: 16, duration: 700 });
+    } else if (wasCounty.current || !fitted.current) m.fitBounds(KENYA, { padding: 16, duration: 700 });
+    wasCounty.current = county;
   }, [ready, shapes, county, counties]);
 
   // totals + pins
@@ -207,8 +226,22 @@ export function AreaMap({ endpoint, county, ward, onCounty, onWard, routerHref, 
     const pts = <T extends { latitude: number; longitude: number }>(rows: T[]): GeoJSON.FeatureCollection => ({
       type: "FeatureCollection", features: rows.map((r) => ({ type: "Feature", properties: r, geometry: { type: "Point", coordinates: [r.longitude, r.latitude] } })) });
     (m.getSource("routers") as GeoJSONSource).setData(pts(data.routers));
+    (m.getSource("reach") as GeoJSONSource).setData({ type: "FeatureCollection",
+      features: data.routers.filter((r) => r.state !== "off" && r.reach_km > 0).map(reachCircle) });
     (m.getSource("homes") as GeoJSONSource).setData(pts(data.customers));
   }, [ready, data, shapes, ward]);
+
+  // First view: fitted to the routers (and pinned customers), not the whole of Kenya. Spread over many counties
+  // it stays wide; one area or one router opens close up. Only once, so it never fights the person's own zooming.
+  useEffect(() => {
+    const m = map.current; if (!ready || !m || !data || county || fitted.current) return;
+    const pts = [...data.routers.map((r) => [r.longitude, r.latitude, r.reach_km] as const), ...data.customers.map((c) => [c.longitude, c.latitude, 0.3] as const)];
+    if (!pts.length) return;
+    fitted.current = true;
+    const pad = (km: number) => km / 111;
+    const xs = pts.flatMap(([x, , k]) => [x - pad(k), x + pad(k)]), ys = pts.flatMap(([, y, k]) => [y - pad(k), y + pad(k)]);
+    m.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 40, maxZoom: 14, duration: 0 });
+  }, [ready, data, county]);
 
   // zoom to a picked ward
   useEffect(() => {
@@ -234,6 +267,7 @@ export function AreaMap({ endpoint, county, ward, onCounty, onWard, routerHref, 
           <li className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-led-red" />Down</li>
           <li className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-led-amber" />Not connected</li>
           {showCustomers && <li className="flex items-center gap-1.5"><span className="size-2 rounded-full bg-[#5aa9e6]" />Customers</li>}
+          {county && <li className="flex items-center gap-1.5"><span className="size-3 rounded-full border border-dashed border-[#0e9f9a] bg-[#0e9f9a]/15" />Reach</li>}
         </ul>
       </div>
       <div className="grid lg:grid-cols-[minmax(0,1fr)_280px]">

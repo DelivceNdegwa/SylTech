@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, Check, Copy, KeyRound, Power, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Copy, KeyRound, Pencil, Power, RefreshCw, Trash2 } from "lucide-react";
 
+import { EditRouter } from "@/components/edit-router";
 import { NotConnecting } from "@/components/not-connecting";
 import { Sparkline } from "@/components/sparkline";
 import { LocationEditor } from "@/components/location-editor";
@@ -373,6 +374,9 @@ function Actions({ r, onChange }: { r: RouterDetail; onChange: (next?: RouterDet
   const [confirm, setConfirm] = useState<"rotate" | "delete" | "disable" | null>(null);
   const [err, setErr] = useState("");
   const canAdmin = isp && ["owner", "admin"].includes(isp.role);
+  const canEdit = isp?.access?.routers === "write";
+  // ?edit=1 (the Edit link in the routers table) opens the drawer straight away
+  const [editing, setEditing] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("edit") === "1");
 
   async function run(kind: string, fn: () => Promise<void>) {
     setBusy(kind);
@@ -429,6 +433,10 @@ function Actions({ r, onChange }: { r: RouterDetail; onChange: (next?: RouterDet
   return (
     <div className="flex flex-wrap items-center gap-2">
       {err && <span className="text-sm text-led-red">{err}</span>}
+      {canEdit && (
+        <Button className="h-9" data-tour="router-edit" onClick={() => setEditing(true)}><Pencil size={15} /> Edit</Button>
+      )}
+      {editing && <EditRouter r={r} onClose={() => setEditing(false)} onSaved={(next) => onChange(next)} />}
       <Button variant="secondary" className="h-9" loading={busy === "check"}
         onClick={() => run("check", async () => { await api(`/routers/${r.id}/check`, { method: "POST" }); setTimeout(() => onChange(), 2500); })}>
         <RefreshCw size={15} /> Check now

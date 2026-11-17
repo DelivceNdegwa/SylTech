@@ -1,7 +1,8 @@
 """Which ISPs the public provider search may show.
 
 An ISP is listed only when a customer who finds it can actually buy: it is active, has at least one router
-switched on, and has a payment method set up (in production that must be a live account, not sandbox).
+switched on, and has a payment method set up. While Syltech's payments for that gateway are in test mode (staging,
+pilots: prompts charge KES 1) a sandbox account counts; in live mode only a production account does.
 ISPs whose routers are all down right now are hidden unless Platform → Site content says otherwise.
 
 Bounded: a fixed number of queries for any number of candidate ISPs.
@@ -43,13 +44,40 @@ def listable(isp_ids) -> set:
     if not ids:
         return set()
     gateway = dict(PaymentProfile.objects.filter(isp_id__in=ids).values_list("isp_id", "gateway"))
-    live_only = not settings.DEBUG  # development lists sandbox (demo) accounts too
+    from apps.security import mode
+
     ok = set()
     for model, name in ((MpesaConfig, "mpesa"), (KopoKopoConfig, "kopokopo")):
         qs = model.objects.filter(isp_id__in=ids)
-        if live_only:
+        if not settings.DEBUG and not mode.is_test(name):  # live payments need a live account
             qs = qs.filter(environment="production")
         for cfg in qs:
             if gateway.get(cfg.isp_id, "mpesa") == name and cfg.ready:
                 ok.add(cfg.isp_id)
     return ok
+
+
+def status(isp) -> dict:
+    """Why an ISP is or isn't shown to customers (the dashboard's 'Can customers find you?')."""
+    from apps.payments.models import KopoKopoConfig, MpesaConfig, PaymentProfile
+    from apps.routers.models import Router
+    from apps.security import mode
+
+    routers = Router.objects.filter(isp=isp, enabled=True)
+    gateway = PaymentProfile.objects.filter(isp=isp).values_list("gateway", flat=True).first() or "mpesa"
+    cfg = (MpesaConfig if gateway == "mpesa" else KopoKopoConfig).objects.filter(isp=isp).first()
+    live_needed = not settings.DEBUG and not mode.is_test(gateway)
+    checks = [
+        {"key": "active", "ok": isp.status == isp.Status.ACTIVE, "label": "Your Syltech account is active",
+         "href": "/settings/billing"},
+        {"key": "router", "ok": routers.exists(), "label": "At least one router is switched on", "href": "/routers"},
+        {"key": "pin", "ok": routers.filter(latitude__isnull=False).exists(),
+         "label": "A router has its location pinned (customers search by where they are)", "href": "/routers"},
+        {"key": "payments", "ok": bool(cfg and cfg.ready and (not live_needed or cfg.environment == "production")),
+         "label": "Payments are connected" + (" with a live (production) account" if live_needed else ""),
+         "href": "/settings/payments"},
+    ]
+    if not show_unhealthy():
+        checks.append({"key": "online", "ok": routers.filter(status=Router.Status.ONLINE).exists(),
+                       "label": "At least one router is online right now", "href": "/routers"})
+    return {"listed": all(c["ok"] for c in checks), "checks": checks, "portal": f"/portal/{isp.slug}"}

@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useState } from "react";
-import { Plus, Router as RouterIcon } from "lucide-react";
+import { Pencil, Plus, Router as RouterIcon } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
 import { FleetPanel } from "@/components/fleet-panel";
@@ -21,6 +21,7 @@ export default function RoutersPage() {
   const [county, setCounty] = useState("");
   const [ward, setWard] = useState("");
   const { isp } = useSession();
+  const canEditRouters = isp?.access?.routers === "write";
   const { data, error } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000, [], "routers");
   const limit = isp?.usage.routers.limit ?? null;
   const used = data?.total ?? isp?.usage.routers.used ?? 0;
@@ -88,6 +89,7 @@ export default function RoutersPage() {
                     <th scope="col" className="px-5 py-3 font-medium">New errors</th>
                     <th scope="col" className="px-5 py-3 font-medium">CPU</th>
                     <th scope="col" className="px-5 py-3 font-medium">Last seen</th>
+                    {canEditRouters && <th scope="col" className="px-5 py-3"><span className="sr-only">Actions</span></th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -124,6 +126,13 @@ export default function RoutersPage() {
                         {r.cpu_load === null ? <span className="text-muted">–</span> : <CpuBar value={r.cpu_load} />}
                       </td>
                       <td className="px-5 py-3.5 text-ink-2">{timeAgo(r.last_seen_at)}</td>
+                      {canEditRouters && (
+                        <td className="px-5 py-3.5 text-right">
+                          <Link href={`/routers/${r.id}?edit=1`} className="inline-flex items-center gap-1.5 rounded-md border border-line-strong px-2.5 py-1 text-sm text-ink-2 hover:border-ink-2 hover:text-ink">
+                            <Pencil size={14} aria-hidden /> Edit<span className="sr-only"> {r.name}</span>
+                          </Link>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

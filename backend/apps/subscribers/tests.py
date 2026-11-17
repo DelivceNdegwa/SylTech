@@ -406,8 +406,16 @@ def test_public_search_lists_only_isps_customers_can_buy_from(client, setup, set
     _, isp, r, *_ = setup
     cache.clear()
     can_take_payments(isp, "sandbox")
+    from apps.security import mode
+    from apps.security.models import SecuritySettings
+
     settings.DEBUG = False
-    assert listable([isp.pk]) == set()  # live sites need a live payment account
+    SecuritySettings.objects.update_or_create(pk=1, defaults={"mode_mpesa": "live"})
+    mode.forget()
+    assert listable([isp.pk]) == set()  # live payments need a live payment account
+    SecuritySettings.objects.filter(pk=1).update(mode_mpesa="dev")
+    mode.forget()
+    assert listable([isp.pk]) == {isp.pk}  # test mode (staging, pilots): a sandbox account is enough
     settings.DEBUG = True
     assert listable([isp.pk]) == {isp.pk}  # development lists sandbox accounts
     Router.objects.filter(pk=r.pk).update(status="offline")
@@ -468,3 +476,35 @@ def test_a_customer_can_have_several_services(client, setup):
     call(client, "post", f"/subscribers/{second.json()['id']}/separate", user)
     last = call(client, "get", f"/subscribers/{first['id']}", user).json()
     assert last["services"] == 1 and last["account"] is None
+
+
+@pytest.mark.django_db
+def test_isp_sees_why_it_is_not_listed_and_public_coverage_updates_at_once(client, setup):
+    user, isp, r, home, hour = setup
+    st = call(client, "get", "/isp/listing", user).json()
+    assert st["listed"] is False
+    missing = {c["key"] for c in st["checks"] if not c["ok"]}
+    assert {"pin", "payments"} <= missing
+    assert client.get("/api/v1/portal/coverage").json() == []
+    can_take_payments(isp)
+    call(client, "patch", f"/routers/{r.pk}", user, {"latitude": -1.2888, "longitude": 36.7468})
+    assert call(client, "get", "/isp/listing", user).json()["listed"] is True
+    cov = client.get("/api/v1/portal/coverage").json()  # the router move cleared the cached answer
+    assert len(cov) == 1 and cov[0]["slug"] == isp.slug and cov[0]["lat"] == -1.2888
+
+
+@pytest.mark.django_db
+def test_public_place_search_is_kenya_only_and_quiet_when_photon_is_down(client):
+    from unittest import mock
+
+    import httpx
+
+    feats = [{"properties": {"name": "Kawangware", "type": "district", "city": "Nairobi", "countrycode": "KE"},
+              "geometry": {"coordinates": [36.7468, -1.2888]}}]
+    resp = mock.Mock(**{"json.return_value": {"features": feats}, "raise_for_status.return_value": None})
+    with mock.patch("apps.geo.api.httpx.get", return_value=resp):
+        got = client.get("/api/v1/portal/places?q=kawangware").json()
+    assert got[0]["name"] == "Kawangware" and got[0]["lat"] == -1.2888
+    with mock.patch("apps.geo.api.httpx.get", side_effect=httpx.ConnectError("down")):
+        assert client.get("/api/v1/portal/places?q=chiefs road").json() == []
+    assert client.get("/api/v1/portal/places?q=k").json() == []

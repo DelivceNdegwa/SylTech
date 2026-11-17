@@ -74,7 +74,12 @@ def _limit(request) -> None:
 @router.get("/search", response=list[PlaceOut])
 def search(request, params: Query[SearchQuery]):
     _limit(request)
-    q = " ".join(params.q.split())
+    return places_for(params.q)
+
+
+def places_for(text: str) -> list[dict]:
+    """Places in Kenya matching `text`, cached a day (shared by the dashboard and the public site)."""
+    q = " ".join(text.split())[:80]
     key = "geo:s:" + hashlib.sha1(q.lower().encode()).hexdigest()
     hit = cache.get(key)
     if hit is not None:

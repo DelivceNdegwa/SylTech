@@ -41,6 +41,13 @@ def active_config(isp=None):
     return cfg if cfg is not None and cfg.ready else None
 
 
+def _forget_public() -> None:
+    """Payments decide whether an ISP appears in the public search: drop the cached answers."""
+    from apps.subscribers.portal_api import forget_near
+
+    forget_near()
+
+
 def save_config(*, isp, data: dict, secrets: dict, request=None, gateway: str = Gateway.MPESA):
     """Create or update a gateway's settings. `secrets` holds only the secrets being set or replaced;
     the others keep their stored (encrypted) value. Secret values are never logged or audited."""
@@ -67,6 +74,7 @@ def save_config(*, isp, data: dict, secrets: dict, request=None, gateway: str = 
             cfg.last_test_at, cfg.last_test_ok, cfg.last_test_message = None, None, ""
         cfg.save()
         safe = {k: v for k, v in data.items()}
+        _forget_public()
         audit.record(f"{gateway}.settings_saved", request=request, isp=isp, target=cfg,
                      payload={**safe, "secrets_changed": sorted(secrets)})
     vault.forget(cfg)

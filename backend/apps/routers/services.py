@@ -97,6 +97,9 @@ def delete_router(router: Router, request=None) -> None:
     audit.record("router.deleted", request=request, isp=router.isp, target=router,
                  payload={"name": router.name})
     router.delete()
+    from apps.subscribers.portal_api import forget_near
+
+    transaction.on_commit(forget_near)
     if key:
         transaction.on_commit(lambda: tasks.remove_peer.delay(key))
 
@@ -121,6 +124,10 @@ def set_status(router: Router, status: str, message: str = "", **fields) -> None
         incidents.opened(router, cause="error" if status == Router.Status.ERROR else "offline")
     elif changed and status == Router.Status.ONLINE:
         incidents.closed(router)
+    if changed:  # coming up or going down changes the maps and the public search: drop their cached answers
+        from apps.subscribers.portal_api import forget_near
+
+        transaction.on_commit(forget_near)
 
 
 def set_enabled(router: Router, enabled: bool, request=None) -> Router:

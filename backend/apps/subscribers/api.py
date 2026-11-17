@@ -383,6 +383,9 @@ def set_location(request, sub_id: UUID, data: LocationIn):
         sub.location = data.location.strip()
         fields.append("location")
     Subscriber.objects.filter(pk=sub.pk).update(**{f: getattr(sub, f) for f in fields})
+    from .portal_api import forget_near
+
+    forget_near()  # the ISP's map shows pinned customers
     audit.record("subscriber.located", request=request, isp=ctx.isp, target=sub,
                  payload={"moved": bool(before[0]), "place": sub.location, "ward": sub.ward, "county": sub.county})
     return _detail(_get(ctx, sub.pk))

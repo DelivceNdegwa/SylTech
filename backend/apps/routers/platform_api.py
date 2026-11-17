@@ -76,7 +76,22 @@ class MapQ(Schema):
 @router.get("/map")
 def network_map(request, q: Query[MapQ]):
     """For the map: per-county (or, inside a county, per-ward) totals, and each located router as a pin."""
-    return area_map(Router.objects.exclude(connection=Router.Connection.DEMO), q.county, with_isp=True)
+    return cached_map(f"platform:{q.county}",
+                      lambda: area_map(Router.objects.exclude(connection=Router.Connection.DEMO), q.county,
+                                       with_isp=True))
+
+
+def cached_map(scope: str, build) -> dict:
+    """Map answers come from Redis (30 s). Adding, moving, removing a router or a status change clears them
+    at once (routers.services -> forget_near bumps the version in the key)."""
+    from apps.subscribers.portal_api import near_version
+
+    key = f"map:{near_version()}:{scope}"
+    data = cache.get(key)
+    if data is None:
+        data = build()
+        cache.set(key, data, 30)
+    return data
 
 
 def area_map(routers, county: str = "", *, with_isp: bool = False, customers=None) -> dict:
@@ -95,12 +110,12 @@ def area_map(routers, county: str = "", *, with_isp: bool = False, customers=Non
         for row in c_scoped.exclude(**{level: ""}).values(level).annotate(n=Count("id")):
             areas.setdefault(row[level], {"name": row[level], "routers": 0, "online": 0, "down": 0, "setup": 0,
                                           "isps": 0, "customers": 0})["customers"] = row["n"]
-    fields = ["id", "name", "site", "county", "ward", "status", "enabled", "latitude", "longitude"]
+    fields = ["id", "name", "site", "county", "ward", "status", "enabled", "latitude", "longitude", "reach_km"]
     if with_isp:
         fields += ["isp__name"]
     pins = []
     for r in scoped.filter(latitude__isnull=False).values(*fields)[:5000]:
-        r["latitude"], r["longitude"] = float(r["latitude"]), float(r["longitude"])
+        r["latitude"], r["longitude"], r["reach_km"] = float(r["latitude"]), float(r["longitude"]), float(r["reach_km"])
         r["state"] = ("off" if not r.pop("enabled") else "online" if r["status"] == Router.Status.ONLINE
                       else "down" if r["status"] in DOWN else "setup")
         if with_isp:
