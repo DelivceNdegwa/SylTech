@@ -48,11 +48,15 @@ export default function StaffPage() {
                   <span className="text-xs text-ink-2">
                     {!s.is_active ? <Led color="off">No access</Led> : s.joined ? <Led color="green">{s.last_login ? `Last in ${relative(s.last_login)}` : "Joined"}</Led> : <Led color="amber">Invited</Led>}
                   </span>
-                  <select aria-label={`Role for ${s.full_name}`} value={s.role} disabled={busy === s.id || !s.is_active}
-                    onChange={(e) => act(s, () => api(`/platform/staff/${s.id}`, { method: "PATCH", body: { role: e.target.value } }))}
-                    className="h-9 w-44 rounded-md border border-line-strong bg-page px-2 text-sm text-ink">
-                    {PLATFORM_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                  </select>
+                  {me ? (
+                    <span className="w-44 text-sm text-ink-2" title="Nobody can change their own role">{s.role_label}</span>
+                  ) : (
+                    <select aria-label={`Role for ${s.full_name}`} value={s.role} disabled={busy === s.id || !s.is_active}
+                      onChange={(e) => act(s, () => api(`/platform/staff/${s.id}`, { method: "PATCH", body: { role: e.target.value } }))}
+                      className="h-9 w-44 rounded-md border border-line-strong bg-page px-2 text-sm text-ink">
+                      {PLATFORM_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                    </select>
+                  )}
                   <span className="flex gap-1">
                     {s.is_active && (
                       <Button variant="ghost" className="h-8 px-2.5 text-sm" loading={busy === s.id}

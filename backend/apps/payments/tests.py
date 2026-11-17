@@ -388,3 +388,19 @@ def test_dev_mode_charges_a_token_amount_but_keeps_the_real_one(client, owner, p
     tx2 = services.request_payment(isp=isp, purpose="isp_invoice", phone="254712345678", amount=Decimal("600"),
                                    cfg=cfg)
     assert tx2.charged_amount == Decimal("600") and not tx2.test_mode
+
+
+@pytest.mark.django_db
+def test_isp_gets_its_own_stable_safaricom_addresses(client, free_tier):
+    from apps.payments import services as pay
+    from apps.routers.tests import call, make_isp
+
+    owner, isp = make_isp(free_tier)
+    assert call(client, "get", "/isp/payments/safaricom-urls", owner).status_code == 404  # nothing saved yet
+    pay.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
+                    secrets={"consumer_key": "a", "consumer_secret": "b", "passkey": "c"})
+    first = call(client, "get", "/isp/payments/safaricom-urls", owner).json()
+    assert first["confirmation_url"].endswith("/confirm") and "/api/v1/pay/c2b/" in first["confirmation_url"]
+    assert "mpesa" not in first["confirmation_url"].lower()  # Safaricom rejects callback URLs containing it
+    assert first == call(client, "get", "/isp/payments/safaricom-urls", owner).json()  # stable
+    assert first["shortcode"] == "174379"

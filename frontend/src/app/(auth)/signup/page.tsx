@@ -8,6 +8,7 @@ import { Check, Minus } from "lucide-react";
 import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
 import { Alert, Button, Logo, TextField } from "@/components/ui";
 import { api, ApiError, bandLabel, feeText, money, type Tariff, type Tier } from "@/lib/api";
+import { safeNext } from "@/lib/next";
 
 const FEATURE_LABELS: Record<string, string> = {
   pppoe: "PPPoE subscribers",
@@ -51,7 +52,8 @@ export default function SignupPage() {
         method: "POST",
         body: { ...form, addons: Object.entries(addons).filter(([, on]) => on).map(([k]) => k) },
       });
-      router.replace("/overview");
+      // e.g. they came from a guide's "contact support" link: take them there once the account exists
+      router.replace((safeNext(new URLSearchParams(window.location.search).get("next")) ?? "/overview") as never);
     } catch (err) {
       if (err instanceof ApiError) {
         const fields = err.fieldErrors();

@@ -20,7 +20,7 @@ from apps.core.ratelimit import check_rate_limit
 from apps.security import mode
 
 from . import services
-from .models import Gateway, KopoKopoConfig, MpesaConfig, MpesaTransaction, normalize_phone
+from .models import Gateway, KopoKopoConfig, MpesaConfig, MpesaTransaction, new_callback_token, normalize_phone
 
 isp_router = NinjaRouter(tags=["payments"], auth=jwt_auth)
 platform_router = NinjaRouter(tags=["platform payments"], auth=platform_auth)
@@ -377,6 +377,34 @@ def enable_c2b(request):
     """Settings → Payments: "Accept paybill payments". Registers the paybill with Safaricom."""
     ctx = get_tenant(request, roles=EDIT_ROLES)
     return _out(services.enable_c2b(ctx.isp, request=request), Gateway.MPESA)
+
+
+class SafaricomUrlsOut(Schema):
+    shortcode: str
+    kind: str  # paybill / till
+    confirmation_url: str
+    validation_url: str
+    stk_callback_note: str
+    c2b_registered_at: datetime | None
+    c2b_error: str
+
+
+@isp_router.get("/safaricom-urls", response=SafaricomUrlsOut)
+def safaricom_urls(request):
+    """This ISP's own callback addresses, to paste into the Daraja portal or send to Safaricom (M-Pesa Go-Live /
+    paybill URL registration). Generated once and stable; they only work for this ISP's paybill or till."""
+    ctx = get_tenant(request)
+    cfg = MpesaConfig.objects.filter(isp=ctx.isp).first()
+    if cfg is None:
+        raise NotFound("Save your M-Pesa (Daraja) details first; your addresses are made for that paybill or till.")
+    if not cfg.c2b_token:
+        MpesaConfig.objects.filter(pk=cfg.pk, c2b_token__isnull=True).update(c2b_token=new_callback_token())
+        cfg.refresh_from_db(fields=["c2b_token"])
+    confirm, validate = services.c2b_urls(cfg)
+    return {"shortcode": cfg.party_b or cfg.shortcode, "kind": cfg.kind, "confirmation_url": confirm,
+            "validation_url": validate, "c2b_registered_at": cfg.c2b_registered_at, "c2b_error": cfg.c2b_error,
+            "stk_callback_note": "Nothing to register: Syltech sends a fresh, private callback address with every "
+                                 "payment prompt."}
 
 
 class AssignIn(Schema):

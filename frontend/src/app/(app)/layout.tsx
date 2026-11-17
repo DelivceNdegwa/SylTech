@@ -70,7 +70,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // Platform console and ISP dashboard are separate sessions with separate sign-in pages.
   const scope = usePathname().startsWith("/platform") ? "platform" : "isp";
   const onSignedOut = useCallback(
-    () => router.replace(scope === "platform" ? "/platform/login" : "/login"),
+    // Not signed in (or the session ended): sign in, then come straight back here (e.g. a guide's support link).
+    () => router.replace(scope === "platform" ? "/platform/login"
+      : `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`),
     [router, scope],
   );
   return (

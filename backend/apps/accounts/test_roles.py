@@ -216,3 +216,16 @@ def test_superusers_are_invisible_and_untouchable_from_the_console(client, platf
     assert res.status_code == 400 and res.json()["error"]["code"] == "last_super_admin"
     platform_admin.refresh_from_db()
     assert platform_admin.is_active and platform_admin.is_superuser
+
+
+@pytest.mark.django_db
+def test_nobody_changes_their_own_role(client, platform_admin):
+    boss = staff("super_admin", "boss@syltech.co.ke")
+    staff("super_admin", "other@syltech.co.ke")
+    res = send(client, "patch", f"/platform/staff/{boss.pk}", boss, {"role": "tech"})
+    assert res.status_code == 400 and res.json()["error"]["code"] == "self"
+    client.force_login(platform_admin)  # Django admin: even a superuser can't edit their own access there
+    page = client.get(f"/django-admin/accounts/user/{platform_admin.pk}/change/").content.decode()
+    assert 'name="platform_role"' not in page and 'name="is_superuser"' not in page
+    other = client.get(f"/django-admin/accounts/user/{boss.pk}/change/").content.decode()
+    assert 'name="platform_role"' in other

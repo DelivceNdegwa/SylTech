@@ -15,7 +15,7 @@ class UserAdmin(FastAdmin, BaseUserAdmin):
     fieldsets = (
         (None, {"fields": ("email", "password")}),
         ("Profile", {"fields": ("full_name", "phone", "email_verified_at")}),
-        ("Access", {"fields": ("is_active", "is_staff", "is_superuser", "is_platform_admin",
+        ("Access", {"fields": ("is_active", "is_staff", "is_superuser", "is_platform_admin", "platform_role",
                                "groups", "user_permissions")}),
         ("Dates", {"fields": ("last_login", "date_joined")}),
     )
@@ -23,3 +23,11 @@ class UserAdmin(FastAdmin, BaseUserAdmin):
         (None, {"classes": ("wide",),
                 "fields": ("email", "full_name", "password1", "password2")}),
     )
+
+    # Nobody changes their own role or access, superusers included: someone else has to.
+    SELF_LOCKED = ("is_active", "is_staff", "is_superuser", "is_platform_admin", "platform_role", "groups",
+                   "user_permissions")
+
+    def get_readonly_fields(self, request, obj=None):
+        base = tuple(super().get_readonly_fields(request, obj))
+        return base + self.SELF_LOCKED if obj is not None and obj.pk == request.user.pk else base

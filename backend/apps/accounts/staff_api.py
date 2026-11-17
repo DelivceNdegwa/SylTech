@@ -107,6 +107,8 @@ def update(request, staff_id: UUID, data: StaffPatch):
                 raise ApiError("Keep at least one active super admin.", code="last_super_admin")
         if u.pk == request.auth.pk and data.is_active is False:
             raise ApiError("You can't remove your own access.", code="self")
+        if u.pk == request.auth.pk and data.role is not None and data.role != u.platform_role:
+            raise ApiError("You can't change your own role. Ask another super admin.", code="self")
         changes = {}
         if data.role is not None and data.role != u.platform_role:
             changes["role"] = [u.platform_role, data.role]

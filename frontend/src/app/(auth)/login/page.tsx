@@ -6,6 +6,7 @@ import { Suspense, useState, type FormEvent } from "react";
 
 import { Alert, Button, Logo, TextField } from "@/components/ui";
 import { api, ApiError, type User } from "@/lib/api";
+import { safeNext } from "@/lib/next";
 
 function LoginForm() {
   const router = useRouter();
@@ -22,8 +23,7 @@ function LoginForm() {
     setSubmitting(true);
     try {
       await api<{ user: User }>("/auth/login", { method: "POST", body: { email, password } });
-      const next = params.get("next");
-      router.replace(next && next.startsWith("/") && !next.startsWith("/platform") ? next : "/overview");
+      router.replace((safeNext(params.get("next")) ?? "/overview") as never);
     } catch (err) {
       setPlatformAccount(err instanceof ApiError && err.code === "use_platform_login");
       setError(err instanceof ApiError ? err.message : "Couldn't reach Syltech. Check your connection and try again.");
@@ -49,7 +49,7 @@ function LoginForm() {
       </Button>
       <p className="text-sm text-ink-2">
         New to Syltech?{" "}
-        <Link href="/signup" className="font-medium text-teal underline-offset-4 hover:underline">
+        <Link href={params.get("next") ? `/signup?next=${encodeURIComponent(params.get("next")!)}` : "/signup"} className="font-medium text-teal underline-offset-4 hover:underline">
           Set up your ISP
         </Link>
       </p>

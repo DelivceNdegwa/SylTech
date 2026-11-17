@@ -29,6 +29,9 @@ export default function SyltechSupportPage() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("t")) setOpen(Number(q.get("t")));
+    // ?new=payments (from a guide or a settings page): open a request already filed under that topic
+    const topic = q.get("new");
+    if (topic) setCreating({ title: topic === "payments" ? "Help setting up M-Pesa payments" : "", category: topic, description: "", context: { from: q.get("from") ?? "" } });
     try {
       const pre = sessionStorage.getItem(REPORT_KEY);
       if (pre) { sessionStorage.removeItem(REPORT_KEY); setCreating(JSON.parse(pre)); }
