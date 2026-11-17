@@ -7,6 +7,7 @@ import { Pencil, Plus, Router as RouterIcon } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
 import { FleetPanel } from "@/components/fleet-panel";
+import { useVisibility } from "@/components/listing-status";
 import { Alert, cx, Led, PageHeader, Spinner } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { dur } from "@/lib/analytics";
@@ -22,6 +23,7 @@ export default function RoutersPage() {
   const [ward, setWard] = useState("");
   const { isp } = useSession();
   const canEditRouters = isp?.access?.routers === "write";
+  const { data: vis } = useVisibility();
   const { data, error } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 8000, [], "routers");
   const limit = isp?.usage.routers.limit ?? null;
   const used = data?.total ?? isp?.usage.routers.used ?? 0;
@@ -78,7 +80,7 @@ export default function RoutersPage() {
             </section>
           ) : (
             <section className="panel overflow-x-auto">
-              <table className="w-full min-w-[960px] text-left text-sm">
+              <table className="w-full min-w-[1100px] text-left text-sm">
                 <thead className="text-muted">
                   <tr className="border-b border-line">
                     <th scope="col" className="px-5 py-3 font-medium">Router</th>
@@ -89,6 +91,7 @@ export default function RoutersPage() {
                     <th scope="col" className="px-5 py-3 font-medium">New errors</th>
                     <th scope="col" className="px-5 py-3 font-medium">CPU</th>
                     <th scope="col" className="px-5 py-3 font-medium">Last seen</th>
+                    <th scope="col" className="px-5 py-3 font-medium">Public map</th>
                     {canEditRouters && <th scope="col" className="px-5 py-3"><span className="sr-only">Actions</span></th>}
                   </tr>
                 </thead>
@@ -126,6 +129,8 @@ export default function RoutersPage() {
                         {r.cpu_load === null ? <span className="text-muted">–</span> : <CpuBar value={r.cpu_load} />}
                       </td>
                       <td className="px-5 py-3.5 text-ink-2">{timeAgo(r.last_seen_at)}</td>
+                      <td className="px-5 py-3.5">{(() => { const v = vis?.routers.find((x) => x.id === r.id); return !v ? <span className="text-muted">…</span>
+                        : v.visible ? <Led color="green">Shown</Led> : <span className="block max-w-48 text-xs text-ink-2"><Led color="off">Hidden</Led><span className="mt-0.5 block text-muted">{v.reason}</span></span>; })()}</td>
                       {canEditRouters && (
                         <td className="px-5 py-3.5 text-right">
                           <Link href={`/routers/${r.id}?edit=1`} className="inline-flex items-center gap-1.5 rounded-md border border-line-strong px-2.5 py-1 text-sm text-ink-2 hover:border-ink-2 hover:text-ink">

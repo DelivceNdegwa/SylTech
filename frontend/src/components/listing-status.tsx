@@ -6,13 +6,27 @@ import { Check, Circle } from "lucide-react";
 import { api } from "@/lib/api";
 import { usePoll } from "@/lib/routers";
 
-type Status = { listed: boolean; portal: string; checks: { key: string; ok: boolean; label: string; href: string }[] };
+export type Visibility = {
+  listed: boolean; portal: string; visible_routers: number;
+  checks: { key: string; ok: boolean; label: string; href: string }[];
+  routers: { id: string; name: string; visible: boolean; reason: string }[];
+};
 
-/** "Can customers find you?": shown on the overview until the ISP appears in Syltech's public search, saying
- * exactly what's missing (backend: subscribers/listing.py status). Hidden once everything is in place. */
+export const useVisibility = () => usePoll(() => api<Visibility>("/isp/listing"), 60_000, [], "isp-listing");
+
+/** "Can customers find you?" on the overview: listed (and how many routers show on the public map) or exactly
+ * what's missing (backend: subscribers/listing.py status). */
 export function ListingStatus() {
-  const { data } = usePoll(() => api<Status>("/isp/listing"), 60_000, [], "isp-listing");
-  if (!data || data.listed) return null;
+  const { data } = useVisibility();
+  if (!data) return null;
+  if (data.listed) return (
+    <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 pb-1 text-sm text-ink-2" data-tour="listing">
+      <span className="inline-flex items-center gap-1.5"><Check size={15} className="text-led-green" aria-hidden />
+        Customers can find you: {data.visible_routers} of {data.routers.length} router{data.routers.length === 1 ? "" : "s"} on Syltech&rsquo;s public map.</span>
+      <Link href={data.portal} target="_blank" className="text-ink underline underline-offset-2">See your page</Link>
+      {data.visible_routers < data.routers.length && <Link href="/routers" className="text-ink underline underline-offset-2">Why not all?</Link>}
+    </p>
+  );
   return (
     <section className="panel px-5 py-4" aria-labelledby="listing-h" data-tour="listing">
       <h2 id="listing-h" className="font-medium">Customers can&rsquo;t find you on Syltech yet</h2>

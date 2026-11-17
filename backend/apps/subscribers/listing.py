@@ -80,4 +80,22 @@ def status(isp) -> dict:
     if not show_unhealthy():
         checks.append({"key": "online", "ok": routers.filter(status=Router.Status.ONLINE).exists(),
                        "label": "At least one router is online right now", "href": "/routers"})
-    return {"listed": all(c["ok"] for c in checks), "checks": checks, "portal": f"/portal/{isp.slug}"}
+    listed = all(c["ok"] for c in checks)
+    unhealthy_ok = show_unhealthy()
+
+    def why_not(r) -> str:
+        if not r["enabled"]:
+            return "Switched off"
+        if r["latitude"] is None:
+            return "No location pinned"
+        if not unhealthy_ok and r["status"] != Router.Status.ONLINE:
+            return "Offline right now: it shows again when it's back"
+        if not listed:
+            return "Your account isn't listed yet (see the overview)"
+        return ""
+
+    per_router = [{"id": str(r["id"]), "name": r["name"], "visible": not why_not(r), "reason": why_not(r)}
+                  for r in Router.objects.filter(isp=isp).values("id", "name", "enabled", "latitude", "status")
+                  .order_by("name")[:500]]
+    return {"listed": listed, "checks": checks, "portal": f"/portal/{isp.slug}", "routers": per_router,
+            "visible_routers": sum(r["visible"] for r in per_router)}
