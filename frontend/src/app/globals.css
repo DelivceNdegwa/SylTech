@@ -550,3 +550,20 @@ html[data-theme-set]:is([data-theme="dark"], [data-theme="dusk"]):has(.portal) {
 .area-map .maplibregl-ctrl-attrib a { color: var(--ink-2); }
 .area-map .maplibregl-ctrl-attrib-button { filter: invert(var(--map-invert, 0)); }
 html:not([data-theme="light"]):not([data-theme="linen"]) .area-map { --map-invert: 1; }
+
+/* Hotspot sign-in page (app/portal): the waiting ring fills over the resend wait; the phone gives a small buzz;
+   tips rise in; the tick pops. Calm versions for people who prefer less motion. */
+@keyframes portal-ring { from { stroke-dashoffset: var(--ring-len); } to { stroke-dashoffset: 0; } }
+.portal-ring { animation-name: portal-ring; animation-timing-function: linear; animation-fill-mode: forwards; }
+@keyframes portal-buzz { 0%, 86%, 100% { transform: rotate(0); } 88% { transform: rotate(-9deg); } 90% { transform: rotate(9deg); } 92% { transform: rotate(-6deg); } 94% { transform: rotate(6deg); } 96% { transform: rotate(0); } }
+.portal-buzz { animation: portal-buzz 2.6s ease-in-out infinite; }
+@keyframes portal-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.portal-rise { animation: portal-rise 0.45s ease-out both; }
+@keyframes portal-pop { 0% { transform: scale(0.4); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+.portal-pop { animation: portal-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+@keyframes portal-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+.portal-pulse { animation: portal-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .portal-buzz, .portal-pulse { animation: none; }
+  .portal-rise, .portal-pop { animation-duration: 0.01s; }
+}

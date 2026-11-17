@@ -74,7 +74,10 @@ function Portal({ slug }: { slug: string }) {
         ) : !data ? (
           <div className="flex flex-col gap-2" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-20 animate-pulse rounded-2xl bg-surface" />)}</div>
         ) : online ? (
-          <Online status={online} canContinue={!!loginUrl} onContinue={goOnline} />
+          <>
+            {mac && <Steps at={3} />}
+            <Online status={online} canContinue={!!loginUrl} onContinue={goOnline} />
+          </>
         ) : (
           <>
             {!mac ? <SignInHere slug={slug} name={data.isp.name} /> : <Steps at={step} />}
@@ -118,7 +121,7 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
   useEffect(() => {
     onStep(waiting && status?.status !== "failed" ? 2 : 1);
     if (!waiting || status?.status === "paid" || status?.status === "failed") { setSlow(false); return; }
-    const t = setTimeout(() => setSlow(true), 45_000);
+    const t = setTimeout(() => setSlow(true), RESEND_AFTER * 1000);
     return () => clearTimeout(t);
   }, [waiting, status?.status, onStep]);
 
@@ -168,19 +171,27 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
           </>
         ) : (
           <>
-            <span className="relative mx-auto flex size-16 items-center justify-center">
-              <span className="absolute inset-0 animate-ping rounded-full bg-teal/20" />
-              <span className="relative flex size-14 items-center justify-center rounded-full bg-teal text-teal-ink"><Smartphone size={24} /></span>
-            </span>
-            <h2 className="mt-5 text-lg font-semibold text-ink">Check your phone</h2>
+            <WaitRing key={`ring-${waiting.id}`} seconds={RESEND_AFTER} paid={status?.status === "paid"} />
+            <h2 className="mt-5 text-lg font-semibold text-ink">
+              {status?.status === "paid" ? "Paid. Getting you online…" : status?.status === "prompted" ? "Check your phone" : "Sending the M-Pesa prompt…"}
+            </h2>
             <p className="mt-1 text-ink-2">Enter your M-Pesa PIN to pay <span className="font-mono text-ink">{kes(waiting.charged)}</span> for {chosen?.name}.</p>
+            {status?.status !== "paid" && (
+              <ol className="mx-auto mt-4 flex max-w-xs flex-col gap-1.5 text-left text-sm text-ink-2">
+                {["Unlock your phone", "Look for the M-Pesa pop-up", "Enter your PIN and press OK"].map((t, i) => (
+                  <li key={t} className="portal-rise flex items-center gap-2.5" style={{ animationDelay: `${0.3 + i * 0.25}s` }}>
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-page text-[0.7rem] font-semibold text-ink">{i + 1}</span>{t}
+                  </li>
+                ))}
+              </ol>
+            )}
             {waiting.test && <p className="mt-2 text-xs text-warn-ink">Test mode: a token amount is charged.</p>}
             {slug.startsWith("demo-") && (
               <a href="/dev/phone" target="_blank" rel="noopener" className="mt-3 inline-block text-sm text-ink underline underline-offset-4">
                 Demo provider: answer on the test phone
               </a>
             )}
-            <p className="mt-5 text-sm text-muted">{status?.status === "paid" ? "Paid. Connecting you…" : status?.status === "prompted" ? "Waiting for your PIN…" : "Sending the prompt…"}</p>
+            {!slow && status?.status !== "paid" && <Countdown key={`count-${waiting.id}`} seconds={RESEND_AFTER} />}
             {slow && (
               <div className="mt-5 border-t border-line pt-4 text-left">
                 <p className="text-sm font-medium text-ink">No prompt on your phone?</p>
@@ -267,19 +278,77 @@ function Voucher({ slug, mac, onOnline }: { slug: string; mac: string; onOnline:
   );
 }
 
+/** The last step of the journey, shown live: paid ✓ → connecting this phone → online, then the phone is handed
+ * back to the hotspot (which now knows it) by itself, or with "Start browsing". First-timers learn what happens
+ * next time. */
 function Online({ status, canContinue, onContinue }: { status: Status; canContinue: boolean; onContinue: () => void }) {
+  const [stage, setStage] = useState(0);  // 0 paid · 1 connecting · 2 online
   useEffect(() => {
-    if (!canContinue) return;
-    const t = setTimeout(onContinue, 2500); // hand back to the router automatically
-    return () => clearTimeout(t);
+    const a = setTimeout(() => setStage(1), 700);
+    const b = setTimeout(() => setStage(2), 2200);
+    const c = canContinue ? setTimeout(onContinue, 4200) : undefined;  // hand back to the router automatically
+    return () => { clearTimeout(a); clearTimeout(b); if (c) clearTimeout(c); };
   }, [canContinue, onContinue]);
+  const rows: [string, number][] = [["Payment received", 0], ["Connecting this phone to the internet", 1], ["You're online", 2]];
   return (
-    <section className="rounded-2xl border border-led-green/40 bg-surface px-5 py-8 text-center" aria-live="polite">
-      <span className="mx-auto flex size-16 items-center justify-center rounded-full bg-led-green text-teal-ink"><Check size={30} strokeWidth={3} /></span>
-      <h2 className="mt-5 text-xl font-semibold text-ink">You&rsquo;re online</h2>
-      <p className="mt-1 text-ink-2">{status.package}{status.expires_at ? ` · until ${until(status.expires_at)}` : ""}</p>
-      {canContinue && <button onClick={onContinue} className="mt-6 h-12 w-full rounded-xl bg-teal font-semibold text-teal-ink">Start browsing</button>}
+    <section className="rounded-2xl border border-led-green/40 bg-surface px-5 py-7" aria-live="polite">
+      <span className={cx("mx-auto flex size-16 items-center justify-center rounded-full text-teal-ink transition-colors duration-500", stage === 2 ? "bg-led-green" : "bg-teal")}>
+        {stage === 2 ? <Check size={30} strokeWidth={3} className="portal-pop" /> : <Wifi size={28} className="portal-pulse" />}
+      </span>
+      <h2 className="mt-5 text-center text-xl font-semibold text-ink">{stage === 2 ? "You’re online" : "Getting you online…"}</h2>
+      <p className="mt-1 text-center text-ink-2">{status.package}{status.expires_at ? ` · until ${until(status.expires_at)}` : ""}</p>
+      <ol className="mx-auto mt-5 flex max-w-xs flex-col gap-2.5">
+        {rows.map(([label, n]) => (
+          <li key={label} className={cx("flex items-center gap-2.5 text-sm transition-opacity duration-500", stage >= n ? "opacity-100" : "opacity-35")}>
+            <span className={cx("flex size-5 shrink-0 items-center justify-center rounded-full", stage > n || (n === 2 && stage === 2) ? "bg-led-green text-teal-ink" : stage === n ? "border-2 border-teal" : "border border-line-strong")}>
+              {(stage > n || (n === 2 && stage === 2)) ? <Check size={12} strokeWidth={3} /> : stage === n ? <span className="size-1.5 animate-pulse rounded-full bg-teal" /> : null}
+            </span>
+            <span className={stage === n ? "text-ink" : "text-ink-2"}>{label}</span>
+          </li>
+        ))}
+      </ol>
+      {canContinue && (
+        <button onClick={onContinue} className="mt-6 h-12 w-full rounded-xl bg-teal font-semibold text-teal-ink">Start browsing</button>
+      )}
+      <p className="mt-4 rounded-xl bg-page px-3.5 py-2.5 text-xs text-ink-2">
+        <span className="font-medium text-ink">Next time:</span> just join the Wi-Fi. This phone stays online until your package ends; when it does, this page opens again so you can renew.
+      </p>
     </section>
+  );
+}
+
+const RESEND_AFTER = 45;  // seconds before "No prompt on your phone?" offers to send again
+
+/** A ring that fills while we wait for the PIN, so the wait has a visible end; turns green when paid. */
+function WaitRing({ seconds, paid }: { seconds: number; paid: boolean }) {
+  const r = 34, len = 2 * Math.PI * r;
+  return (
+    <span className="relative mx-auto flex size-20 items-center justify-center" aria-hidden>
+      <svg viewBox="0 0 80 80" className="absolute inset-0 -rotate-90">
+        <circle cx="40" cy="40" r={r} fill="none" stroke="var(--line-strong)" strokeWidth="4" />
+        <circle cx="40" cy="40" r={r} fill="none" stroke={paid ? "var(--led-green)" : "var(--teal)"} strokeWidth="4" strokeLinecap="round"
+          strokeDasharray={len} className={paid ? "" : "portal-ring"}
+          style={{ strokeDashoffset: paid ? 0 : undefined, animationDuration: `${seconds}s`, ["--ring-len" as string]: `${len}` }} />
+      </svg>
+      <span className={cx("flex size-14 items-center justify-center rounded-full text-teal-ink transition-colors duration-500", paid ? "bg-led-green" : "bg-teal")}>
+        {paid ? <Check size={26} strokeWidth={3} className="portal-pop" /> : <Smartphone size={24} className="portal-buzz" />}
+      </span>
+    </span>
+  );
+}
+
+/** "You can send it again in 0:32": the wait has a known end. */
+function Countdown({ seconds }: { seconds: number }) {
+  const [left, setLeft] = useState(seconds);
+  useEffect(() => {
+    const started = Date.now();
+    const t = setInterval(() => setLeft(Math.max(0, seconds - Math.floor((Date.now() - started) / 1000))), 500);
+    return () => clearInterval(t);
+  }, [seconds]);
+  return (
+    <p className="mt-5 text-sm text-muted" aria-live="off">
+      No prompt yet? You can send it again in <span className="font-mono tabular-nums text-ink">0:{String(left).padStart(2, "0")}</span>
+    </p>
   );
 }
 
