@@ -16,7 +16,7 @@ import re
 from django.conf import settings
 from django.core import signing
 
-from . import openvpn, wireguard
+from . import openvpn, setup_templates, wireguard
 from .models import Router
 
 SETUP_SALT = "syltech.router-setup"
@@ -33,42 +33,20 @@ def _plain(text: str) -> str:
 
 
 def render(router: Router) -> str:
+    """RouterOS 7 setup (WireGuard), from the editable template (setup_templates.py)."""
     if router.connection != Router.Connection.VPN:
         raise ValueError("Only tunnel routers have a setup script")
     net = wireguard.vpn_network()
-    prefix = net.prefixlen
-    hub_ip = wireguard.hub_address()
     endpoint_host, _, endpoint_port = settings.WG_PUBLIC_ENDPOINT.rpartition(":")
-    priv = router.wg_private_key
-    pw = router.api_password
-    user = router.api_username
-    if not SAFE_USERNAME.match(user):
+    if not SAFE_USERNAME.match(router.api_username):
         raise ValueError("Unsafe API username")
-    q = '"'
-
-    lines = [
-        f"# Syltech Telecom setup for {_plain(router.name)}. Paste everything into New Terminal.",
-        # 0. Upgraded from RouterOS 6? Drop the old OpenVPN tunnel to Syltech.
-        "/interface ovpn-client remove [find name=syltech-ovpn]",
-        # 1. WireGuard interface + hub peer
-        f':if ([:len [/interface wireguard find name=syltech-wg]] = 0) do={{ /interface wireguard add name=syltech-wg listen-port=13231 private-key={q}{priv}{q} comment={q}{COMMENT}{q} }} else={{ /interface wireguard set [find name=syltech-wg] private-key={q}{priv}{q} }}',
-        "/interface wireguard peers remove [find interface=syltech-wg]",
-        f'/interface wireguard peers add interface=syltech-wg public-key={q}{wireguard.hub_public_key()}{q} endpoint-address={endpoint_host} endpoint-port={endpoint_port} allowed-address={net} persistent-keepalive=25s comment={q}{COMMENT}{q}',
-        # 2. Tunnel address
-        "/ip address remove [find interface=syltech-wg]",
-        f'/ip address add address={router.vpn_ip}/{prefix} interface=syltech-wg comment={q}{COMMENT}{q}',
-        # 3. Let the hub reach the API through the tunnel only
-        "/ip firewall filter remove [find comment~\"Syltech Telecom\"]",
-        f':if ([:len [/ip firewall filter find]] > 0) do={{ /ip firewall filter add chain=input in-interface=syltech-wg src-address={hub_ip} protocol=tcp dst-port={router.api_port} action=accept comment={q}{COMMENT} API{q} place-before=0 }} else={{ /ip firewall filter add chain=input in-interface=syltech-wg src-address={hub_ip} protocol=tcp dst-port={router.api_port} action=accept comment={q}{COMMENT} API{q} }}',
-        # 4. Restricted API user
-        f':if ([:len [/user group find name=syltech]] = 0) do={{ /user group add name=syltech policy=read,write,api,test,policy,sensitive comment={q}{COMMENT}{q} }}',
-        f':if ([:len [/user find name={user}]] = 0) do={{ /user add name={user} group=syltech password={q}{pw}{q} address={hub_ip}/32 comment={q}{COMMENT}{q} }} else={{ /user set [find name={user}] group=syltech password={q}{pw}{q} address={hub_ip}/32 }}',
-        # 5. API service on
-        "/ip service set api disabled=no",
-        # 6. Self-check: the most common reason a router never connects is that it isn't online itself.
-        f':if ([/ping {endpoint_host if _is_ip(endpoint_host) else "1.1.1.1"} count=3] = 0) do={{ :put "Syltech: setup saved, but this router has NO INTERNET yet. Connect your internet cable to ether1 and run: /ip dhcp-client add interface=ether1 disabled=no  -- it connects to Syltech by itself once online." }} else={{ :put "Syltech: setup finished. Return to the Syltech dashboard; it connects within a minute." }}',
-    ]
-    return "\n".join(lines) + "\n"
+    return setup_templates.render("routeros7", {
+        "router_name": _plain(router.name), "wg_private_key": router.wg_private_key,
+        "hub_public_key": wireguard.hub_public_key(), "endpoint_host": endpoint_host, "endpoint_port": endpoint_port,
+        "tunnel_network": str(net), "tunnel_address": f"{router.vpn_ip}/{net.prefixlen}",
+        "hub_ip": str(wireguard.hub_address()), "api_port": str(router.api_port), "api_user": router.api_username,
+        "api_password": router.api_password, "ping_target": endpoint_host if _is_ip(endpoint_host) else "1.1.1.1",
+    })
 
 
 def _is_ip(host: str) -> bool:
@@ -97,34 +75,19 @@ def check_command(router: Router) -> str:
 # ---- RouterOS 6: OpenVPN ------------------------------------------------------------------------------------
 
 def render_v6(router: Router) -> str:
-    """RouterOS 6 setup (OpenVPN over TCP). The router must already be on the OpenVPN tunnel
-    (openvpn.switch_tunnel), which gives it its login and 10.67.x.y address."""
+    """RouterOS 6 setup (OpenVPN over TCP), from the editable template. The router must already be on the OpenVPN
+    tunnel (openvpn.switch_tunnel), which gives it its login and 10.67.x.y address."""
     if router.connection != Router.Connection.VPN or router.tunnel != Router.Tunnel.OPENVPN:
         raise ValueError("Only OpenVPN tunnel routers have a RouterOS 6 script")
     host, _, _ = settings.WG_PUBLIC_ENDPOINT.rpartition(":")
-    hub_ip = openvpn.hub_address()
-    user, pw = router.api_username, router.api_password
-    if not SAFE_USERNAME.match(user):
+    if not SAFE_USERNAME.match(router.api_username):
         raise ValueError("Unsafe API username")
-    q = '"'
-    target = host if _is_ip(host) else "1.1.1.1"
-    lines = [
-        f"# Syltech Telecom setup for {_plain(router.name)} (RouterOS 6). Paste everything into New Terminal.",
-        # 1. OpenVPN client to the hub (RouterOS 6 OpenVPN is TCP only; fixed cipher, no client certificate)
-        "/interface ovpn-client remove [find name=syltech-ovpn]",
-        f'/interface ovpn-client add name=syltech-ovpn connect-to={host} port={settings.OVPN_PORT} mode=ip '
-        f'user={router.ovpn_username} password={q}{router.ovpn_password}{q} cipher=aes256 auth=sha1 '
-        f'add-default-route=no comment={q}{COMMENT}{q}',
-        # 2. Let the hub reach the API through the tunnel only
-        "/ip firewall filter remove [find comment~\"Syltech Telecom\"]",
-        f':if ([:len [/ip firewall filter find]] > 0) do={{ /ip firewall filter add chain=input in-interface=syltech-ovpn src-address={hub_ip} protocol=tcp dst-port={router.api_port} action=accept comment={q}{COMMENT} API{q} place-before=0 }} else={{ /ip firewall filter add chain=input in-interface=syltech-ovpn src-address={hub_ip} protocol=tcp dst-port={router.api_port} action=accept comment={q}{COMMENT} API{q} }}',
-        # 3. Restricted API user
-        f':if ([:len [/user group find name=syltech]] = 0) do={{ /user group add name=syltech policy=read,write,api,test,policy,sensitive comment={q}{COMMENT}{q} }}',
-        f':if ([:len [/user find name={user}]] = 0) do={{ /user add name={user} group=syltech password={q}{pw}{q} address={hub_ip}/32 comment={q}{COMMENT}{q} }} else={{ /user set [find name={user}] group=syltech password={q}{pw}{q} address={hub_ip}/32 }}',
-        "/ip service set api disabled=no",
-        f':if ([/ping {target} count=3] = 0) do={{ :put "Syltech: setup saved, but this router has NO INTERNET yet. Connect your internet cable to ether1 and run: /ip dhcp-client add interface=ether1 disabled=no  -- it connects to Syltech by itself once online." }} else={{ :put "Syltech: setup finished. Return to the Syltech dashboard; it connects within a minute." }}',
-    ]
-    return "\n".join(lines) + "\n"
+    return setup_templates.render("routeros6", {
+        "router_name": _plain(router.name), "ovpn_host": host, "ovpn_port": str(settings.OVPN_PORT),
+        "ovpn_user": router.ovpn_username, "ovpn_password": router.ovpn_password, "hub_ip": str(openvpn.hub_address()),
+        "api_port": str(router.api_port), "api_user": router.api_username, "api_password": router.api_password,
+        "ping_target": host if _is_ip(host) else "1.1.1.1",
+    })
 
 
 def check_command_v6(router: Router) -> str:
@@ -169,16 +132,5 @@ def router_for_token(token: str) -> Router | None:
 def starter(router: Router) -> str:
     """One paste for RouterOS 6 and 7: finds the version, downloads the matching setup and runs it."""
     base = (settings.SETUP_BASE_URL or settings.PUBLIC_BASE_URL).rstrip("/")
-    url = f"{base}/api/v1/routers/setup/{setup_token(router)}/"
-    nonet = ('Syltech: could not download the setup. This router has no internet (or no DNS) yet. Connect ether1 '
-             'to your internet and run /ip dhcp-client add interface=ether1 disabled=no , then paste this again.')
-    body = (
-        ':local v [/system resource get version]; :local m [:pick $v 0 1]; '
-        ':put ("Syltech: RouterOS " . $v . " found. Downloading its setup..."); '
-        ':do { /tool fetch url=("' + url + '" . $m . ".rsc") dst-path="syltech-setup.rsc" check-certificate=no } '
-        'on-error={ :put "' + nonet + '" }; :delay 2s; '
-        ':if ([:len [/file find name="syltech-setup.rsc"]] > 0) do={ /import file-name="syltech-setup.rsc"; '
-        '/file remove [find name="syltech-setup.rsc"] }'
-    )
-    return (f"# Syltech Telecom setup for {_plain(router.name)}. Works on RouterOS 6 and 7: paste into New Terminal.\n"
-            "{ " + body + " }\n")
+    return setup_templates.render("starter", {
+        "router_name": _plain(router.name), "download_url": f"{base}/api/v1/routers/setup/{setup_token(router)}/"})

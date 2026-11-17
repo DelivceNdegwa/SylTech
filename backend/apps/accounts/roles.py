@@ -38,6 +38,7 @@ PLATFORM_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
     "payment_mode": (("/platform/security/payment-mode",), ALL, {SUPER, TECH}),  # the test-mode banner
     "staff": (("/platform/staff",), {SUPER}, {SUPER}),
     "activity": (("/platform/activity",), {SUPER}, {SUPER}),
+    "router_setup": (("/platform/router-setup",), {SUPER, TECH, NETWORK}, {SUPER, TECH}),
     "inbox": (("/platform/inbox",), ALL, ALL),  # each role sees its team's queue (support/platform_api.py)
 }
 

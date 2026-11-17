@@ -63,7 +63,7 @@ export const CHAPTERS: Chapter[] = [
       { route: "/routers/new", target: ["router-mode", "router-form"], mood: "point", title: "Who will it serve?",
         body: "Hotspot customers buy time on shared Wi-Fi. PPPoE customers are homes and businesses with their own login. One router can do both." },
       { route: "/routers/new", target: ["router-save", "router-form"], mood: "think", title: "Then paste one script",
-        body: "After saving, you get one script to paste into WinBox → New Terminal. It works on RouterOS 6 and 7: it checks the version and sets up the right secure tunnel by itself. You don't need to open anything on your firewall.",
+        body: "After saving, you get one script to paste into WinBox → New Terminal. It works on RouterOS 6 and 7, and that's all you paste: once the router connects, Syltech sets up your hotspot Wi-Fi itself (named after your business) when the router's Wi-Fi is free.",
         tip: "You can leave this form now. Nothing is saved until you press the button." },
       { route: "/routers", target: ["fleet", "header"], mood: "point", title: "Watch them here",
         body: "Each router shows whether it's online, how busy it is and how many customers it has. Open one to see its reliability, or to move its pin and set how far it reaches.",
@@ -203,7 +203,7 @@ const ROUTE_SECTIONS: [string, string][] = [
   ["/platform/inbox", "inbox"],
   ["/platform/network", "network"], ["/platform/isps", "isps"], ["/platform/billing", "billing"], ["/platform/tariff", "tariff"],
   ["/platform/tiers", "tariff"], ["/platform/content", "content"], ["/platform/sms", "sms"], ["/platform/staff", "staff"], ["/platform/activity", "activity"],
-  ["/platform/settings/security", "security"], ["/platform/settings", "payments"],
+  ["/platform/settings/security", "security"], ["/platform/settings/router-setup", "router_setup"], ["/platform/settings", "payments"],
 ];
 
 export function routeSection(route?: string): string | null {
@@ -283,12 +283,15 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
     ],
   },
   {
-    id: "p_integrations", section: ["sms", "security"], title: "Integrations", blurb: "SMS providers, payments, security.", minutes: 1,
+    id: "p_integrations", section: ["sms", "security", "router_setup"], title: "Integrations", blurb: "SMS providers, payments, security, router setup.", minutes: 1,
     steps: [
       { route: "/platform/sms", target: ["header"], mood: "point", title: "SMS providers",
         body: "Add a provider from its curl example, test it with real details, then verify it. Only verified providers reach ISPs." },
       { route: "/platform/settings/security", target: ["header"], mood: "think", title: "Keys and payment mode",
         body: "Key rotation, and test mode for payments (token charges while testing with real phones)." },
+      { route: "/platform/settings/router-setup", target: ["header"], mood: "point", title: "Router setup",
+        body: "The scripts ISPs paste into their routers, and the hotspot sign-in page Syltech puts on them. If a RouterOS update needs a tweak, change it here: it's checked before saving, previewed with sample values, and every version can be restored.",
+        tip: "A change applies to routers set up from then on. Routers already connected keep working as they are." },
     ],
   },
   {

@@ -62,6 +62,7 @@ export function RouterWifi({ r, canEdit, onChange }: { r: RouterDetail; canEdit:
         <p className="mt-3 text-sm text-muted">This router has no Wi-Fi radio (or Syltech hasn&rsquo;t read it yet).</p>
       )}
       {r.wifi_error && <div className="mt-3"><Alert tone="amber">{r.wifi_error}</Alert></div>}
+      <HotspotStatus r={r} canEdit={canEdit} onChange={onChange} />
       {err && <div className="mt-3"><Alert>{err}</Alert></div>}
 
       {canEdit && aps.length > 0 && (
@@ -128,5 +129,39 @@ export function BusinessWifiName({ current, businessName, canEdit, onSaved }: {
       )}
       <p className="text-xs text-muted">Renaming makes phones see a new network: customers join it once. Routers with their own name keep it.</p>
     </section>
+  );
+}
+
+
+/** The hotspot Syltech sets up by itself once the router connects (nothing for the ISP to paste): its state, and
+ * "Try again" when it stepped aside (e.g. after freeing wlan1) or failed. */
+function HotspotStatus({ r, canEdit, onChange }: { r: RouterDetail; canEdit: boolean; onChange: (next: RouterDetail) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (r.mode === "pppoe") return null;
+  const state = r.hotspot_state ?? "";
+  async function retry() {
+    setBusy(true); setErr("");
+    try { onChange(await api<RouterDetail>(`/routers/${r.id}/hotspot`, { method: "POST" })); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't start the hotspot setup."); } finally { setBusy(false); }
+  }
+  return (
+    <div className="mt-4 border-t border-line pt-4" data-tour="router-hotspot">
+      <p className="text-sm font-medium text-ink">Hotspot</p>
+      <p className="mt-1 flex items-start gap-2 text-sm text-ink-2">
+        <Led color={state === "ready" ? "green" : state === "pending" ? "amber" : state === "" ? "off" : state === "failed" ? "red" : "off"}>
+          <span className="sr-only">{state || "not set up"}</span>
+        </Led>
+        <span>
+          {state === "pending" ? "Syltech is setting up the hotspot on this router…"
+            : state === "" ? "Syltech sets up the hotspot by itself as soon as this router is online."
+              : r.hotspot_note}
+        </span>
+      </p>
+      {err && <div className="mt-2"><Alert>{err}</Alert></div>}
+      {canEdit && (state === "skipped" || state === "failed") && r.status === "online" && (
+        <Button variant="secondary" className="mt-3 h-9" loading={busy} onClick={retry}>Try again</Button>
+      )}
+    </div>
   );
 }

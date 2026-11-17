@@ -17,6 +17,7 @@ from apps.geo.api import router as geo_router
 from apps.notifications.api import router as notifications_router
 from apps.packages.api import router as packages_router
 from apps.payments import api as payments_api
+from apps.routers import setup_api as router_setup_api
 from apps.routers.analytics_api import router as analytics_router
 from apps.routers.api import router as routers_router
 from apps.routers.platform_api import router as network_router
@@ -74,6 +75,7 @@ api.add_router("/isp/sms", sms_api.isp_router)
 api.add_router("/platform/sms", sms_api.platform_router)
 api.add_router("/notifications", notifications_router)
 api.add_router("/geo", geo_router)
+api.add_router("/platform/router-setup", router_setup_api.router)
 api.add_router("/isp/activity", activity_api.isp_router)
 api.add_router("/platform/activity", activity_api.platform_router)
 

@@ -73,6 +73,9 @@ class Router(TenantModel):
     radios = models.JSONField(default=list, blank=True,
                               help_text="Last read: [{name, menu, ssid, mode, disabled, running, band}].")
     wifi_error = models.CharField(max_length=255, blank=True)
+    # Hotspot Syltech set up itself after the router connected ("" = not tried yet; ready | skipped | failed)
+    hotspot_state = models.CharField(max_length=10, blank=True)
+    hotspot_note = models.CharField(max_length=255, blank=True)
 
     # RouterOS API access
     host = models.CharField(max_length=255, blank=True, help_text="Direct mode only.")
@@ -247,3 +250,30 @@ class RouterIncident(models.Model):
 
     def __str__(self) -> str:
         return f"{self.router_id} down {self.started_at:%Y-%m-%d %H:%M}"
+
+
+class SetupTemplate(models.Model):
+    """A router setup template changed under Platform → Settings → Router setup (routers/setup_templates.py).
+    No row = the built-in default."""
+    key = models.CharField(max_length=32, primary_key=True)
+    body = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    def __str__(self) -> str:
+        return self.key
+
+
+class SetupTemplateVersion(models.Model):
+    """Every save (and reset), so any earlier version can be restored."""
+    key = models.CharField(max_length=32, db_index=True)
+    body = models.TextField()
+    note = models.CharField(max_length=200, blank=True)
+    saved_at = models.DateTimeField(auto_now_add=True)
+    saved_by = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        ordering = ["-saved_at"]
+
+    def __str__(self) -> str:
+        return f"{self.key} @ {self.saved_at:%Y-%m-%d %H:%M}"

@@ -18,6 +18,8 @@ export type RouterRow = {
   wifi_default?: string;
   radios?: Radio[];
   wifi_error?: string;
+  hotspot_state?: "" | "pending" | "ready" | "skipped" | "failed";
+  hotspot_note?: string;
   reach_km?: number;
   mode: "hotspot" | "pppoe" | "both";
   status: RouterStatus;

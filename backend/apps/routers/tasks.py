@@ -165,6 +165,11 @@ def verify_router(router_id: str) -> str:
         came_online = router.status != Router.Status.ONLINE
         services.set_status(router, Router.Status.ONLINE, "Router is online and managed by Syltech.",
                             stats=snap, **fields)
+        if (came_online and not router.hotspot_state
+                and router.mode in (Router.Mode.HOTSPOT, Router.Mode.BOTH)):
+            # One paste is all the ISP does: the hotspot is set up from here, once, the first time it's online.
+            Router.objects.filter(pk=router.pk).update(hotspot_state="pending")
+            setup_hotspot.apply_async((str(router.pk),), countdown=2)
         if came_online and router.package_sync_state == "pending":
             from apps.packages.services import queue_sync
 
@@ -202,6 +207,36 @@ def apply_wifi(router_id: str, switch_on: bool = False) -> str:
             services.event(router, "wifi", f"Wi-Fi name set to \u201c{name}\u201d"
                            + (" and switched on." if switch_on else "."))
         return "ok" if aps else "no-ap"
+
+
+@shared_task(name="apps.routers.setup_hotspot")
+def setup_hotspot(router_id: str) -> str:
+    """Set up the Syltech hotspot on a router that serves hotspot customers (routeros.setup_hotspot). Runs by itself
+    the first time a router comes online, and again from the router page's button."""
+    from urllib.parse import urlparse
+
+    from django.conf import settings
+
+    with router_lock(router_id) as ok:
+        if not ok:
+            setup_hotspot.apply_async((router_id,), countdown=10)
+            return "busy, retrying"
+        router = Router.objects.select_related("isp").filter(pk=router_id).first()
+        if router is None or router.connection == Router.Connection.DEMO:
+            return "skipped"
+        site = (settings.SITE_URL or settings.PUBLIC_BASE_URL).rstrip("/")
+        server_ip = settings.WG_PUBLIC_ENDPOINT.rpartition(":")[0]
+        try:
+            res = routeros.setup_hotspot(router, router.effective_wifi_name, f"{site}/portal/{router.isp.slug}",
+                                         urlparse(site).hostname or "",
+                                         server_ip if server_ip.replace(".", "").isdigit() else "")
+        except (routeros.RouterUnreachable, routeros.RouterAuthFailed) as exc:
+            res = routeros.HotspotResult("failed", f"Syltech couldn't reach the router to set up the hotspot ({exc}).")
+        Router.objects.filter(pk=router.pk).update(hotspot_state=res.state, hotspot_note=res.note[:255])
+        services.event(router, "hotspot", res.note[:255])
+        if res.state == "ready":
+            verify_router.apply_async((router_id,), countdown=3)  # read the new Wi-Fi state onto the page
+        return res.state
 
 
 @shared_task(name="apps.routers.refresh_health")

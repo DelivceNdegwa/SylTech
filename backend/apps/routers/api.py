@@ -60,6 +60,8 @@ class RouterOut(Schema):
     wifi_default: str = ""
     radios: list = []
     wifi_error: str = ""
+    hotspot_state: str = ""
+    hotspot_note: str = ""
     reach_km: float
     mode: str
     status: str
@@ -201,6 +203,21 @@ def apply_wifi_everywhere(request):
     audit.record("router.wifi_changed", request=request, isp=ctx.isp, target=ctx.isp,
                  payload={"routers": len(ids), "wifi_name": ctx.isp.wifi_name or ctx.isp.name})
     return {"ok": True}
+
+
+@router.post("/{router_id}/hotspot", response=RouterDetailOut)
+def retry_hotspot(request, router_id: UUID):
+    """Set up (or retry) the Syltech hotspot on this router. Safe: it steps aside if wlan1 or a hotspot is in use."""
+    from apps.audit import services as audit
+
+    from . import tasks
+
+    obj = _get(request, router_id, roles=WRITE_ROLES)
+    Router.objects.filter(pk=obj.pk).update(hotspot_state="pending", hotspot_note="")
+    obj.hotspot_state, obj.hotspot_note = "pending", ""
+    tasks.setup_hotspot.delay(str(obj.pk))
+    audit.record("router.hotspot_setup", request=request, isp=obj.isp, target=obj)
+    return _detail(obj)
 
 
 class MapQ(Schema):

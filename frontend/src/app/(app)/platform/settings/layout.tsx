@@ -6,6 +6,7 @@ import { useSession } from "@/lib/session";
 const TABS = [
   { href: "/platform/settings", label: "Payment account", section: "payments" },
   { href: "/platform/settings/security", label: "Security", section: "security" },
+  { href: "/platform/settings/router-setup", label: "Router setup", section: "router_setup" },
   { href: "/platform/settings/advanced", label: "Advanced", section: "security" },
 ];
 
