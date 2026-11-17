@@ -23,6 +23,9 @@ SETUP_SALT = "syltech.router-setup"
 SETUP_MAX_AGE = 7 * 24 * 3600  # the starter's download link works for a week (and only until credentials change)
 
 COMMENT = "Syltech Telecom"
+# The self-check pings a public address, not Syltech's server: the server's firewall doesn't answer pings, so
+# pinging it always "failed" and wrongly told ISPs their router had no internet.
+PING_TARGET = "1.1.1.1"
 SAFE_USERNAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
@@ -45,7 +48,7 @@ def render(router: Router) -> str:
         "hub_public_key": wireguard.hub_public_key(), "endpoint_host": endpoint_host, "endpoint_port": endpoint_port,
         "tunnel_network": str(net), "tunnel_address": f"{router.vpn_ip}/{net.prefixlen}",
         "hub_ip": str(wireguard.hub_address()), "api_port": str(router.api_port), "api_user": router.api_username,
-        "api_password": router.api_password, "ping_target": endpoint_host if _is_ip(endpoint_host) else "1.1.1.1",
+        "api_password": router.api_password, "ping_target": PING_TARGET,
     })
 
 
@@ -56,8 +59,7 @@ def _is_ip(host: str) -> bool:
 def check_command(router: Router) -> str:
     """A read-only command the ISP pastes when a router won't connect: prints a short report they can send to
     support. Each part is guarded, so one missing piece doesn't stop the rest."""
-    endpoint_host, _, _ = settings.WG_PUBLIC_ENDPOINT.rpartition(":")
-    target = endpoint_host if _is_ip(endpoint_host) else "1.1.1.1"
+    target = PING_TARGET
     parts = [
         ':put "--- Syltech check ---"',
         ':put ("RouterOS: " . [/system resource get version] . " on " . [/system resource get board-name])',
@@ -86,13 +88,12 @@ def render_v6(router: Router) -> str:
         "router_name": _plain(router.name), "ovpn_host": host, "ovpn_port": str(settings.OVPN_PORT),
         "ovpn_user": router.ovpn_username, "ovpn_password": router.ovpn_password, "hub_ip": str(openvpn.hub_address()),
         "api_port": str(router.api_port), "api_user": router.api_username, "api_password": router.api_password,
-        "ping_target": host if _is_ip(host) else "1.1.1.1",
+        "ping_target": PING_TARGET,
     })
 
 
 def check_command_v6(router: Router) -> str:
-    host, _, _ = settings.WG_PUBLIC_ENDPOINT.rpartition(":")
-    target = host if _is_ip(host) else "1.1.1.1"
+    target = PING_TARGET
     parts = [
         ':put "--- Syltech check ---"',
         ':put ("RouterOS: " . [/system resource get version] . " on " . [/system resource get board-name])',
