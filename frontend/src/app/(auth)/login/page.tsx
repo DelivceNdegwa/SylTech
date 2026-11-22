@@ -7,6 +7,7 @@ import { Suspense, useState, type FormEvent } from "react";
 import { Alert, Button, Logo, TextField } from "@/components/ui";
 import { api, ApiError, type User } from "@/lib/api";
 import { safeNext } from "@/lib/next";
+import { IfSignup } from "@/components/if-signup";
 
 function LoginForm() {
   const router = useRouter();
@@ -47,12 +48,14 @@ function LoginForm() {
       <Button type="submit" loading={submitting} className="mt-1 h-11">
         Sign in
       </Button>
+      <IfSignup>
       <p className="text-sm text-ink-2">
         New to Syltech?{" "}
         <Link href={params.get("next") ? `/signup?next=${encodeURIComponent(params.get("next")!)}` : "/signup"} className="font-medium text-teal underline-offset-4 hover:underline">
           Set up your ISP
         </Link>
       </p>
+      </IfSignup>
     </form>
   );
 }

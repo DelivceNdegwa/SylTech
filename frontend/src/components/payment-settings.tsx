@@ -119,8 +119,8 @@ export function PaymentSettings({ base, who, canEdit }: { base: string; who: "is
       {revealOnce && <RevealOnce values={revealOnce} onDone={() => setRevealOnce(null)} />}
       <Setup key={`${shown}:${String(data[shown].secrets_set_at)}`} gateway={shown} cfg={data[shown]} base={base} who={who}
         canEdit={canEdit} onSaved={() => refresh()} onKeysSaved={setRevealOnce} mode={data.modes[shown]} />
-      {who === "isp" && shown === "mpesa" && data.gateway === "mpesa" && data.mpesa.configured && keysIn(data.mpesa) && (
-        <Paybill cfg={data.mpesa} canEdit={canEdit} onDone={(c) => setData({ ...data, mpesa: c })} />
+      {shown === "mpesa" && data.gateway === "mpesa" && data.mpesa.configured && keysIn(data.mpesa) && (
+        <Paybill cfg={data.mpesa} base={base} who={who} canEdit={canEdit} onDone={(c) => setData({ ...data, mpesa: c })} />
       )}
     </div>
   );
@@ -224,12 +224,12 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
               onChange={(e) => setTill(e.target.value.toUpperCase().replace(/[^K0-9]/g, ""))} error={errors.till_number}
               placeholder="K000000" hint="Online payments accounts start with K." />
           )}
-          {gateway === "mpesa" && who === "isp" && (
+          {gateway === "mpesa" && (
             <fieldset className="flex flex-col gap-2">
-              <legend className="mb-1 text-sm font-medium text-ink">How customers pay on your hotspot page</legend>
+              <legend className="mb-1 text-sm font-medium text-ink">{who === "isp" ? "How customers pay on your hotspot page" : "How ISPs pay their Syltech bill"}</legend>
               {([
                 [usePrompts, setUsePrompts, "M-Pesa prompt", "They type their number and get a pop-up for their PIN. Needs the passkey (Lipa Na M-Pesa Online)."],
-                [useDirect, setUseDirect, `Pay at your ${kind === "till" ? "till" : "paybill"}`, `They pay from the M-Pesa menu (${kind === "till" ? "Buy Goods" : "Paybill"}) and Syltech confirms it by itself. No passkey needed.`],
+                [useDirect, setUseDirect, `Pay at ${who === "isp" ? "your" : "Syltech's"} ${kind === "till" ? "till" : "paybill"}`, `They pay from the M-Pesa menu (${kind === "till" ? "Buy Goods" : "Paybill"}) and Syltech confirms it by itself. No passkey needed.`],
               ] as const).map(([on, set, title, body]) => (
                 <label key={title} className={cx("flex cursor-pointer gap-3 rounded-lg border px-3.5 py-2.5", on ? "border-teal bg-teal-soft" : "border-line-strong")}>
                   <input type="checkbox" checked={on} disabled={!canEdit} onChange={(e) => set(e.target.checked)} className="mt-1 accent-[var(--teal)]" />
@@ -520,7 +520,7 @@ function PromptProgress({ tx }: { tx: Tx }) {
 }
 
 /** Customers can also pay from the M-Pesa menu (Paybill → account, or Buy Goods → till) without a prompt (Daraja C2B). */
-function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDone: (c: Config) => void }) {
+function Paybill({ cfg, base, who, canEdit, onDone }: { cfg: Config; base: string; who: "isp" | "platform"; canEdit: boolean; onDone: (c: Config) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(cfg.c2b_error ?? "");
   const on = Boolean(cfg.c2b_registered_at);
@@ -529,7 +529,7 @@ function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDo
   const direct = flag(cfg, "use_direct", false);
   async function enable() {
     setBusy(true); setErr("");
-    try { onDone(await api<Config>("/isp/payments/c2b", { method: "POST" })); }
+    try { onDone(await api<Config>(`${base}/c2b`, { method: "POST" })); }
     catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech."); } finally { setBusy(false); }
   }
   return (
@@ -537,6 +537,13 @@ function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDo
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-xl">
           <h3 className="font-medium text-ink">{till ? "Till" : "Paybill"} payments from the M-Pesa menu</h3>
+          {who === "platform" ? (
+            <p className="mt-1 text-sm text-ink-2">
+              ISPs pay their Syltech bill without a prompt: <span className="text-ink">Lipa na M-Pesa → {till ? "Buy Goods → till" : "Paybill →"} {number}</span>
+              {till ? <>. On their invoice they say which number they&rsquo;ll pay from, and it&rsquo;s matched by that.</> : <>, account <span className="text-ink">the invoice number</span>.</>}
+              {" "}The invoice is marked paid by itself. Payments that match no invoice wait under Billing for you to assign.
+            </p>
+          ) : (
           <p className="mt-1 text-sm text-ink-2">
             Customers pay without a prompt: <span className="text-ink">Lipa na M-Pesa → {till ? "Buy Goods → till" : "Paybill →"} {number}</span>.
             {direct
@@ -545,6 +552,7 @@ function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDo
             {!till && <> Home customers use their PPPoE username (or phone number) as the account; it goes to their credit.</>}
             {" "}Payments that match nobody wait under Payments for you to assign.
           </p>
+          )}
         </div>
         {on ? <span className="label-mono text-led-green">on</span> : <span className="label-mono text-muted">off</span>}
       </div>
@@ -557,7 +565,7 @@ function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDo
       {canEdit && (
         <div><Button variant={on ? "secondary" : "primary"} loading={busy} onClick={enable}>{on ? "Register again" : `Turn on ${till ? "till" : "paybill"} payments`}</Button></div>
       )}
-      {on && canEdit && <DirectTest sandbox={cfg.environment === "sandbox"} />}
+      {on && canEdit && <DirectTest base={base} sandbox={cfg.environment === "sandbox"} />}
     </section>
   );
 }
@@ -567,7 +575,7 @@ type C2bTest = { started_at: string; simulated: boolean; instructions: string;
 
 /** Proves the whole till/paybill path: a payment made to the number reaches Syltech. Sandbox: Safaricom sends a
  *  pretend one. Live: the ISP pays KES 1 themselves. Test payments are never credited to anyone. */
-function DirectTest({ sandbox }: { sandbox: boolean }) {
+function DirectTest({ base, sandbox }: { base: string; sandbox: boolean }) {
   const [state, setState] = useState<"idle" | "starting" | "waiting" | "got" | "none">("idle");
   const [t, setT] = useState<C2bTest | null>(null);
   const [err, setErr] = useState("");
@@ -577,7 +585,7 @@ function DirectTest({ sandbox }: { sandbox: boolean }) {
   function watch(since: string, n = 0) {
     timer.current = setTimeout(async () => {
       try {
-        const r = await api<C2bTest>(`/isp/payments/c2b/test?since=${encodeURIComponent(since)}`);
+        const r = await api<C2bTest>(`${base}/c2b/test?since=${encodeURIComponent(since)}`);
         if (r.received) { setT((x) => ({ ...(x as C2bTest), received: r.received })); setState("got"); return; }
       } catch { /* keep trying */ }
       if (n < 60) watch(since, n + 1); else setState("none");
@@ -586,7 +594,7 @@ function DirectTest({ sandbox }: { sandbox: boolean }) {
   async function start() {
     setErr(""); setState("starting");
     try {
-      const r = await api<C2bTest>("/isp/payments/c2b/test", { method: "POST" });
+      const r = await api<C2bTest>(`${base}/c2b/test`, { method: "POST" });
       setT(r); setState("waiting"); watch(r.started_at);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech."); setState("idle");

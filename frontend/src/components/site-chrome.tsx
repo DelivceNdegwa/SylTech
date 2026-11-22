@@ -6,6 +6,7 @@ import { ChevronDown } from "lucide-react";
 
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cx, Logo } from "@/components/ui";
+import { useSignupOpen } from "@/lib/signup";
 
 const LINKS = [
   { href: "/#features", id: "features", label: "Features" },
@@ -81,6 +82,7 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
   const active = useSection();
+  const signupOpen = useSignupOpen();
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 8);
     on();
@@ -107,7 +109,9 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
           <ThemeToggle />
           <span className="mx-1 h-4 w-px bg-line-strong" aria-hidden="true" />
           <NavMenu label="Sign in" items={SIGN_IN} />
-          <NavMenu label="Start free" items={START} solid />
+          {signupOpen ? <NavMenu label="Start free" items={START} solid /> : (
+            <Link href="/find" className="rounded-full bg-ink px-4 py-1.5 text-sm font-medium text-page hover:bg-teal-hover">Get internet</Link>
+          )}
         </div>
         <div className={cx(capsule, "flex h-11 items-center gap-1 justify-self-end p-1 lg:hidden")}>
           <ThemeToggle />
@@ -131,9 +135,9 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
               <span className="block text-sm text-muted">{s.hint}</span>
             </Link>
           ))}
-          <p className="mt-6 text-xs font-medium text-muted">Start free</p>
+          <p className="mt-6 text-xs font-medium text-muted">{signupOpen ? "Start free" : "Get internet"}</p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            {START.map((s) => (
+            {START.filter((s) => signupOpen || s.href !== "/signup").map((s) => (
               <Link key={s.href} href={s.href} onClick={() => setOpen(false)} className="block rounded-2xl bg-ink px-4 py-3 text-page">
                 <span className="block text-sm font-medium">{s.label}</span>
                 <span className="block text-xs opacity-75">{s.hint}</span>
@@ -147,6 +151,7 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
 }
 
 export function SiteFooter() {
+  const signupOpen = useSignupOpen();
   return (
     <footer className="border-t border-line">
       <div className="mx-auto grid max-w-6xl gap-8 px-4 py-12 sm:grid-cols-4">
@@ -164,7 +169,7 @@ export function SiteFooter() {
           <p className="text-sm font-semibold text-ink">Sign in</p>
           <Link href="/login" className="text-ink-2 hover:text-ink">ISP dashboard</Link>
           <Link href="/find" className="text-ink-2 hover:text-ink">Internet customers</Link>
-          <Link href="/signup" className="text-ink-2 hover:text-ink">Create an ISP account</Link>
+          {signupOpen && <Link href="/signup" className="text-ink-2 hover:text-ink">Create an ISP account</Link>}
         </div>
       </div>
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-5 gap-y-1 px-4 pb-8 text-xs text-muted">

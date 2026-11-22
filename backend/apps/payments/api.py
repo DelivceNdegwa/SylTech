@@ -390,13 +390,6 @@ def kopokopo_callback(request, token: str):
 
 # ---- paybill payments (C2B) -----------------------------------------------------------------------
 
-@isp_router.post("/c2b", response=ConfigOut)
-def enable_c2b(request):
-    """Settings → Payments: "Accept paybill payments". Registers the paybill with Safaricom."""
-    ctx = get_tenant(request, roles=EDIT_ROLES)
-    return _out(services.enable_c2b(ctx.isp, request=request), Gateway.MPESA)
-
-
 class SafaricomUrlsOut(Schema):
     shortcode: str
     kind: str  # paybill / till
@@ -432,39 +425,52 @@ class C2bTestOut(Schema):
     received: dict | None = None  # the test payment, once Safaricom reported it
 
 
-@isp_router.post("/c2b/test", response=C2bTestOut)
-def c2b_test(request):
-    """'Test till/paybill payments': in the sandbox Safaricom sends a pretend payment; live, the ISP pays KES 1
-    from their phone. Either way the confirmation must reach Syltech; poll GET /c2b/test?since=... for it."""
+def mount_c2b(router: NinjaRouter, owner, edit_owner) -> None:
+    """Till/paybill (C2B) routes, for an ISP's own number (customers pay the ISP) and Syltech's (ISPs pay their
+    Syltech invoices). `owner(request)` -> ISP or None (Syltech)."""
     from apps.subscribers.paybill import TEST_ACCOUNT
 
-    ctx = get_tenant(request, roles=EDIT_ROLES)
-    check_rate_limit("c2b-test", str(request.auth.pk), limit=6, window_seconds=600)
-    cfg = MpesaConfig.objects.filter(isp=ctx.isp).first()
-    if cfg is None or cfg.c2b_registered_at is None:
-        raise ApiError("Turn on till/paybill payments first (it registers your addresses with Safaricom).",
-                       code="c2b_not_registered")
-    started = timezone.now()
-    where = (f"Buy Goods → till {cfg.party_b}" if cfg.kind == MpesaConfig.Kind.TILL
-             else f"Paybill → business number {cfg.party_b}, account number {TEST_ACCOUNT}")
-    if cfg.environment == MpesaConfig.Environment.SANDBOX:
-        try:
-            daraja.c2b_simulate(cfg, amount=1, msisdn="254708374149", bill_ref=TEST_ACCOUNT)
-        except daraja.DarajaError as exc:
-            raise ApiError(f"Safaricom didn't send the test payment: {exc.message}", code="c2b_test_failed") from exc
-        return {"started_at": started, "simulated": True, "instructions": ""}
-    return {"started_at": started, "simulated": False,
-            "instructions": f"From your phone: Lipa na M-Pesa → {where} → amount 1. It shows here within seconds."}
+    @router.post("/c2b", response=ConfigOut)
+    def enable_c2b(request):
+        """Settings → Payments: "Turn on till/paybill payments". Registers the number with Safaricom."""
+        return _out(services.enable_c2b(edit_owner(request), request=request), Gateway.MPESA)
+
+    @router.post("/c2b/test", response=C2bTestOut)
+    def c2b_test(request):
+        """'Test till/paybill payments': in the sandbox Safaricom sends a pretend payment; live, pay KES 1 from
+        a phone. Either way the confirmation must reach Syltech; poll GET /c2b/test?since=... for it."""
+        isp = edit_owner(request)
+        check_rate_limit("c2b-test", str(request.auth.pk), limit=6, window_seconds=600)
+        cfg = MpesaConfig.objects.filter(isp=isp).first()
+        if cfg is None or cfg.c2b_registered_at is None:
+            raise ApiError("Turn on till/paybill payments first (it registers your addresses with Safaricom).",
+                           code="c2b_not_registered")
+        started = timezone.now()
+        where = (f"Buy Goods → till {cfg.party_b}" if cfg.kind == MpesaConfig.Kind.TILL
+                 else f"Paybill → business number {cfg.party_b}, account number {TEST_ACCOUNT}")
+        if cfg.environment == MpesaConfig.Environment.SANDBOX:
+            try:
+                daraja.c2b_simulate(cfg, amount=1, msisdn="254708374149", bill_ref=TEST_ACCOUNT)
+            except daraja.DarajaError as exc:
+                raise ApiError(f"Safaricom didn't send the test payment: {exc.message}",
+                               code="c2b_test_failed") from exc
+            return {"started_at": started, "simulated": True, "instructions": ""}
+        return {"started_at": started, "simulated": False,
+                "instructions": f"From your phone: Lipa na M-Pesa → {where} → amount 1. It shows here within seconds."}
+
+    @router.get("/c2b/test", response=C2bTestOut)
+    def c2b_test_result(request, since: datetime):
+        isp = edit_owner(request)
+        tx = (MpesaTransaction.objects.filter(isp=isp, purpose=MpesaTransaction.Purpose.PAYBILL,
+                                              created_at__gte=since).order_by("-created_at").first())
+        got = None if tx is None else {"amount": str(tx.amount), "receipt": tx.receipt,
+                                       "at": tx.created_at.isoformat(), "payer": (tx.meta or {}).get("payer", ""),
+                                       "test": bool((tx.meta or {}).get("test"))}
+        return {"started_at": since, "simulated": False, "instructions": "", "received": got}
 
 
-@isp_router.get("/c2b/test", response=C2bTestOut)
-def c2b_test_result(request, since: datetime):
-    ctx = get_tenant(request, roles=EDIT_ROLES)
-    tx = (MpesaTransaction.objects.filter(isp=ctx.isp, purpose=MpesaTransaction.Purpose.PAYBILL, created_at__gte=since)
-          .order_by("-created_at").first())
-    got = None if tx is None else {"amount": str(tx.amount), "receipt": tx.receipt, "at": tx.created_at.isoformat(),
-                                   "payer": (tx.meta or {}).get("payer", ""), "test": bool((tx.meta or {}).get("test"))}
-    return {"started_at": since, "simulated": False, "instructions": "", "received": got}
+mount_c2b(isp_router, owner=lambda r: get_tenant(r).isp, edit_owner=lambda r: get_tenant(r, roles=EDIT_ROLES).isp)
+mount_c2b(platform_router, owner=lambda r: None, edit_owner=lambda r: None)
 
 
 class AssignIn(Schema):

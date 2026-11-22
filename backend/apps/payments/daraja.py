@@ -177,13 +177,27 @@ def register_c2b(config, *, confirmation_url: str, validation_url: str) -> None:
     if banned:
         raise DarajaError(f"Safaricom refuses callback addresses containing \"{banned[0]}\". Change PUBLIC_BASE_URL.",
                           code="c2b_url")
-    body = _post(config, "/mpesa/c2b/v2/registerurl", {
-        "ShortCode": config.party_b, "ResponseType": "Completed",
-        "ConfirmationURL": confirmation_url, "ValidationURL": validation_url,
-    })
-    if str(body.get("ResponseCode", "0")) not in ("0", "00000000"):
-        raise DarajaError(str(body.get("ResponseDescription") or "Safaricom didn't accept the addresses.")[:200],
-                          code=str(body.get("ResponseCode", "")))
+    payload = {"ShortCode": config.party_b, "ResponseType": "Completed",
+               "ConfirmationURL": confirmation_url, "ValidationURL": validation_url}
+    # The sandbox documents v1 and often answers v2 with "Service is currently unreachable"; live uses v2.
+    # Try the expected one first, then the other, and report the first error if both fail.
+    paths = ["/mpesa/c2b/v1/registerurl", "/mpesa/c2b/v2/registerurl"]
+    if config.environment != "sandbox":
+        paths.reverse()
+    first: DarajaError | None = None
+    for path in paths:
+        try:
+            body = _post(config, path, payload)
+            if str(body.get("ResponseCode", "0")) not in ("0", "00000000"):
+                why = str(body.get("ResponseDescription") or "Safaricom didn't accept the addresses.")[:200]
+                raise DarajaError(why, code=str(body.get("ResponseCode", "")))
+            return
+        except DarajaError as exc:
+            first = first or exc
+    if config.environment == "sandbox" and str(config.party_b) == "174379":
+        raise DarajaError(f"{first.message} In the sandbox, till/paybill payments use the C2B test shortcode (600xxx "
+                          "on Daraja's Test credentials page), not 174379, which is for prompts only.", code=first.code)
+    raise first
 
 
 def c2b_simulate(config, *, amount: int, msisdn: str, bill_ref: str) -> None:

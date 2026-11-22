@@ -52,6 +52,7 @@ export default function ReceivablesPage() {
           <Tile label="This month so far" value={money(s.accruing)} sub="running total, fixed at month end" />
         </section>
       )}
+      <Unmatched onAssigned={refresh} />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="flex flex-wrap gap-1.5">
           {FILTERS.map((f) => (
@@ -108,5 +109,56 @@ function Tile({ label, value, sub, tone }: { label: string; value: string; sub: 
       <p className={cx("readout mt-2 text-2xl", tone === "red" ? "text-led-red" : "text-ink")}>{value}</p>
       <p className="mt-1 text-xs text-muted">{sub}</p>
     </div>
+  );
+}
+
+type Unmatched = { id: string; amount: string; receipt: string | null; account: string; payer: string; phone: string; created_at: string };
+const plain = (v: string) => v.toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/** Money paid to Syltech's till/paybill that matched no invoice (wrong account number, or a till payment nobody
+ *  announced). Staff type the invoice number; it's recorded on that invoice. Shown only when there are some. */
+function Unmatched({ onAssigned }: { onAssigned: () => void }) {
+  const { data, refresh } = usePoll(() => api<Unmatched[]>("/platform/billing/unmatched"), 60000, [], "billing-unmatched");
+  const [number, setNumber] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  if (!data || data.length === 0) return null;
+
+  async function assign(row: Unmatched) {
+    setBusy(row.id); setErr("");
+    try {
+      const want = plain(number[row.id] ?? "");
+      const found = await api<{ items: Invoice[] }>(`/platform/billing/invoices?q=${encodeURIComponent(want.slice(-4))}&page_size=50`);
+      const inv = found.items.find((i) => plain(i.number) === want);
+      if (!inv) throw new ApiError(404, "not_found", `No invoice numbered ${number[row.id]}.`, {});
+      await api(`/platform/billing/unmatched/${row.id}/assign`, { method: "POST", body: { invoice_id: inv.id } });
+      refresh(); onAssigned();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Couldn't assign it.");
+    } finally { setBusy(null); }
+  }
+
+  return (
+    <section data-tour="billing-unmatched" className="panel mb-4 flex flex-col gap-3 px-5 py-4">
+      <div>
+        <h2 className="font-medium text-ink">Till/paybill payments to match ({data.length})</h2>
+        <p className="mt-0.5 text-sm text-ink-2">Paid to Syltech from the M-Pesa menu, but the account didn&rsquo;t match an invoice. Type the invoice it&rsquo;s for.</p>
+      </div>
+      {err && <Alert>{err}</Alert>}
+      <ul className="divide-y divide-line">
+        {data.map((r) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-3 py-2.5 text-sm">
+            <span className="w-28 font-mono text-ink">{money(r.amount)}</span>
+            <span className="min-w-0 flex-1 text-ink-2">
+              {r.payer || r.phone || "Unknown payer"} · account <span className="font-mono text-ink">{r.account || "—"}</span> · <span className="font-mono">{r.receipt}</span> · {day(r.created_at)}
+            </span>
+            <input aria-label="Invoice number" placeholder="SYL-2026-11-0042" value={number[r.id] ?? ""}
+              onChange={(e) => setNumber((n) => ({ ...n, [r.id]: e.target.value }))}
+              className="h-9 w-44 rounded-md border border-line-strong bg-surface px-2.5 font-mono text-sm focus:border-teal focus:outline-none" />
+            <Button variant="secondary" className="h-9" loading={busy === r.id} disabled={plain(number[r.id] ?? "").length < 6} onClick={() => assign(r)}>Assign</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

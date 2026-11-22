@@ -11,6 +11,7 @@ import { coverage, HOME_AREA, Near, NearViewport, viewOf } from "@/components/ne
 import { CATEGORY, SiteFooter, SiteNav, type SiteFaq, type SitePost } from "@/components/site-chrome";
 import { cx } from "@/components/ui";
 import type { Band, Tariff } from "@/lib/api";
+import { IfSignup } from "@/components/if-signup";
 
 const RegionMap = dynamic(() => import("@/components/region-map").then((m) => m.RegionMap), {
   ssr: false,
@@ -67,9 +68,11 @@ function Hero({ onFind }: { onFind: () => void }) {
             <button onClick={onFind} className="inline-flex h-12 items-center gap-2 rounded-xl bg-violet px-5 font-semibold text-white shadow-[0_10px_24px_-10px_rgb(107_76_240/0.7)] transition-colors hover:bg-violet-hover">
               <Crosshair size={18} /> Find internet near me
             </button>
-            <Link href="/signup" className="inline-flex h-12 items-center gap-2 rounded-xl border border-ink/15 bg-surface/80 px-5 font-medium text-ink backdrop-blur hover:border-ink/40">
-              I run an ISP <ArrowRight size={17} />
-            </Link>
+            <IfSignup>
+              <Link href="/signup" className="inline-flex h-12 items-center gap-2 rounded-xl border border-ink/15 bg-surface/80 px-5 font-medium text-ink backdrop-blur hover:border-ink/40">
+                I run an ISP <ArrowRight size={17} />
+              </Link>
+            </IfSignup>
           </div>
           <Legend />
         </div>
@@ -181,7 +184,9 @@ function Pricing() {
           <span className="text-ink-2">You&rsquo;d pay Syltech</span>
           <span className="text-4xl font-semibold tabular-nums tracking-[-0.02em] text-ink">{tariff ? kes(p + h) : "…"}<span className="text-base font-normal text-muted"> /month</span></span>
         </div>
-        <Link href="/signup" className="mt-6 flex h-12 items-center justify-center gap-2 rounded-xl bg-ink font-semibold text-page hover:bg-teal-hover">Create your ISP account <ArrowRight size={17} /></Link>
+        <IfSignup otherwise={<p className="mt-6 text-center text-sm text-ink-2">New ISPs join Syltech by invitation for now. Already invited? Use the link in your email.</p>}>
+          <Link href="/signup" className="mt-6 flex h-12 items-center justify-center gap-2 rounded-xl bg-ink font-semibold text-page hover:bg-teal-hover">Create your ISP account <ArrowRight size={17} /></Link>
+        </IfSignup>
       </div>
     </div>
   );
@@ -309,7 +314,7 @@ function Closing({ onFind }: { onFind: () => void }) {
         <p className="max-w-xl text-2xl font-semibold leading-snug tracking-[-0.02em] text-page">Looking for internet, or selling it? Both start here.</p>
         <div className="flex flex-wrap gap-3">
           <button onClick={onFind} className="inline-flex h-12 items-center gap-2 rounded-xl bg-violet px-5 font-semibold text-white hover:bg-violet-hover"><Crosshair size={18} /> Find internet</button>
-          <Link href="/signup" className="inline-flex h-12 items-center gap-2 rounded-xl bg-page px-5 font-semibold text-ink">Start as a provider <ArrowRight size={17} /></Link>
+          <IfSignup><Link href="/signup" className="inline-flex h-12 items-center gap-2 rounded-xl bg-page px-5 font-semibold text-ink">Start as a provider <ArrowRight size={17} /></Link></IfSignup>
         </div>
       </div>
     </section>

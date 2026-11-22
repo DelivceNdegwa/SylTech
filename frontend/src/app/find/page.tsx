@@ -6,6 +6,7 @@ import { ArrowRight, Search } from "lucide-react";
 
 import { Near } from "@/components/near-you";
 import { SiteFooter, SiteNav } from "@/components/site-chrome";
+import { IfSignup } from "@/components/if-signup";
 
 type Provider = { name: string; slug: string };
 
@@ -67,7 +68,7 @@ function ByName() {
             <h3 className="font-semibold text-ink">Home internet customer?</h3>
             <p className="mt-1 text-ink-2">Pay any time from the M-Pesa menu: Paybill, your provider&rsquo;s number, and your username as the account.</p>
           </div>
-          <p className="text-sm text-muted">Run an internet business? <Link href="/login" className="text-ink underline underline-offset-4">ISP sign in</Link> or <Link href="/signup" className="text-ink underline underline-offset-4">start free</Link>.</p>
+          <p className="text-sm text-muted">Run an internet business? <Link href="/login" className="text-ink underline underline-offset-4">ISP sign in</Link><IfSignup> or <Link href="/signup" className="text-ink underline underline-offset-4">start free</Link></IfSignup>.</p>
         </div>
       </div>
     </section>

@@ -146,6 +146,11 @@ def payment_ways(isp) -> dict:
     return {"prompt": prompt, "direct": direct}
 
 
+def plain_account(v) -> str:
+    """What someone typed as the account, compared loosely: "syl-2026-11 0042" == "SYL2026110042"."""
+    return "".join(ch for ch in str(v or "").upper() if ch.isalnum())
+
+
 def _account_code() -> str:
     """Short and easy to type on a phone: 6 characters, no 0/O or 1/I to confuse."""
     import secrets as _s
@@ -154,16 +159,17 @@ def _account_code() -> str:
     return "".join(_s.choice(alphabet) for _ in range(6))
 
 
-def start_direct(*, isp, purpose: str, phone: str, amount: Decimal, reference: str = "", meta: dict | None = None):
+def start_direct(*, isp, purpose: str, phone: str, amount: Decimal, reference: str = "", meta: dict | None = None,
+                 account_code: str | None = None):
     """A customer will pay the till/paybill themselves. Record what we expect (amount, the phone they said they'll
     pay from, and for a paybill a short account code to type); the C2B confirmation completes it (match_direct)."""
     from apps.core.errors import ApiError
 
     cfg = MpesaConfig.objects.filter(isp=isp).first()
     if cfg is None or not cfg.direct_ready:
-        raise ApiError("This hotspot doesn't take till or paybill payments yet.", code="direct_off")
+        raise ApiError("Till or paybill payments aren't switched on here yet.", code="direct_off")
     charge, test_mode = mode.charge_for(Gateway.MPESA, Decimal(amount))
-    code = _account_code() if cfg.kind == MpesaConfig.Kind.PAYBILL else ""
+    code = (account_code or _account_code()) if cfg.kind == MpesaConfig.Kind.PAYBILL else ""
     return MpesaTransaction.objects.create(
         gateway=Gateway.MPESA, config=cfg, isp=isp, purpose=purpose, reference=reference or code, phone=phone,
         amount=amount, charged_amount=charge, test_mode=test_mode, status=MpesaTransaction.Status.AWAITING,
@@ -178,7 +184,7 @@ def match_direct(c2b_tx) -> MpesaTransaction | None:
     waiting = MpesaTransaction.objects.select_for_update().filter(
         isp_id=c2b_tx.isp_id, status=MpesaTransaction.Status.AWAITING, created_at__gte=since,
         charged_amount__lte=c2b_tx.amount).order_by("created_at")
-    account = str((c2b_tx.meta or {}).get("account", "")).strip().upper()
+    account = plain_account((c2b_tx.meta or {}).get("account", ""))
     tx = None
     if account:
         tx = next((t for t in waiting if (t.meta or {}).get("account_code") == account), None)
@@ -194,7 +200,8 @@ def match_direct(c2b_tx) -> MpesaTransaction | None:
     MpesaTransaction.objects.filter(pk=c2b_tx.pk).update(receipt=None, status=MpesaTransaction.Status.MERGED)
     tx.status, tx.result_code = MpesaTransaction.Status.PAID, "0"
     tx.receipt, tx.paid_at = c2b_tx.receipt, timezone.now()
-    tx.meta = {**(tx.meta or {}), "paid_by": str(c2b_tx.pk), "payer": (c2b_tx.meta or {}).get("payer", "")}
+    tx.meta = {**(tx.meta or {}), "paid_by": str(c2b_tx.pk), "payer": (c2b_tx.meta or {}).get("payer", ""),
+               "paid_amount": str(c2b_tx.amount)}
     tx.save(update_fields=["status", "result_code", "receipt", "paid_at", "meta"])
     transaction.on_commit(lambda: fulfil(tx.pk))
     return tx
@@ -230,7 +237,10 @@ def fulfil(tx_id) -> None:
         tx = MpesaTransaction.objects.select_for_update().get(pk=tx_id)
         if tx.status != MpesaTransaction.Status.PAID or tx.fulfilled_at is not None:
             return  # not paid, or already done: exactly once
-        handler = FULFILMENT.get(tx.purpose)
+        key = tx.purpose
+        if tx.purpose == MpesaTransaction.Purpose.PAYBILL and tx.isp_id is None:
+            key = "platform_c2b"  # paid to Syltech's own till/paybill: an ISP paying its invoice (apps.billing)
+        handler = FULFILMENT.get(key)
         if handler is None:
             tx.fulfilled_at = timezone.now()
             tx.save(update_fields=["fulfilled_at"])
@@ -357,7 +367,8 @@ def handle_c2b(token: str, body: dict) -> bool:
     then matched to a customer by the account number they typed (see subscribers.paybill)."""
     from django.db import IntegrityError
 
-    cfg = MpesaConfig.objects.filter(c2b_token=token).exclude(isp__isnull=True).first() if token else None
+    # An ISP's till/paybill (customers paying the ISP) or Syltech's own (ISPs paying their Syltech invoices)
+    cfg = MpesaConfig.objects.filter(c2b_token=token).first() if token else None
     if cfg is None or not isinstance(body, dict):
         return False
     receipt = str(body.get("TransID") or "")[:20]

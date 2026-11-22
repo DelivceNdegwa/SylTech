@@ -8,6 +8,7 @@ import { ArrowRight, Crosshair, LoaderCircle, MapPin, Search } from "lucide-reac
 import { MapLoader } from "@/components/map-loader";
 import type { Site } from "@/components/region-map";
 import { cx } from "@/components/ui";
+import { IfSignup } from "@/components/if-signup";
 
 /* "Internet near you": which providers' networks reach a place, on the clay map. Used on the landing
    page and on /find. */
@@ -182,8 +183,10 @@ export function Near({ handle, title = "Internet near you.", headingLevel = 2 }:
             ) : isps.length === 0 ? (
               <div className="rounded-2xl bg-surface px-6 py-8">
                 <p className="text-lg font-medium text-ink">No provider on Syltech covers {where} yet.</p>
-                <p className="mt-2 text-ink-2">Run an internet business around here? Put your network on the map.</p>
-                <Link href="/signup" className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-ink px-4 font-semibold text-page">Start as a provider <ArrowRight size={16} /></Link>
+                <IfSignup>
+                  <p className="mt-2 text-ink-2">Run an internet business around here? Put your network on the map.</p>
+                  <Link href="/signup" className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-ink px-4 font-semibold text-page">Start as a provider <ArrowRight size={16} /></Link>
+                </IfSignup>
               </div>
             ) : (
               <>

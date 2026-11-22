@@ -259,11 +259,15 @@ def payment_succeeded(tx) -> None:
         raise ValueError("Paid, but the invoice no longer exists. Record it manually.")
     if InvoiceEntry.objects.filter(payment=tx).exists():
         return
-    record_payment(inv, amount=tx.amount, method=tx.gateway, reference=tx.receipt or "", tx=tx,
+    # paid at the till/paybill: record what actually arrived (it may be more than the balance)
+    amount = Decimal((tx.meta or {}).get("paid_amount") or tx.amount)
+    record_payment(inv, amount=amount, method=tx.gateway, reference=tx.receipt or "", tx=tx,
                    actor=tx.initiated_by)
 
 
 def payment_failed(tx) -> None:
+    if (tx.meta or {}).get("direct"):
+        return  # they said they'd pay at the till/paybill and didn't (yet): nothing failed on the invoice
     inv = Invoice.objects.filter(pk=(tx.meta or {}).get("invoice_id")).first()
     if inv is None:
         return
@@ -274,3 +278,76 @@ def payment_failed(tx) -> None:
         if inv.status in (Invoice.Status.DUE, Invoice.Status.FAILED):  # partly paid stays partly paid
             inv.status, inv.status_reason = Invoice.Status.FAILED, tx.failure_reason[:255]
             inv.save(update_fields=["status", "status_reason", "updated_at"])
+
+
+# ---- paying Syltech's own till/paybill from the M-Pesa menu -------------------------------------------
+
+def account_for(inv: Invoice) -> str:
+    """The paybill account number for an invoice: its number without dashes (SYL2026110042)."""
+    from apps.payments.services import plain_account
+
+    return plain_account(inv.number)
+
+
+def pay_ways() -> dict:
+    """How ISPs can pay Syltech: {"prompt": bool, "direct": {kind, number} | None} (Syltech's own settings)."""
+    from apps.payments.services import payment_ways
+
+    return payment_ways(None)
+
+
+def start_direct_payment(inv: Invoice, *, phone: str, user=None):
+    """The ISP will pay Syltech's till/paybill from the M-Pesa menu: record what we expect, then wait."""
+    from apps.payments import services as payments
+
+    if not payable(inv):
+        raise ApiError("This invoice isn't open for payment.", code="invoice_not_open")
+    if inv.balance <= 0:
+        raise ApiError("Nothing is owed on this invoice.", code="nothing_due")
+    tx = payments.start_direct(isp=None, purpose="isp_invoice", phone=phone, amount=inv.balance,
+                               reference=inv.number[-12:], account_code=account_for(inv),
+                               meta={"invoice_id": str(inv.pk), "isp_id": str(inv.isp_id)})
+    if user is not None:
+        tx.initiated_by = user
+        tx.save(update_fields=["initiated_by"])
+    return tx
+
+
+def platform_paybill(tx) -> None:
+    """Fulfilment for money paid to Syltech's till/paybill (registered in apps.py). Runs once per payment:
+    a waiting "pay at till/paybill" request first, then the invoice number typed as the account; anything
+    else waits under Platform → Billing for staff to assign. Money is never dropped."""
+    from apps.payments.services import match_direct, plain_account
+    from apps.subscribers.paybill import TEST_ACCOUNT
+
+    account = plain_account((tx.meta or {}).get("account", ""))
+    if account == TEST_ACCOUNT:
+        tx.meta = {**(tx.meta or {}), "test": True}
+        tx.save(update_fields=["meta"])
+        return
+    matched = match_direct(tx)
+    if matched is not None:
+        tx.meta = {**(tx.meta or {}), "for_payment": str(matched.pk)}
+        tx.save(update_fields=["meta"])
+        return
+    inv = None
+    if account:
+        candidates = Invoice.objects.select_related("isp").filter(number__iendswith=account[-4:])
+        inv = next((i for i in candidates if account_for(i) == account), None)
+    if inv is None or not payable(inv):
+        tx.meta = {**(tx.meta or {}), "needs_invoice": True}
+        tx.save(update_fields=["meta"])
+        return
+    assign_paybill(tx, inv)
+
+
+def assign_paybill(tx, inv: Invoice, *, actor=None, request=None) -> InvoiceEntry:
+    """Apply a till/paybill payment to an invoice (matched by account, or chosen by Syltech staff)."""
+    if InvoiceEntry.objects.filter(payment=tx).exists():
+        raise ApiError("This payment is already on an invoice.", code="already_assigned")
+    entry = record_payment(inv, amount=tx.amount, method="mpesa", reference=tx.receipt or "", tx=tx, actor=actor,
+                           request=request, reason="" if actor is None else "Matched by Syltech staff")
+    meta = {k: v for k, v in (tx.meta or {}).items() if k != "needs_invoice"}
+    tx.meta = {**meta, "invoice_id": str(inv.pk), "isp_id": str(inv.isp_id)}
+    tx.save(update_fields=["meta"])
+    return entry

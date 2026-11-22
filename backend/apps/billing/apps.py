@@ -12,3 +12,4 @@ class BillingConfig(AppConfig):
 
         payments.register_fulfilment("isp_invoice", services.payment_succeeded)
         payments.register_failure("isp_invoice", services.payment_failed)
+        payments.register_fulfilment("platform_c2b", services.platform_paybill)

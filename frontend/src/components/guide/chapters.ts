@@ -183,7 +183,7 @@ export const CHAPTERS: Chapter[] = [
         body: "Every alert appears in the bell. Choose which ones also come by email (outages to technicians, invoices to finance), and whether customers get receipts by email." },
       { route: "/settings/billing", target: ["billing", "settings-tabs"], mood: "think", title: "Your Syltech bill",
         body: "Based on how many subscribers you have. SMS you send through Syltech and Team members appear as their own lines.",
-        tip: "On a free trial? Pay this month's bill so far from here to keep going when it ends. If it ends unpaid, the dashboard opens only Billing and Syltech support until you pay." },
+        tip: "Open an invoice to pay by M-Pesa prompt or at Syltech's till/paybill. On a free trial? Pay this month's bill so far from here to keep going when it ends. If it ends unpaid, the dashboard opens only Billing and Syltech support until you pay." },
       { route: "/settings/qr", target: ["qr-packages", "settings-tabs"], mood: "point", title: "QR codes to share",
         body: "One code opens your packages page, the other joins your Wi-Fi by itself. Print a poster for the shop counter, or download the picture for WhatsApp and flyers.",
         tip: "Renamed your Wi-Fi? Print the Wi-Fi code again: it carries the name." },
@@ -286,7 +286,8 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
     id: "p_money", section: ["billing", "tariff"], title: "Billing and the tariff", blurb: "What ISPs pay and how.", minutes: 1,
     steps: [
       { route: "/platform/billing", target: ["header"], mood: "point", title: "Invoices",
-        body: "One invoice per ISP per month: the PPPoE and hotspot tariff, plus SMS and Team if they use them. Record payments and reverse mistakes here." },
+        body: "One invoice per ISP per month: the PPPoE and hotspot tariff, plus SMS and Team if they use them. Record payments and reverse mistakes here.",
+        tip: "ISPs can pay at Syltech's till or paybill from the M-Pesa menu (account: the invoice number). A payment that matches no invoice shows at the top here; type the invoice number to apply it." },
       { route: "/platform/tariff", target: ["header"], mood: "think", title: "The tariff and add-on rates",
         body: "Bands by number of customers, and the rates for paid add-ons. ISPs see a rate and agree to it before an add-on is switched on." },
     ],
@@ -296,6 +297,8 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
     steps: [
       { route: "/platform/sms", target: ["header"], mood: "point", title: "SMS providers",
         body: "Add a provider from its curl example, test it with real details, then verify it. Only verified providers reach ISPs." },
+      { route: "/platform/settings", target: ["header"], mood: "point", title: "Syltech's payment account",
+        body: "Where ISPs pay their Syltech bill: an M-Pesa prompt, Syltech's till or paybill from the M-Pesa menu, or both. Turn on till/paybill payments and press Test to see a payment arrive." },
       { route: "/platform/settings/security", target: ["header"], mood: "think", title: "Keys and payment mode",
         body: "Key rotation, and test mode for payments (token charges while testing with real phones)." },
       { route: "/platform/settings/router-setup", target: ["header"], mood: "point", title: "Router setup",

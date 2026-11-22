@@ -120,6 +120,7 @@ class IspBillingOut(Schema):
     current: InvoiceOut
     invoices: list[InvoiceOut]
     outstanding: Decimal
+    ways: dict = {}  # how to pay Syltech: {"prompt": bool, "direct": {kind, number} | None}
 
 
 @isp_router.get("", response=IspBillingOut)
@@ -130,7 +131,7 @@ def my_billing(request):
     invoices = list(Invoice.objects.filter(isp=ctx.isp).exclude(pk=current.pk).select_related("isp")[:24])
     outstanding = Invoice.objects.filter(isp=ctx.isp, status__in=Invoice.OPEN).aggregate(
         s=Sum(F("amount") - F("amount_paid")))["s"] or Decimal(0)
-    return {"current": current, "invoices": invoices, "outstanding": outstanding}
+    return {"current": current, "invoices": invoices, "outstanding": outstanding, "ways": services.pay_ways()}
 
 
 def _my_invoice(ctx, invoice_id) -> Invoice:
@@ -151,6 +152,25 @@ def pay_invoice(request, invoice_id: UUID, data: PayIn):
     check_rate_limit("invoice-pay", str(ctx.isp.pk), limit=10, window_seconds=600)
     tx = services.start_payment(_my_invoice(ctx, invoice_id), phone=data.phone, user=request.auth)
     return 202, tx
+
+
+class DirectOut(Schema):
+    id: UUID
+    kind: str      # paybill | till
+    number: str    # Syltech's paybill or till
+    account: str   # paybill: the account number to type (the invoice number)
+    amount: str
+
+
+@isp_router.post("/invoices/{invoice_id}/pay-direct", response={202: DirectOut})
+def pay_invoice_direct(request, invoice_id: UUID, data: PayIn):
+    """Pay Syltech's till/paybill from the M-Pesa menu: shows where and how much, then the page waits for it."""
+    ctx = get_tenant(request, roles=("owner", "admin", "finance"))
+    check_rate_limit("invoice-pay", str(ctx.isp.pk), limit=10, window_seconds=600)
+    tx = services.start_direct_payment(_my_invoice(ctx, invoice_id), phone=data.phone, user=request.auth)
+    m = tx.meta or {}
+    return 202, {"id": tx.pk, "kind": m.get("kind", ""), "number": m.get("number", ""),
+                 "account": m.get("account_code", ""), "amount": str(tx.charge)}
 
 
 @isp_router.get("/payments/{tx_id}", response=TxOut)
@@ -265,3 +285,41 @@ def reverse(request, entry_id: int, data: ReverseIn):
 def roll_now(request):
     """Open this month's invoices and close finished months now (normally hourly)."""
     return services.roll()
+
+
+# ---- Platform: till/paybill payments that matched no invoice ---------------------------------------------
+
+class UnmatchedOut(Schema):
+    id: UUID
+    amount: Decimal
+    receipt: str | None
+    account: str
+    payer: str
+    phone: str
+    created_at: datetime
+
+
+@platform_router.get("/unmatched", response=list[UnmatchedOut])
+def unmatched(request):
+    """Money paid to Syltech's till/paybill that couldn't be matched to an invoice (wrong account number, or a
+    till payment nobody said they'd make). Staff choose the invoice; it's never dropped."""
+    rows = MpesaTransaction.objects.filter(isp__isnull=True, purpose=MpesaTransaction.Purpose.PAYBILL,
+                                           status=MpesaTransaction.Status.PAID,
+                                           meta__needs_invoice=True).order_by("-created_at")[:100]
+    return [{"id": t.pk, "amount": t.amount, "receipt": t.receipt, "account": (t.meta or {}).get("account", ""),
+             "payer": (t.meta or {}).get("payer", ""), "phone": t.phone, "created_at": t.created_at} for t in rows]
+
+
+class AssignIn(Schema):
+    invoice_id: UUID
+
+
+@platform_router.post("/unmatched/{tx_id}/assign", response=InvoiceDetail)
+def assign_unmatched(request, tx_id: UUID, data: AssignIn):
+    tx = MpesaTransaction.objects.filter(pk=tx_id, isp__isnull=True, purpose=MpesaTransaction.Purpose.PAYBILL,
+                                         status=MpesaTransaction.Status.PAID, meta__needs_invoice=True).first()
+    if tx is None:
+        raise NotFound("Payment not found, or it's already on an invoice.")
+    inv = _invoice(data.invoice_id)
+    services.assign_paybill(tx, inv, actor=request.auth, request=request)
+    return _detail(_invoice(inv.pk))
