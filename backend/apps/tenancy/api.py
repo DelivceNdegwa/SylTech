@@ -179,6 +179,7 @@ class ISPRowOut(Schema):
     owner_email: str
     tier_expires_at: datetime | None
     created_at: datetime
+    owner_joined: bool = True
 
 
 class ISPPageOut(Schema):
@@ -276,6 +277,41 @@ def _isp_access(role: str) -> dict:
     from apps.accounts import roles
 
     return {k: "write" for k in roles.ISP_SECTIONS} if role == roles.OWNER else roles.access(roles.ISP_SECTIONS, role)
+
+
+@isp_router.get("/qr")
+def isp_qr(request, target: Literal["packages", "wifi"] = "packages", fmt: Literal["svg", "png"] = "svg",
+           download: bool = False):
+    """A QR code customers scan. `packages`: opens this ISP's sign-in page with its packages (share anywhere).
+    `wifi`: joins the ISP's open Wi-Fi by itself (put it up at the hotspot); the sign-in page then pops up."""
+    import io
+
+    import segno
+    from django.conf import settings
+    from django.http import HttpResponse
+
+    from apps.routers.models import wifi_name_or_default
+
+    isp = get_tenant(request).isp
+    if target == "wifi":
+        ssid = wifi_name_or_default(isp.wifi_name or isp.name)
+        esc = "".join("\\" + ch if ch in '\\;,:"' else ch for ch in ssid)  # the Wi-Fi QR format's escapes
+        data = f"WIFI:T:nopass;S:{esc};;"
+    else:
+        data = f"{(settings.SITE_URL or settings.PUBLIC_BASE_URL).rstrip('/')}/portal/{isp.slug}?from=qr"
+    qr = segno.make(data, error="m", micro=False)
+    out = io.BytesIO()
+    if fmt == "png":
+        qr.save(out, kind="png", scale=12, border=3)
+        ctype = "image/png"
+    else:
+        qr.save(out, kind="svg", scale=10, border=3, xmldecl=False, svgns=True, nl=False)
+        ctype = "image/svg+xml"
+    res = HttpResponse(out.getvalue(), content_type=ctype)
+    res["Cache-Control"] = "private, max-age=300"
+    if download:
+        res["Content-Disposition"] = f'attachment; filename="{isp.slug}-{target}-qr.{fmt}"'
+    return res
 
 
 @isp_router.get("/listing")
@@ -479,13 +515,105 @@ def list_isps(request, filters: Query[ISPListQuery]):
     start = (filters.page - 1) * filters.page_size
     rows = qs[start:start + filters.page_size]
     return {
-        "items": [{"id": i.pk, "name": i.name, "slug": i.slug, "email": i.email,
-                   "phone": i.phone, "status": i.status, "tier_code": i.tier.code,
-                   "tier_name": i.tier.name, "owner_email": i.owner.email,
-                   "tier_expires_at": i.tier_expires_at, "created_at": i.created_at}
-                  for i in rows],
+        "items": [_row(i) for i in rows],
         "total": total, "page": filters.page, "page_size": filters.page_size,
     }
+
+
+class AddISPIn(Schema):
+    isp_name: str = Field(min_length=2, max_length=120)
+    owner_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    phone: str = Field(description=KE_PHONE_HELP)
+    tier_id: int | None = None
+    addons: list[Literal["sms", "vouchers", "reports"]] = Field(default_factory=list, max_length=3)
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str) -> str:
+        from apps.payments.models import normalize_phone
+
+        p = normalize_phone(v)
+        if not p:
+            raise ValueError("Enter a Kenyan mobile number, e.g. 0712 345 678.")
+        return p
+
+
+class AddedISPOut(Schema):
+    isp: ISPRowOut
+    token: str  # the owner's invitation (shown once, to the person who added it)
+
+
+def _row(isp) -> dict:
+    return {"id": isp.pk, "name": isp.name, "slug": isp.slug, "email": isp.email, "phone": isp.phone,
+            "status": isp.status, "tier_code": isp.tier.code, "tier_name": isp.tier.name,
+            "owner_email": isp.owner.email, "tier_expires_at": isp.tier_expires_at, "created_at": isp.created_at,
+            "owner_joined": isp.owner.has_usable_password()}
+
+
+@platform_router.post("/isps", response={201: AddedISPOut})
+def add_isp(request, data: AddISPIn):
+    """Syltech staff add an ISP (sign-up can be invitation-only). The owner gets an email with a link to choose
+    their password; the link is also returned once, to share by WhatsApp or SMS."""
+    from apps.accounts import invites, tokens
+
+    require_platform_admin(request)
+    tier = get_object_or_404(Tier, pk=data.tier_id) if data.tier_id else None
+    user, isp = services.register_isp(isp_name=data.isp_name, owner_name=data.owner_name, email=str(data.email),
+                                      phone=data.phone, password=None, addons=data.addons, tier=tier,
+                                      request=request, by_platform=True)
+    token = invites.make(user, tokens.ISP)
+    invites.send_invite_email(user, tokens.ISP, token, workspace=isp.name, role="the owner",
+                              by=request.auth.full_name or "Syltech")
+    isp = ISP.objects.select_related("tier", "owner").get(pk=isp.pk)
+    return 201, {"isp": _row(isp), "token": token}
+
+
+@platform_router.post("/isps/{isp_id}/invite", response=AddedISPOut)
+def reinvite_owner(request, isp_id: UUID):
+    """A fresh invitation link for an owner who hasn't joined yet (the old one stops working)."""
+    from apps.accounts import invites, tokens
+
+    require_platform_admin(request)
+    isp = get_object_or_404(ISP.objects.select_related("tier", "owner"), pk=isp_id)
+    if isp.owner.has_usable_password():
+        raise ApiError("The owner has already joined. They can reset their password from the sign-in page.",
+                       code="already_joined")
+    invites.renew(isp.owner)
+    token = invites.make(isp.owner, tokens.ISP)
+    invites.send_invite_email(isp.owner, tokens.ISP, token, workspace=isp.name, role="the owner",
+                              by=request.auth.full_name or "Syltech")
+    audit.record("isp.owner_reinvited", request=request, isp=isp, target=isp)
+    return {"isp": _row(isp), "token": token}
+
+
+@platform_router.get("/isps/{isp_id}/setup")
+def isp_setup(request, isp_id: UUID):
+    """Where an ISP is in setting up, for support staff helping them: each step, done or not, and what's next."""
+    from apps.packages.models import Package
+    from apps.payments import services as payments
+    from apps.routers.models import Router
+    from apps.subscribers import listing
+
+    require_platform_admin(request)
+    isp = get_object_or_404(ISP.objects.select_related("owner"), pk=isp_id)
+    routers = Router.objects.filter(isp=isp, enabled=True)
+    ways = payments.payment_ways(isp)
+    hotspot = routers.filter(hotspot_state="ready").exists()
+    vis = listing.status(isp)
+    steps = [
+        ("joined", "The owner has joined (chosen a password)", isp.owner.has_usable_password()),
+        ("router", "A router is added", routers.exists()),
+        ("online", "A router is online", routers.filter(status=Router.Status.ONLINE).exists()),
+        ("hotspot", "Hotspot set up on a router", hotspot),
+        ("packages", "Packages to sell", Package.objects.filter(isp=isp, is_active=True).exists()),
+        ("payments", "Customers can pay (M-Pesa prompt or till/paybill)", ways["prompt"] or bool(ways["direct"])),
+        ("listed", "Customers can find them on Syltech's map", vis["listed"]),
+    ]
+    return {"isp": {"id": str(isp.pk), "name": isp.name, "slug": isp.slug, "owner": isp.owner.full_name,
+                    "owner_email": isp.owner.email, "phone": isp.phone},
+            "steps": [{"key": k, "label": label, "done": done} for k, label, done in steps],
+            "ways": ways, "listing": vis["checks"]}
 
 
 @platform_router.patch("/isps/{isp_id}", response=ISPRowOut)

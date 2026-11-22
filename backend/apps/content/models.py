@@ -62,6 +62,12 @@ class Directory(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     show_unhealthy = models.BooleanField(
         default=False, help_text="List ISPs whose routers are all down right now (they can't sell until one is back).")
+    list_without_payments = models.BooleanField(
+        default=False, help_text="List ISPs on the public map before they've connected M-Pesa (customers see them but "
+                                 "pay at the venue or with vouchers).")
+    open_signup = models.BooleanField(
+        default=True,
+        help_text="Anyone can create an ISP account. Off: sign-up is by invitation (Platform → ISPs → Add).")
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:

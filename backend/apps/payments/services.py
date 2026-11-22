@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -128,6 +129,74 @@ def request_payment(*, isp, purpose: str, phone: str, amount: Decimal, reference
         reference=reference, phone=phone, amount=amount, charged_amount=charge, test_mode=test_mode,
         initiated_by=user, meta=meta or {})
     transaction.on_commit(lambda: tasks.send_prompt.delay(str(tx.pk)))
+    return tx
+
+
+# ---- customers paying the till / paybill themselves (no prompt) --------------------------------------------
+DIRECT_WINDOW = timedelta(minutes=30)  # how long a hotspot customer has to pay before we stop waiting
+
+
+def payment_ways(isp) -> dict:
+    """How a hotspot customer can pay this ISP: {"prompt": bool, "direct": {kind, number, account?} | None}."""
+    prompt = active_config(isp) is not None
+    cfg = MpesaConfig.objects.filter(isp=isp).first()
+    direct = None
+    if cfg is not None and cfg.direct_ready:
+        direct = {"kind": cfg.kind, "number": cfg.party_b}
+    return {"prompt": prompt, "direct": direct}
+
+
+def _account_code() -> str:
+    """Short and easy to type on a phone: 6 characters, no 0/O or 1/I to confuse."""
+    import secrets as _s
+
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(_s.choice(alphabet) for _ in range(6))
+
+
+def start_direct(*, isp, purpose: str, phone: str, amount: Decimal, reference: str = "", meta: dict | None = None):
+    """A customer will pay the till/paybill themselves. Record what we expect (amount, the phone they said they'll
+    pay from, and for a paybill a short account code to type); the C2B confirmation completes it (match_direct)."""
+    from apps.core.errors import ApiError
+
+    cfg = MpesaConfig.objects.filter(isp=isp).first()
+    if cfg is None or not cfg.direct_ready:
+        raise ApiError("This hotspot doesn't take till or paybill payments yet.", code="direct_off")
+    charge, test_mode = mode.charge_for(Gateway.MPESA, Decimal(amount))
+    code = _account_code() if cfg.kind == MpesaConfig.Kind.PAYBILL else ""
+    return MpesaTransaction.objects.create(
+        gateway=Gateway.MPESA, config=cfg, isp=isp, purpose=purpose, reference=reference or code, phone=phone,
+        amount=amount, charged_amount=charge, test_mode=test_mode, status=MpesaTransaction.Status.AWAITING,
+        meta={**(meta or {}), "direct": True, "account_code": code, "kind": cfg.kind, "number": cfg.party_b})
+
+
+def match_direct(c2b_tx) -> MpesaTransaction | None:
+    """A till/paybill payment arrived: is a hotspot customer waiting for it? Matched by, in order: the account
+    code they were given (paybill), the phone they said they'd pay from, or (when Safaricom hides the number)
+    the only waiting payment of that amount. Enough money is required; the rest of the flow is unchanged."""
+    since = timezone.now() - DIRECT_WINDOW
+    waiting = MpesaTransaction.objects.select_for_update().filter(
+        isp_id=c2b_tx.isp_id, status=MpesaTransaction.Status.AWAITING, created_at__gte=since,
+        charged_amount__lte=c2b_tx.amount).order_by("created_at")
+    account = str((c2b_tx.meta or {}).get("account", "")).strip().upper()
+    tx = None
+    if account:
+        tx = next((t for t in waiting if (t.meta or {}).get("account_code") == account), None)
+    if tx is None and c2b_tx.phone:
+        tx = waiting.filter(phone=c2b_tx.phone).first()
+    if tx is None and not c2b_tx.phone:
+        same = list(waiting.filter(charged_amount=c2b_tx.amount)[:2])
+        tx = same[0] if len(same) == 1 else None
+    if tx is None:
+        return None
+    # One payment, one row that counts: the customer's payment takes the receipt (it's unique, so a Safaricom
+    # retry is still recognised) and the incoming record steps aside as "merged" (out of lists and totals).
+    MpesaTransaction.objects.filter(pk=c2b_tx.pk).update(receipt=None, status=MpesaTransaction.Status.MERGED)
+    tx.status, tx.result_code = MpesaTransaction.Status.PAID, "0"
+    tx.receipt, tx.paid_at = c2b_tx.receipt, timezone.now()
+    tx.meta = {**(tx.meta or {}), "paid_by": str(c2b_tx.pk), "payer": (c2b_tx.meta or {}).get("payer", "")}
+    tx.save(update_fields=["status", "result_code", "receipt", "paid_at", "meta"])
+    transaction.on_commit(lambda: fulfil(tx.pk))
     return tx
 
 
@@ -263,9 +332,10 @@ def enable_c2b(isp, request=None) -> MpesaConfig:
     from apps.core import demo
     from apps.core.errors import ApiError
 
-    cfg = active_config(isp)
-    if not isinstance(cfg, MpesaConfig):
-        raise ApiError("Paybill payments need M-Pesa (Daraja) set up as your payment method.", code="c2b_needs_mpesa")
+    # Only the Daraja keys and the number are needed to hear about till/paybill payments (no passkey).
+    cfg = MpesaConfig.objects.filter(isp=isp).first()
+    if cfg is None or not cfg.has_number or not cfg.keys_set:
+        raise ApiError("Save your M-Pesa (Daraja) number and keys first.", code="c2b_needs_mpesa")
     if not cfg.c2b_token:
         cfg.c2b_token = new_callback_token()
         cfg.save(update_fields=["c2b_token"])

@@ -213,11 +213,23 @@ def audience_log(request, action: str, obj) -> None:
 
 class DirectoryIO(Schema):
     show_unhealthy: bool
+    list_without_payments: bool = False
+    open_signup: bool = True
+
+
+FLAGS = ("show_unhealthy", "list_without_payments", "open_signup")
 
 
 @platform_router.get("/directory", response=DirectoryIO)
 def get_directory(request):
-    return {"show_unhealthy": Directory.get().show_unhealthy}
+    d = Directory.get()
+    return {f: getattr(d, f) for f in FLAGS}
+
+
+@public_router.get("/signup", auth=None)
+def signup_open(request):
+    """Whether the public ISP sign-up is open (Platform → Site content); the sign-up page asks first."""
+    return {"open": Directory.get().open_signup}
 
 
 @platform_router.put("/directory", response=DirectoryIO)
@@ -227,13 +239,15 @@ def put_directory(request, data: DirectoryIO):
     from apps.subscribers.portal_api import forget_near
 
     d = Directory.get()
-    if d.show_unhealthy != data.show_unhealthy:
-        d.show_unhealthy = data.show_unhealthy
-        d.save(update_fields=["show_unhealthy", "updated_at"])
-        audit.record("content.directory_changed", request=request, payload={"show_unhealthy": d.show_unhealthy})
+    changed = {f: getattr(data, f) for f in FLAGS if getattr(d, f) != getattr(data, f)}
+    if changed:
+        for f, v in changed.items():
+            setattr(d, f, v)
+        d.save(update_fields=[*changed, "updated_at"])
+        audit.record("content.directory_changed", request=request, payload=changed)
         forget_directory()
         forget_near()
-    return {"show_unhealthy": d.show_unhealthy}
+    return {f: getattr(d, f) for f in FLAGS}
 
 
 # ---- legal pages (privacy notice, terms) -------------------------------------------------------------

@@ -153,6 +153,8 @@ RESULT_TEXT = {
     "1025": "M-Pesa couldn't send the prompt. Try again.",
     "1001": "The customer already has a payment in progress. Try again in a minute.",
     "timeout": "No answer from the payment provider.",
+    "no_payment": ("No payment arrived at the till/paybill in time. "
+                   "If you paid, show the M-Pesa message to the provider."),
 }
 
 
@@ -181,4 +183,20 @@ def register_c2b(config, *, confirmation_url: str, validation_url: str) -> None:
     })
     if str(body.get("ResponseCode", "0")) not in ("0", "00000000"):
         raise DarajaError(str(body.get("ResponseDescription") or "Safaricom didn't accept the addresses.")[:200],
+                          code=str(body.get("ResponseCode", "")))
+
+
+def c2b_simulate(config, *, amount: int, msisdn: str, bill_ref: str) -> None:
+    """Sandbox only: ask Safaricom to send a pretend till/paybill payment, as if a customer paid from the M-Pesa
+    menu. It arrives at the confirmation address like a real one."""
+    if config.environment != "sandbox":
+        raise DarajaError("Simulated payments only exist in the sandbox. Pay a small amount from your phone instead.",
+                          code="not_sandbox")
+    till = config.kind == config.Kind.TILL
+    body = _post(config, "/mpesa/c2b/v1/simulate", {
+        "ShortCode": config.party_b, "CommandID": "CustomerBuyGoodsOnline" if till else "CustomerPayBillOnline",
+        "Amount": amount, "Msisdn": msisdn, "BillRefNumber": "" if till else bill_ref,
+    })
+    if str(body.get("ResponseCode", "0")) not in ("0", "00000000"):
+        raise DarajaError(str(body.get("ResponseDescription") or "Safaricom didn't accept the simulation.")[:200],
                           code=str(body.get("ResponseCode", "")))

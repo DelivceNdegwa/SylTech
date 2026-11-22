@@ -15,14 +15,24 @@ from django.db.models import Count, Q
 DIRECTORY_KEY = "portal:directory"
 
 
-def show_unhealthy() -> bool:
+def _directory() -> dict:
     v = cache.get(DIRECTORY_KEY)
-    if v is None:
+    if not isinstance(v, dict):
         from apps.content.models import Directory
 
-        v = Directory.get().show_unhealthy
+        d = Directory.get()
+        v = {"show_unhealthy": d.show_unhealthy, "list_without_payments": d.list_without_payments}
         cache.set(DIRECTORY_KEY, v, 300)
     return v
+
+
+def show_unhealthy() -> bool:
+    return _directory()["show_unhealthy"]
+
+
+def without_payments() -> bool:
+    """Platform setting: ISPs appear on the map before they've connected M-Pesa."""
+    return _directory()["list_without_payments"]
 
 
 def forget_directory() -> None:
@@ -43,6 +53,8 @@ def listable(isp_ids) -> set:
     ids = {i for i in ids if i in routers and (unhealthy_ok or routers[i]["up"] > 0)}
     if not ids:
         return set()
+    if without_payments():
+        return ids
     gateway = dict(PaymentProfile.objects.filter(isp_id__in=ids).values_list("isp_id", "gateway"))
     from apps.security import mode
 
@@ -52,7 +64,7 @@ def listable(isp_ids) -> set:
         if not settings.DEBUG and not mode.is_test(name):  # live payments need a live account
             qs = qs.filter(environment="production")
         for cfg in qs:
-            if gateway.get(cfg.isp_id, "mpesa") == name and cfg.ready:
+            if gateway.get(cfg.isp_id, "mpesa") == name and cfg.takes_payments:
                 ok.add(cfg.isp_id)
     return ok
 
@@ -82,7 +94,8 @@ def status(isp) -> dict:
         {"key": "router", "ok": routers.exists(), "label": "At least one router is switched on", "href": "/routers"},
         {"key": "pin", "ok": routers.filter(latitude__isnull=False).exists(),
          "label": "A router has its location pinned (customers search by where they are)", "href": "/routers"},
-        {"key": "payments", "ok": bool(cfg and cfg.ready and (not live_needed or cfg.environment == "production")),
+        {"key": "payments", "ok": without_payments() or bool(
+            cfg and cfg.takes_payments and (not live_needed or cfg.environment == "production")),
          "label": "Payments are connected" + (" with a live (production) account; sandbox keys count only while "
                                               "Syltech's payments are in test mode" if live_needed else ""),
          "href": "/settings/payments"},

@@ -26,19 +26,24 @@ def _unique_slug(name: str) -> str:
     return f"{base}-{get_random_string(5, 'abcdefghijkmnpqrstuvwxyz23456789')}"
 
 
-def register_isp(*, isp_name: str, owner_name: str, email: str, phone: str, password: str,
-                 addons: list[str] | None = None, request=None) -> tuple[User, ISP]:
-    """Create owner user + ISP on the default tier + owner membership, atomically."""
+def register_isp(*, isp_name: str, owner_name: str, email: str, phone: str, password: str | None,
+                 addons: list[str] | None = None, request=None, tier=None, by_platform: bool = False
+                 ) -> tuple[User, ISP]:
+    """Create owner user + ISP on the default tier + owner membership, atomically. `password=None` (Syltech staff
+    adding an ISP): the owner gets an invitation link and chooses their own password."""
     email = email.strip().lower()
     if User.objects.filter(email=email).exists():
         raise Conflict("An account with this email already exists. Try signing in.",
                        code="email_taken")
-    tier = default_signup_tier()
+    tier = tier or default_signup_tier()
     now = timezone.now()
     try:
         with transaction.atomic():
             user = User.objects.create_user(email=email, password=password,
                                             full_name=owner_name.strip(), phone=phone)
+            if password is None:
+                user.set_unusable_password()
+                user.save(update_fields=["password"])
             isp = ISP.objects.create(
                 name=isp_name.strip(), slug=_unique_slug(isp_name), owner=user, email=email,
                 phone=phone, tier=tier, tier_started_at=now,
@@ -46,8 +51,8 @@ def register_isp(*, isp_name: str, owner_name: str, email: str, phone: str, pass
                 tier_expires_at=now + timedelta(days=tier.trial_days) if tier.trial_days else None,
             )
             Membership.objects.create(user=user, isp=isp, role=Membership.Role.OWNER)
-            audit.record("isp.registered", request=request, actor=user, isp=isp, target=isp,
-                         payload={"tier": tier.code, "addons": sorted(addons or [])})
+            audit.record("isp.registered", request=request, actor=None if by_platform else user, isp=isp, target=isp,
+                         payload={"tier": tier.code, "addons": sorted(addons or []), "by_platform": by_platform})
     except IntegrityError as exc:  # concurrent sign-up with the same email/slug
         raise Conflict("An account with this email already exists. Try signing in.",
                        code="email_taken") from exc

@@ -127,7 +127,13 @@ def csrf(request):
 
 @router.post("/register-isp", response={201: SessionOut}, auth=None)
 def register_isp(request, response: HttpResponse, data: RegisterISPIn):
-    """Create a new ISP workspace and its owner account, then sign the owner in."""
+    """Create a new ISP workspace and its owner account, then sign the owner in. Closed when the platform makes
+    sign-up invitation-only (Platform → Site content); Syltech staff then add ISPs themselves."""
+    from apps.content.models import Directory
+
+    if not Directory.get().open_signup:
+        raise PermissionDenied("Sign-up is by invitation. Contact Syltech and we'll set up your account.",
+                               code="signup_closed")
     check_rate_limit("register", client_ip(request), limit=10, window_seconds=3600)
     try:
         validate_password(data.password, User(email=data.email, full_name=data.owner_name))

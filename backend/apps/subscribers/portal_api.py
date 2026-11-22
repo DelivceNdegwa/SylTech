@@ -50,7 +50,8 @@ def _isp(slug: str) -> ISP:
 
 
 def _payments_ready(isp) -> bool:
-    return payments.active_config(isp) is not None
+    ways = payments.payment_ways(isp)
+    return ways["prompt"] or ways["direct"] is not None
 
 
 class ProviderOut(Schema):
@@ -197,6 +198,7 @@ def portal(request, slug: str):
             # wifi_name: what customers look for in their Wi-Fi list (the business Wi-Fi name, else the name)
             "isp": {"name": isp.name, "slug": isp.slug, "wifi_name": wifi_name_or_default(isp.wifi_name or isp.name)},
             "payments": _payments_ready(isp),
+            "ways": payments.payment_ways(isp),  # {"prompt": bool, "direct": {kind, number} | None}
             "vouchers": bool((isp.addons or {}).get("vouchers")),
             "packages": [{"id": str(p.id), "name": p.name, "description": p.description, "price": str(p.price),
                           "validity_value": p.validity_value, "validity_unit": p.validity_unit,
@@ -261,14 +263,42 @@ def buy(request, slug: str, data: BuyIn):
     package = Package.objects.filter(isp=isp, pk=data.package_id, kind=Package.Kind.HOTSPOT, is_active=True).first()
     if package is None:
         raise ApiError("That package isn't available any more. Pick another.", code="package_unavailable")
-    if not _payments_ready(isp):
-        raise ApiError("This hotspot isn't taking M-Pesa payments yet. Ask for a voucher.", code="payments_off")
+    if not payments.payment_ways(isp)["prompt"]:
+        raise ApiError("This hotspot isn't sending M-Pesa prompts. Pay at the till or paybill shown, or use a voucher.",
+                       code="payments_off")
     sub = _device(isp, data.mac, data.phone)
     tx = payments.request_payment(isp=isp, purpose="subscriber", phone=data.phone, amount=package.price,
                                   reference=package.name[:12], meta={"subscriber_id": str(sub.pk),
                                                                     "package_id": str(package.pk), "portal": True})
     return 202, {"id": tx.pk, "token": tx.public_token, "amount": str(tx.amount), "charged": str(tx.charge),
                  "test_mode": tx.test_mode}
+
+
+class DirectOut(Schema):
+    id: UUID
+    token: str
+    kind: str          # paybill | till
+    number: str        # the paybill or till number to pay
+    account: str = ""  # paybill: the account number to type
+    amount: str        # what to send
+
+
+@router.post("/{slug}/pay-direct", response={202: DirectOut}, auth=None)
+def pay_direct(request, slug: str, data: BuyIn):
+    """The customer will pay the till/paybill themselves (Lipa na M-Pesa). We show where and how much, then the
+    page waits; Safaricom's confirmation completes it (payments.match_direct) and the device goes online."""
+    check_rate_limit("portal-buy-ip", client_ip(request), limit=20, window_seconds=600)
+    isp = _isp(slug)
+    package = Package.objects.filter(isp=isp, pk=data.package_id, kind=Package.Kind.HOTSPOT, is_active=True).first()
+    if package is None:
+        raise ApiError("That package isn't available any more. Pick another.", code="package_unavailable")
+    sub = _device(isp, data.mac, data.phone)
+    tx = payments.start_direct(isp=isp, purpose="subscriber", phone=data.phone, amount=package.price,
+                               reference=package.name[:12], meta={"subscriber_id": str(sub.pk),
+                                                                 "package_id": str(package.pk), "portal": True})
+    m = tx.meta or {}
+    return 202, {"id": tx.pk, "token": tx.public_token, "kind": m.get("kind", ""), "number": m.get("number", ""),
+                 "account": m.get("account_code", ""), "amount": str(tx.charge)}
 
 
 class StatusOut(Schema):
@@ -280,7 +310,7 @@ class StatusOut(Schema):
 
 
 # Reasons a customer can act on. Anything else is the ISP's setup and stays off the customer's screen.
-CUSTOMER_REASONS = {"1", "1032", "1037", "2001", "1019", "1001", "1025", "k2_failed"}
+CUSTOMER_REASONS = {"1", "1032", "1037", "2001", "1019", "1001", "1025", "k2_failed", "timeout", "no_payment"}
 GENERIC_FAILURE = "Payments aren't working on this hotspot right now. Please try again later or ask for a voucher."
 
 

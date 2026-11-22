@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
+from django.utils import timezone
 from ninja import Field, Query, Schema
 from ninja import Router as NinjaRouter
 from pydantic import field_validator, model_validator
@@ -19,7 +20,7 @@ from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit
 from apps.security import mode
 
-from . import services
+from . import daraja, services
 from .models import Gateway, KopoKopoConfig, MpesaConfig, MpesaTransaction, new_callback_token, normalize_phone
 
 isp_router = NinjaRouter(tags=["payments"], auth=jwt_auth)
@@ -43,7 +44,9 @@ def _blank_is_keep(v):
 class MpesaIn(Schema):
     environment: MpesaConfig.Environment = MpesaConfig.Environment.SANDBOX
     kind: MpesaConfig.Kind = MpesaConfig.Kind.PAYBILL
-    shortcode: str = Field(pattern=DIGITS)
+    shortcode: str = Field(default="", pattern=r"^(\d{4,10})?$")  # till: the store number; empty = the till number
+    use_prompts: bool = True   # M-Pesa prompts (STK): needs the passkey
+    use_direct: bool = False   # customers pay the till/paybill themselves (C2B): keys only
     till_number: str = Field(default="", pattern=r"^(\d{4,10})?$")
     account_label: str = Field(default="", max_length=12, pattern=r"^[A-Za-z0-9 _-]*$")
     consumer_key: str | None = SECRET  # write-only; omit/null/blank keeps the stored value
@@ -57,6 +60,12 @@ class MpesaIn(Schema):
     def _till(self):
         if self.kind == MpesaConfig.Kind.TILL and not self.till_number:
             raise ValueError("Enter the till number customers pay to.")
+        if self.kind == MpesaConfig.Kind.TILL and not self.shortcode:
+            self.shortcode = self.till_number  # one till: its store number is usually the till itself
+        if not self.shortcode:
+            raise ValueError("Enter your paybill number.")
+        if not (self.use_prompts or self.use_direct):
+            raise ValueError("Choose at least one way for customers to pay.")
         return self
 
 
@@ -89,10 +98,11 @@ class ConfigOut(Schema):
     last_test_message: str = ""
     callback_ready: bool = False
     c2b_registered_at: datetime | None = None  # paybill payments from the M-Pesa menu reach Syltech
+    direct_ready: bool = False  # hotspot customers can pay the till/paybill themselves
     c2b_error: str = ""
 
 
-PUBLIC_FIELDS = {Gateway.MPESA: ("kind", "shortcode", "till_number", "account_label"),
+PUBLIC_FIELDS = {Gateway.MPESA: ("kind", "shortcode", "till_number", "account_label", "use_prompts", "use_direct"),
                  Gateway.KOPOKOPO: ("till_number",)}
 
 
@@ -110,6 +120,7 @@ def _out(cfg, gateway: str) -> dict:
     by = cfg.secrets_set_by
     return {
         "configured": True, "ready": cfg.ready, "environment": cfg.environment,
+        "direct_ready": bool(getattr(cfg, "direct_ready", False)),
         "fields": {f: getattr(cfg, f) for f in PUBLIC_FIELDS[gateway]},
         "secrets": {n: cfg.has_secret(n) for n in model.SECRETS},
         "secrets_set_at": cfg.secrets_set_at, "secrets_set_by": (by.full_name or by.email) if by else "",
@@ -124,7 +135,10 @@ def _save(isp, gateway: str, data, request) -> dict:
     current = services.get_config(isp, gateway)
     secrets = {n: getattr(data, n) for n in model.SECRETS if getattr(data, n)}
     env_changed = current is not None and current.environment != data.environment
-    missing = [n for n in model.SECRETS if n not in secrets and (
+    needed = model.SECRETS
+    if gateway == Gateway.MPESA and not data.use_prompts:  # till/paybill only: no prompts, so no passkey
+        needed = tuple(n for n in model.SECRETS if n != "passkey")
+    missing = [n for n in needed if n not in secrets and (
         current is None or env_changed or not current.has_secret(n))]
     if missing:
         prefix = "Switching between sandbox and live needs that environment's keys. " if env_changed else ""
@@ -204,6 +218,7 @@ def _tx_page(isp, f: TxQuery) -> dict:
     from django.utils import timezone
 
     base = MpesaTransaction.objects.filter(isp=isp) if isp else MpesaTransaction.objects.filter(isp__isnull=True)
+    base = base.exclude(status=MpesaTransaction.Status.MERGED)  # counted on the customer's own payment
     now = timezone.localtime()
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month = today.replace(day=1)
@@ -292,7 +307,8 @@ def mount(router: NinjaRouter, owner, edit_owner) -> None:
 
     def _ready(isp, gateway):
         cfg = services.get_config(isp, gateway)
-        if cfg is None or not cfg.ready:
+        keys_ok = cfg is not None and (cfg.ready or getattr(cfg, "keys_set", False))
+        if not keys_ok:
             raise ApiError("Finish this gateway's settings first.", code="payments_not_configured")
         return cfg
 
@@ -405,6 +421,48 @@ def safaricom_urls(request):
             "validation_url": validate, "c2b_registered_at": cfg.c2b_registered_at, "c2b_error": cfg.c2b_error,
             "stk_callback_note": "Nothing to register: Syltech sends a fresh, private callback address with every "
                                  "payment prompt."}
+
+
+class C2bTestOut(Schema):
+    started_at: datetime
+    simulated: bool      # sandbox: Syltech asked Safaricom to send a pretend payment
+    instructions: str    # live: what to pay from your phone
+    received: dict | None = None  # the test payment, once Safaricom reported it
+
+
+@isp_router.post("/c2b/test", response=C2bTestOut)
+def c2b_test(request):
+    """'Test till/paybill payments': in the sandbox Safaricom sends a pretend payment; live, the ISP pays KES 1
+    from their phone. Either way the confirmation must reach Syltech; poll GET /c2b/test?since=... for it."""
+    from apps.subscribers.paybill import TEST_ACCOUNT
+
+    ctx = get_tenant(request, roles=EDIT_ROLES)
+    check_rate_limit("c2b-test", str(request.auth.pk), limit=6, window_seconds=600)
+    cfg = MpesaConfig.objects.filter(isp=ctx.isp).first()
+    if cfg is None or cfg.c2b_registered_at is None:
+        raise ApiError("Turn on till/paybill payments first (it registers your addresses with Safaricom).",
+                       code="c2b_not_registered")
+    started = timezone.now()
+    where = (f"Buy Goods → till {cfg.party_b}" if cfg.kind == MpesaConfig.Kind.TILL
+             else f"Paybill → business number {cfg.party_b}, account number {TEST_ACCOUNT}")
+    if cfg.environment == MpesaConfig.Environment.SANDBOX:
+        try:
+            daraja.c2b_simulate(cfg, amount=1, msisdn="254708374149", bill_ref=TEST_ACCOUNT)
+        except daraja.DarajaError as exc:
+            raise ApiError(f"Safaricom didn't send the test payment: {exc.message}", code="c2b_test_failed") from exc
+        return {"started_at": started, "simulated": True, "instructions": ""}
+    return {"started_at": started, "simulated": False,
+            "instructions": f"From your phone: Lipa na M-Pesa → {where} → amount 1. It shows here within seconds."}
+
+
+@isp_router.get("/c2b/test", response=C2bTestOut)
+def c2b_test_result(request, since: datetime):
+    ctx = get_tenant(request, roles=EDIT_ROLES)
+    tx = (MpesaTransaction.objects.filter(isp=ctx.isp, purpose=MpesaTransaction.Purpose.PAYBILL, created_at__gte=since)
+          .order_by("-created_at").first())
+    got = None if tx is None else {"amount": str(tx.amount), "receipt": tx.receipt, "at": tx.created_at.isoformat(),
+                                   "payer": (tx.meta or {}).get("payer", ""), "test": bool((tx.meta or {}).get("test"))}
+    return {"started_at": since, "simulated": False, "instructions": "", "received": got}
 
 
 class AssignIn(Schema):

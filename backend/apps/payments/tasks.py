@@ -49,8 +49,13 @@ def send_prompt(self, tx_id: str) -> str:
 
 @shared_task(name="apps.payments.reconcile_prompts")
 def reconcile_prompts(limit: int = 200) -> int:
-    """Callbacks can be lost. Ask the gateway about prompts that have been quiet for over a minute."""
+    """Callbacks can be lost. Ask the gateway about prompts that have been quiet for over a minute. Also closes
+    till/paybill payments nobody made within the window."""
     now = timezone.now()
+    unpaid = MpesaTransaction.objects.filter(status=MpesaTransaction.Status.AWAITING,
+                                             created_at__lt=now - services.DIRECT_WINDOW)
+    for tx_id in unpaid.values_list("id", flat=True)[:limit]:
+        services.apply_result(tx_id, code="no_payment", desc="")
     stale = MpesaTransaction.objects.filter(status=MpesaTransaction.Status.PROMPTED,
                                             created_at__lt=now - QUERY_AFTER).select_related(
         "config", "k2_config")[:limit]

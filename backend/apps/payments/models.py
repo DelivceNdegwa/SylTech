@@ -85,6 +85,10 @@ class MpesaConfig(GatewayConfig):
     c2b_token = models.CharField(max_length=40, null=True, blank=True, unique=True)
     c2b_registered_at = models.DateTimeField(null=True, blank=True)
     c2b_error = models.CharField(max_length=255, blank=True)
+    # How customers may pay on the hotspot page: an M-Pesa prompt (STK, needs the passkey), paying the till or
+    # paybill themselves (Lipa na M-Pesa; confirmed by C2B, no passkey needed), or both.
+    use_prompts = models.BooleanField(default=True)
+    use_direct = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
@@ -96,9 +100,26 @@ class MpesaConfig(GatewayConfig):
         return f"M-Pesa {self.kind} {self.shortcode} ({'Syltech' if self.isp_id is None else self.isp_id})"
 
     @property
+    def has_number(self) -> bool:
+        return bool(self.shortcode) and (self.kind == self.Kind.PAYBILL or bool(self.till_number))
+
+    @property
     def ready(self) -> bool:
-        return bool(self.shortcode) and self.secrets_complete and (
-            self.kind == self.Kind.PAYBILL or bool(self.till_number))
+        """Can send M-Pesa prompts (STK): number, Daraja keys and the Lipa Na M-Pesa Online passkey."""
+        return self.use_prompts and self.has_number and self.secrets_complete
+
+    @property
+    def keys_set(self) -> bool:
+        return self.has_secret("consumer_key") and self.has_secret("consumer_secret")
+
+    @property
+    def direct_ready(self) -> bool:
+        """Customers can pay the till/paybill themselves and Syltech hears about it (C2B registered)."""
+        return self.use_direct and self.has_number and self.keys_set and self.c2b_registered_at is not None
+
+    @property
+    def takes_payments(self) -> bool:
+        return self.ready or self.direct_ready
 
     @property
     def party_b(self) -> str:
@@ -127,6 +148,12 @@ class KopoKopoConfig(GatewayConfig):
     @property
     def ready(self) -> bool:
         return bool(self.till_number) and self.secrets_complete
+
+    direct_ready = False  # Kopo Kopo: prompts only here
+
+    @property
+    def takes_payments(self) -> bool:
+        return self.ready
 
 
 class PaymentProfile(TimeStampedModel):
@@ -164,6 +191,8 @@ class MpesaTransaction(TimeStampedModel):
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
         PROMPTED = "prompted", "Prompt sent to phone"
+        AWAITING = "awaiting", "Waiting for the customer to pay the till/paybill"
+        MERGED = "merged", "Counted on the customer's payment"  # a till/paybill payment matched to a waiting one
         PAID = "paid", "Paid"
         FAILED = "failed", "Failed"
 

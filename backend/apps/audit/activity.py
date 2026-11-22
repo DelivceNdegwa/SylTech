@@ -36,6 +36,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "isp.export": ("settings", "downloaded a report"),
     "isp.staff_invited": ("team", "invited"),
     "isp.staff_changed": ("team", "changed the role or access of"),
+    "isp.owner_reinvited": ("platform", "sent a new invitation to the owner of"),
     "isp.status_changed": ("platform", "changed the account status of"),
     "isp.tier_changed": ("platform", "changed the plan of"),
     "router.created": ("network", "added the router"),

@@ -20,6 +20,7 @@ dependencies = [
     "httpx>=0.28,<1",
     "xlsxwriter>=3.2,<4",  # Excel downloads (constant memory)
     "fpdf2>=2.8,<3",       # PDF reports
+    "segno>=1.6,<2",
 ]
 
 [dependency-groups]

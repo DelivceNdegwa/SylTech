@@ -43,8 +43,22 @@ def find(isp_id, account: str) -> Subscriber | None:
     return None
 
 
+TEST_ACCOUNT = "SYLTECHTEST"  # the "Test till/paybill payments" check: recorded, never credited to anyone
+
+
 def apply(tx) -> None:
-    """Fulfilment for paybill payments (registered in apps.py). Runs once per payment."""
+    """Fulfilment for paybill/till payments (registered in apps.py). Runs once per payment."""
+    from apps.payments.services import match_direct
+
+    if str((tx.meta or {}).get("account", "")).strip().upper() == TEST_ACCOUNT:
+        tx.meta = {**(tx.meta or {}), "test": True}
+        tx.save(update_fields=["meta"])
+        return
+    matched = match_direct(tx)  # a hotspot customer waiting at the sign-in page for this payment
+    if matched is not None:
+        tx.meta = {**(tx.meta or {}), "for_payment": str(matched.pk)}
+        tx.save(update_fields=["meta"])
+        return
     sub = find(tx.isp_id, (tx.meta or {}).get("account", ""))
     if sub is None:
         tx.meta = {**(tx.meta or {}), "needs_customer": True}
