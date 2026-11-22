@@ -215,9 +215,17 @@ class DirectoryIO(Schema):
     show_unhealthy: bool
     list_without_payments: bool = False
     open_signup: bool = True
+    trial_minutes: int = Field(default=5 * 24 * 60, ge=0, le=365 * 24 * 60)
 
 
-FLAGS = ("show_unhealthy", "list_without_payments", "open_signup")
+FLAGS = ("show_unhealthy", "list_without_payments", "open_signup", "trial_minutes")
+
+
+class DirectoryPatch(Schema):
+    show_unhealthy: bool | None = None
+    list_without_payments: bool | None = None
+    open_signup: bool | None = None
+    trial_minutes: int | None = Field(default=None, ge=0, le=365 * 24 * 60)
 
 
 @platform_router.get("/directory", response=DirectoryIO)
@@ -229,24 +237,27 @@ def get_directory(request):
 @public_router.get("/signup", auth=None)
 def signup_open(request):
     """Whether the public ISP sign-up is open (Platform → Site content); the sign-up page asks first."""
-    return {"open": Directory.get().open_signup}
+    d = Directory.get()
+    return {"open": d.open_signup, "trial_minutes": d.trial_minutes}
 
 
 @platform_router.put("/directory", response=DirectoryIO)
-def put_directory(request, data: DirectoryIO):
-    """Whether ISPs whose routers are all down still appear in the public search."""
+def put_directory(request, data: DirectoryPatch):
+    """Who is listed publicly, whether sign-up is open, and the free trial. Only the fields sent change."""
     from apps.subscribers.listing import forget_directory
     from apps.subscribers.portal_api import forget_near
 
     d = Directory.get()
-    changed = {f: getattr(data, f) for f in FLAGS if getattr(d, f) != getattr(data, f)}
+    sent = {k: v for k, v in data.dict(exclude_unset=True).items() if v is not None}
+    changed = {f: v for f, v in sent.items() if getattr(d, f) != v}
     if changed:
         for f, v in changed.items():
             setattr(d, f, v)
         d.save(update_fields=[*changed, "updated_at"])
         audit.record("content.directory_changed", request=request, payload=changed)
-        forget_directory()
-        forget_near()
+        if set(changed) - {"trial_minutes"}:
+            forget_directory()
+            forget_near()
     return {f: getattr(d, f) for f in FLAGS}
 
 

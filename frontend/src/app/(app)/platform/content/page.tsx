@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ExternalLink, Pencil, Plus, Trash2 } from "lucide-react";
 
+import { DurationField, minutesText } from "@/components/duration-field";
 import { Markdown } from "@/components/markdown";
 import { Alert, Button, cx, Led, PageHeader, SelectField, Spinner, TextField, Toggle } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
@@ -16,20 +17,20 @@ const AUDIENCE = { isp: "ISPs", customer: "Internet customers", both: "Everyone"
 const CATEGORY: Record<string, string> = { setup: "Setup guide", gotcha: "Gotcha", howto: "How-to", news: "News" };
 
 export default function ContentPage() {
-  const [tab, setTab] = useState<"guides" | "faqs" | "search" | "legal">("guides");
+  const [tab, setTab] = useState<"guides" | "faqs" | "search" | "signup" | "legal">("guides");
   return (
     <>
       <PageHeader title="Site content" description="Guides, FAQs, provider search and legal pages on the public website. Changes show on the site within seconds."
         actions={<a href="/" target="_blank" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 text-sm text-ink hover:border-ink/50"><ExternalLink size={15} /> View site</a>} />
       <div role="tablist" className="mb-5 flex gap-1 border-b border-line">
-        {(["guides", "faqs", "search", "legal"] as const).map((t) => (
+        {(["guides", "faqs", "search", "signup", "legal"] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
             className={cx("-mb-px border-b-2 px-4 py-2.5 text-sm", tab === t ? "border-ink font-medium text-ink" : "border-transparent text-ink-2 hover:text-ink")}>
-            {t === "guides" ? "Guides" : t === "faqs" ? "FAQs" : t === "search" ? "Provider search" : "Legal pages"}
+            {t === "guides" ? "Guides" : t === "faqs" ? "FAQs" : t === "search" ? "Provider search" : t === "signup" ? "ISP sign-up" : "Legal pages"}
           </button>
         ))}
       </div>
-      {tab === "guides" ? <GuidesTab /> : tab === "faqs" ? <FaqsTab /> : tab === "search" ? <SearchTab /> : <LegalTab />}
+      {tab === "guides" ? <GuidesTab /> : tab === "faqs" ? <FaqsTab /> : tab === "search" ? <SearchTab /> : tab === "signup" ? <SignupTab /> : <LegalTab />}
     </>
   );
 }
@@ -129,35 +130,86 @@ function FaqForm({ faq, nextPosition, onDone, onCancel }: { faq: Faq | null; nex
   );
 }
 
-/** Who customers can find on "Find your provider" and "Internet near you". */
-function SearchTab() {
-  const { data, refresh } = usePoll(() => api<{ show_unhealthy: boolean }>("/platform/content/directory"), 600000, [], "content-directory");
+type DirectoryFlags = { show_unhealthy: boolean; list_without_payments: boolean; open_signup: boolean; trial_minutes: number };
+
+function useDirectory() {
+  const { data, setData } = usePoll(() => api<DirectoryFlags>("/platform/content/directory"), 600000, [], "content-directory");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  async function set(v: boolean) {
+  async function save(change: Partial<DirectoryFlags>) {
     setBusy(true); setErr("");
-    try { await api("/platform/content/directory", { method: "PUT", body: { show_unhealthy: v } }); refresh(); }
+    try { setData(await api<DirectoryFlags>("/platform/content/directory", { method: "PUT", body: change })); }
     catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't save."); } finally { setBusy(false); }
   }
+  return { data, busy, err, save };
+}
+
+/** Who customers can find on "Find your provider" and "Internet near you". */
+function SearchTab() {
+  const { data, busy, err, save } = useDirectory();
   return (
     <div className="flex max-w-2xl flex-col gap-4">
       <section className="panel px-5 py-5">
         <h2 className="font-medium text-ink">Who appears in the search</h2>
         <p className="mt-1 text-sm text-ink-2">An ISP is listed only when a customer who finds it can actually buy from it:</p>
         <ul className="mt-3 flex flex-col gap-1.5 text-sm text-ink-2">
-          <li>· The workspace is active (not suspended or expired).</li>
+          <li>· The workspace is active (not suspended, or locked after an unpaid trial).</li>
           <li>· At least one router is switched on.</li>
-          <li>· A payment method is set up. On the live site it must be a live account; sandbox accounts only count while testing.</li>
+          <li>· A payment method is set up (an M-Pesa prompt or till/paybill). On the live site it must be a live account; sandbox accounts only count while testing.</li>
         </ul>
       </section>
-      <section className="panel px-5 py-5">
-        {err && <div className="mb-3"><Alert>{err}</Alert></div>}
+      <section className="panel flex flex-col gap-5 px-5 py-5">
+        {err && <Alert>{err}</Alert>}
         {!data ? <Spinner label="Loading" /> : (
-          <Toggle checked={data.show_unhealthy} disabled={busy} onChange={set}
-            label="Also show ISPs whose routers are all down"
-            hint="Off by default: an ISP with every router offline right now is hidden until one comes back, so customers aren't sent somewhere that can't connect them." />
+          <>
+            <Toggle checked={data.list_without_payments} disabled={busy} onChange={(v) => save({ list_without_payments: v })}
+              label="List ISPs that haven't set up M-Pesa yet"
+              hint="Their routers show on the map, so customers can find them and pay at the venue or with a voucher. Off: an ISP appears once customers can pay it online." />
+            <Toggle checked={data.show_unhealthy} disabled={busy} onChange={(v) => save({ show_unhealthy: v })}
+              label="Also show ISPs whose routers are all down"
+              hint="Off by default: an ISP with every router offline right now is hidden until one comes back, so customers aren't sent somewhere that can't connect them." />
+          </>
         )}
       </section>
+    </div>
+  );
+}
+
+/** Whether anyone can sign up as an ISP, and how long new ISPs try Syltech before paying. */
+function SignupTab() {
+  const { data, busy, err, save } = useDirectory();
+  const [trial, setTrial] = useState<number | null>(null);
+  const minutes = trial ?? data?.trial_minutes ?? 0;
+  return (
+    <div className="flex max-w-2xl flex-col gap-4">
+      {err && <Alert>{err}</Alert>}
+      {!data ? <Spinner label="Loading" /> : (
+        <>
+          <section className="panel px-5 py-5">
+            <Toggle checked={data.open_signup} disabled={busy} onChange={(v) => save({ open_signup: v })}
+              label="Anyone can sign up as an ISP"
+              hint={data.open_signup
+                ? "The sign-up page is open. You can also add ISPs yourself under ISPs → Add ISP."
+                : "Sign-up is by invitation: the sign-up page tells visitors to contact Syltech, and you add ISPs under ISPs → Add ISP."} />
+          </section>
+          <section className="panel flex flex-col gap-4 px-5 py-5">
+            <div>
+              <h2 className="font-medium text-ink">Free trial</h2>
+              <p className="mt-1 text-sm text-ink-2">
+                New ISPs use Syltech free for this long. If they haven&rsquo;t paid when it ends, their dashboard is locked (except billing and support) and their hotspot page stops selling until they pay. Their routers keep running. Set 0 for no trial.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <DurationField label="Trial length" minutes={minutes} onChange={setTrial} disabled={busy} />
+              <Button loading={busy} disabled={trial === null || trial === data.trial_minutes}
+                onClick={async () => { await save({ trial_minutes: minutes }); setTrial(null); }}>Save</Button>
+            </div>
+            <p className="text-sm text-muted">
+              {data.trial_minutes ? `Now: ${minutesText(data.trial_minutes)}.` : "Now: no trial."} Applies to ISPs who sign up from now on; ones you add yourself can be given their own trial or marked as paid. Minutes are for testing.
+            </p>
+          </section>
+        </>
+      )}
     </div>
   );
 }

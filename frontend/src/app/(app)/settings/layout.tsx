@@ -8,6 +8,7 @@ const TABS = [
   { href: "/settings/team", label: "Team", section: "team" },
   { href: "/settings/notifications", label: "Notifications", section: "notify_settings" },
   { href: "/settings/payments", label: "Payments", section: "payment_settings" },
+  { href: "/settings/qr", label: "QR codes", section: null },
   { href: "/settings/sms", label: "SMS", section: "sms" },
   { href: "/settings/billing", label: "Billing", section: "billing" },
   { href: "/settings/activity", label: "Activity", section: "activity" },

@@ -1,15 +1,32 @@
 "use client";
 
 import { redirect } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
-import { Building2, Search } from "lucide-react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
+import { Building2, Check, ChevronDown, Copy, Plus, Search } from "lucide-react";
 
-import { Alert, Button, EmptyState, Led, PageHeader, Spinner } from "@/components/ui";
+import { DurationField } from "@/components/duration-field";
+import { Alert, Button, cx, EmptyState, Led, PageHeader, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, type ISPRow, type Page, type Tier } from "@/lib/api";
 import { useSession } from "@/lib/session";
 
 const STATUS_LED = { active: "green", expired: "amber", suspended: "red" } as const;
 const STATUS_TEXT = { active: "Active", expired: "Plan expired", suspended: "Suspended" } as const;
+const when = (iso: string) => new Date(iso).toLocaleString("en-KE", { timeZone: "Africa/Nairobi", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function left(iso: string) {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return "ended";
+  const m = Math.round(ms / 60000);
+  return m < 60 ? `${m} min left` : m < 2880 ? `${Math.round(m / 60)} h left` : `${Math.round(m / 1440)} days left`;
+}
+
+function PaymentState({ isp }: { isp: ISPRow }) {
+  if (isp.paid_at) return <span>Paid</span>;
+  if (!isp.trial_ends_at) return <span className="text-muted">No trial</span>;
+  return isp.trial_over
+    ? <span className="text-warn-ink">Trial ended {when(isp.trial_ends_at)}</span>
+    : <span>Free trial · {left(isp.trial_ends_at)}</span>;
+}
 
 export default function PlatformISPsPage() {
   const { user } = useSession();
@@ -25,6 +42,8 @@ function PlatformISPsPageInner() {
   const [tiers, setTiers] = useState<Tier[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [openRow, setOpenRow] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const params = new URLSearchParams({ page: String(page), page_size: "25" });
@@ -63,7 +82,9 @@ function PlatformISPsPageInner() {
 
   return (
     <>
-      <PageHeader title="ISPs" description="Every business using Syltech. Change a plan or suspend access here." />
+      <PageHeader title="ISPs" description="Every business using Syltech. Add one, follow its setup, change a plan, mark it paid or suspend access."
+        actions={<Button data-tour="add-isp" onClick={() => setAdding((v) => !v)}><Plus size={16} /> Add ISP</Button>} />
+      {adding && <AddISP tiers={tiers} onClose={() => setAdding(false)} onAdded={() => load()} />}
 
       <div className="mb-5 flex flex-wrap gap-3">
         <label className="relative min-w-64 flex-1">
@@ -119,16 +140,24 @@ function PlatformISPsPageInner() {
                 <th scope="col" className="px-5 py-3 font-medium">ISP</th>
                 <th scope="col" className="px-5 py-3 font-medium">Plan</th>
                 <th scope="col" className="px-5 py-3 font-medium">Status</th>
+                <th scope="col" className="px-5 py-3 font-medium">Payment</th>
                 <th scope="col" className="px-5 py-3 font-medium">Joined</th>
                 <th scope="col" className="px-5 py-3 font-medium"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
               {data.items.map((isp) => (
-                <tr key={isp.id} className="align-middle">
+                <Fragment key={isp.id}>
+                <tr className="align-middle">
                   <td className="px-5 py-3.5">
-                    <div className="font-medium text-ink">{isp.name}</div>
-                    <div className="text-muted">{isp.owner_email} &nbsp;{isp.phone}</div>
+                    <button onClick={() => setOpenRow(openRow === isp.id ? null : isp.id)} aria-expanded={openRow === isp.id}
+                      className="group flex items-start gap-2 text-left">
+                      <ChevronDown size={16} className={cx("mt-0.5 shrink-0 text-muted transition-transform", openRow === isp.id && "rotate-180")} />
+                      <span>
+                        <span className="block font-medium text-ink group-hover:underline">{isp.name}</span>
+                        <span className="block text-muted">{isp.owner_email} &nbsp;{isp.phone}{isp.owner_joined === false && <span className="text-warn-ink"> · hasn&rsquo;t joined yet</span>}</span>
+                      </span>
+                    </button>
                   </td>
                   <td className="px-5 py-3.5">
                     <label className="sr-only" htmlFor={`tier-${isp.id}`}>Plan for {isp.name}</label>
@@ -145,8 +174,9 @@ function PlatformISPsPageInner() {
                     </select>
                   </td>
                   <td className="px-5 py-3.5">
-                    <Led color={STATUS_LED[isp.status]}>{STATUS_TEXT[isp.status]}</Led>
+                    <Led color={isp.trial_over ? "amber" : STATUS_LED[isp.status]}>{isp.trial_over ? "Trial ended · locked" : STATUS_TEXT[isp.status]}</Led>
                   </td>
+                  <td className="px-5 py-3.5 text-ink-2"><PaymentState isp={isp} /></td>
                   <td className="px-5 py-3.5 text-ink-2">
                     {new Date(isp.created_at).toLocaleDateString("en-KE", { timeZone: "Africa/Nairobi", day: "numeric", month: "short", year: "numeric" })}
                   </td>
@@ -164,6 +194,12 @@ function PlatformISPsPageInner() {
                     )}
                   </td>
                 </tr>
+                {openRow === isp.id && (
+                  <tr><td colSpan={6} className="bg-surface-2/60 px-5 py-5">
+                    <ISPDetail isp={isp} busy={busy === isp.id} onChange={(body) => update(isp.id, body)} />
+                  </td></tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -178,5 +214,174 @@ function PlatformISPsPageInner() {
         </div>
       )}
     </>
+  );
+}
+
+type AddedISP = { isp: ISPRow; token: string };
+
+/** Syltech staff add an ISP: the owner gets an email to choose a password; the link is shown once to share too. */
+function AddISP({ tiers, onClose, onAdded }: { tiers: Tier[]; onClose: () => void; onAdded: () => void }) {
+  const [form, setForm] = useState({ isp_name: "", owner_name: "", email: "", phone: "" });
+  const [tierId, setTierId] = useState<number | "">("");
+  const [paid, setPaid] = useState(false);
+  const [trial, setTrial] = useState<number | null>(null);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [added, setAdded] = useState<AddedISP | null>(null);
+  useEffect(() => {
+    api<{ trial_minutes: number }>("/platform/content/directory").then((d) => setTrial((t) => t ?? d.trial_minutes)).catch(() => setTrial((t) => t ?? 7200));
+  }, []);
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setErrors({}); setFormError(""); setSaving(true);
+    try {
+      const body = { ...form, tier_id: tierId || null, paid, trial_minutes: paid || !trial ? null : trial, addons: ["sms", "vouchers", "reports"] };
+      setAdded(await api<AddedISP>("/platform/isps", { method: "POST", body }));
+      onAdded();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        const f = err.fieldErrors();
+        if (err.code === "email_taken") f.email = err.message;
+        setErrors(f);
+        if (!Object.keys(f).length) setFormError(err.message);
+      } else setFormError("Couldn't reach Syltech.");
+    } finally { setSaving(false); }
+  }
+
+  if (added) return <InviteLink isp={added.isp} token={added.token} onDone={onClose} />;
+  return (
+    <form onSubmit={submit} className="panel mb-6 flex flex-col gap-5 px-6 py-6" noValidate>
+      <div>
+        <h2 className="font-medium text-ink">Add an ISP</h2>
+        <p className="mt-1 text-sm text-ink-2">Syltech creates the workspace and emails the owner a link to choose their password. You get the link too, to send by WhatsApp or SMS.</p>
+      </div>
+      {formError && <Alert>{formError}</Alert>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <TextField label="Business name" value={form.isp_name} onChange={set("isp_name")} error={errors.isp_name} placeholder="e.g. Kahawa Net" />
+        <TextField label="Owner's name" value={form.owner_name} onChange={set("owner_name")} error={errors.owner_name} />
+        <TextField label="Owner's email" type="email" value={form.email} onChange={set("email")} error={errors.email} />
+        <TextField label="Phone" type="tel" value={form.phone} onChange={set("phone")} error={errors.phone} placeholder="0712 345 678" />
+      </div>
+      <label className="flex max-w-xs flex-col gap-1.5">
+        <span className="text-sm font-medium text-ink">Plan</span>
+        <select value={tierId} onChange={(e) => setTierId(e.target.value ? Number(e.target.value) : "")}
+          className="h-10 rounded-lg border border-line-strong bg-surface px-3 text-ink focus:border-teal focus:outline-none">
+          <option value="">The sign-up plan</option>
+          {tiers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </label>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-sm font-medium text-ink">Payment</legend>
+        {([[false, "Free trial", "They use Syltech free until the trial ends, then they're locked until they pay."],
+           [true, "Already paid", "They paid before (e.g. moving from another system). No trial; they carry on as normal."]] as const).map(([v, t, b]) => (
+          <label key={t} className={cx("flex max-w-xl cursor-pointer gap-3 rounded-lg border px-3.5 py-2.5", paid === v ? "border-teal bg-teal-soft" : "border-line-strong")}>
+            <input type="radio" name="paid" checked={paid === v} onChange={() => setPaid(v)} className="mt-1 accent-[var(--teal)]" />
+            <span><span className="block text-sm font-medium text-ink">{t}</span><span className="block text-xs text-ink-2">{b}</span></span>
+          </label>
+        ))}
+        {!paid && trial !== null && (
+          <DurationField className="mt-2" label="Trial length" minutes={trial} onChange={setTrial}
+            hint={trial ? "Minutes work too, for testing." : "0: no trial, and never locked."} />
+        )}
+      </fieldset>
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" loading={saving} disabled={!form.isp_name.trim() || !form.owner_name.trim() || !form.email.includes("@") || form.phone.replace(/\D/g, "").length < 9}>
+          Add ISP and send invitation
+        </Button>
+        <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+function InviteLink({ isp, token, onDone }: { isp: ISPRow; token: string; onDone?: () => void }) {
+  const link = `${typeof window === "undefined" ? "" : window.location.origin}/join?t=${encodeURIComponent(token)}`;
+  const [copied, setCopied] = useState(false);
+  const text = `Your Syltech workspace for ${isp.name} is ready. Choose your password here: ${link}`;
+  return (
+    <section className="panel mb-6 flex flex-col gap-3 px-6 py-5" aria-live="polite">
+      <h2 className="font-medium text-ink">Invitation sent to {isp.owner_email}</h2>
+      <p className="text-sm text-ink-2">The link is shown only now. Share it if the email doesn&rsquo;t arrive. It works once and expires in 3 days.</p>
+      <div className="flex items-center gap-2 rounded-lg border border-line bg-page px-3 py-2">
+        <code className="min-w-0 flex-1 truncate text-sm text-ink">{link}</code>
+        <Button variant="secondary" className="h-8 px-3" onClick={() => navigator.clipboard?.writeText(link).then(() => setCopied(true)).catch(() => {})}>
+          {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <a href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer"
+          className="inline-flex h-9 items-center rounded-lg border border-line-strong px-3.5 text-sm text-ink hover:border-ink/50">Share on WhatsApp</a>
+        {onDone && <Button variant="ghost" className="h-9" onClick={onDone}>Done</Button>}
+      </div>
+    </section>
+  );
+}
+
+type Setup = { steps: { key: string; label: string; done: boolean }[]; listing: { key: string; ok: boolean; label: string }[] };
+
+/** One ISP up close: how far its setup has got, its trial or payment, and a fresh invitation if needed. */
+function ISPDetail({ isp, busy, onChange }: { isp: ISPRow; busy: boolean; onChange: (body: Record<string, unknown>) => void }) {
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [invite, setInvite] = useState<string | null>(null);
+  const [extend, setExtend] = useState(1440);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    api<Setup>(`/platform/isps/${isp.id}/setup`).then(setSetup).catch((e) => setErr(e instanceof ApiError ? e.message : "Couldn't load the setup."));
+  }, [isp.id, isp.owner_joined]);
+  async function reinvite() {
+    setErr("");
+    try { setInvite((await api<AddedISP>(`/platform/isps/${isp.id}/invite`, { method: "POST" })).token); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't send it."); }
+  }
+  const from = isp.trial_ends_at && !isp.trial_over ? new Date(isp.trial_ends_at).getTime() : Date.now();
+  return (
+    <div className="grid gap-6 lg:grid-cols-2">
+      <div>
+        <h3 className="label-mono">Setup</h3>
+        {err && <div className="mt-2"><Alert>{err}</Alert></div>}
+        {!setup ? <Spinner label="Loading setup" /> : (
+          <ol className="mt-3 flex flex-col gap-2">
+            {setup.steps.map((s) => (
+              <li key={s.key} className={cx("flex items-center gap-2.5 text-sm", s.done ? "text-ink" : "text-muted")}>
+                {s.done ? <Check size={16} className="text-led-green" /> : <span className="ml-0.5 size-3.5 rounded-full border border-line-strong" />}
+                {s.label}
+              </li>
+            ))}
+          </ol>
+        )}
+        {isp.owner_joined === false && (
+          <div className="mt-4">
+            {invite ? <InviteLink isp={isp} token={invite} /> : <Button variant="secondary" className="h-9" onClick={reinvite}>Send a new invitation</Button>}
+          </div>
+        )}
+      </div>
+      <div>
+        <h3 className="label-mono">Payment</h3>
+        <p className="mt-3 text-sm text-ink-2">
+          {isp.paid_at ? <>Paid since {when(isp.paid_at)}. No trial applies.</>
+            : !isp.trial_ends_at ? <>No trial: never locked.</>
+            : isp.trial_over ? <>The free trial ended {when(isp.trial_ends_at)}. The dashboard is locked (billing and support still work) and the hotspot page isn&rsquo;t selling.</>
+            : <>On a free trial until {when(isp.trial_ends_at)} ({left(isp.trial_ends_at)}). Locked then unless they pay.</>}
+        </p>
+        {!isp.paid_at && (
+          <div className="mt-4 flex flex-col gap-4">
+            <div>
+              <Button loading={busy} onClick={() => onChange({ paid: true })}>Mark as paid</Button>
+              <p className="mt-1.5 text-xs text-muted">Their first payment on an invoice does this by itself.</p>
+            </div>
+            <div className="flex flex-wrap items-end gap-3">
+              <DurationField label={isp.trial_over ? "Give more time" : "Extend the trial by"} minutes={extend} onChange={setExtend} />
+              <Button variant="secondary" loading={busy} disabled={!extend}
+                onClick={() => onChange({ trial_ends_at: new Date(from + extend * 60000).toISOString() })}>
+                {isp.trial_over ? "Unlock" : "Extend"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

@@ -105,6 +105,9 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
   const allItems = scope === "platform" ? [...PLATFORM_NAV, ...PLATFORM_BOTTOM] : [...ISP_NAV, ...ISP_ANALYTICS, ...ISP_TICKETS, ...ISP_BOTTOM];
   const pageSection = sectionOf(pathname, allItems);
   const blocked = pageSection !== null && !(pageSection in access) && pathname !== "/settings";
+  // Unpaid free trial over: only billing and Syltech support stay open (the API enforces the same).
+  const locked = scope === "isp" && !!isp?.trial?.over;
+  const openWhenLocked = pathname.startsWith("/settings/billing") || pathname.startsWith("/tickets/syltech");
   const router = useRouter();
   const [open, setOpen] = useState(false);
 
@@ -211,7 +214,8 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
       )}
 
       <main className="min-w-0 px-3 py-5 sm:px-5 lg:px-6 lg:py-6">
-        {isp && isp.status !== "active" && (
+        {scope === "isp" && isp?.trial && !isp.trial.paid && isp.trial.ends_at && !isp.trial.over && <TrialNote endsAt={isp.trial.ends_at} />}
+        {isp && isp.status !== "active" && !locked && (
           <div className="mb-6">
             <Alert tone="amber">
               {isp.status === "expired"
@@ -222,7 +226,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
         )}
         <TestModeBanner scope={scope} />
         <Suspense fallback={null}><DetourBanner /></Suspense>
-        <div className="mx-auto max-w-[1520px]">{blocked ? <NoAccess scope={scope} role={scope === "platform" ? user.platform_role : isp?.role} /> : children}</div>
+        <div className="mx-auto max-w-[1520px]">{locked && !openWhenLocked ? <TrialEnded /> : blocked ? <NoAccess scope={scope} role={scope === "platform" ? user.platform_role : isp?.role} /> : children}</div>
       </main>
     </div>
   );
@@ -357,5 +361,39 @@ function TakeTour({ onOpen }: { onOpen: () => void }) {
       <span className="-my-1 -ml-1 shrink-0 transition-transform group-hover:-rotate-6 lg:in-data-[sidebar=slim]:m-0"><Mascot mood="wave" size={26} still /></span>
       <span className="lg:in-data-[sidebar=slim]:sr-only">Take a tour</span>
     </button>
+  );
+}
+
+/** A quiet line while the free trial runs; the page reloads itself when the trial ends (to show the lock). */
+function TrialNote({ endsAt }: { endsAt: string }) {
+  const ms = new Date(endsAt).getTime() - Date.now();
+  useEffect(() => {
+    if (ms > 2 ** 31 - 1) return;
+    const t = setTimeout(() => window.location.reload(), Math.max(ms, 0) + 1500);
+    return () => clearTimeout(t);
+  }, [ms]);
+  const m = Math.max(0, Math.round(ms / 60000));
+  const left = m < 60 ? `${m} minute${m === 1 ? "" : "s"}` : m < 2880 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`;
+  const end = new Date(endsAt).toLocaleString("en-KE", { timeZone: "Africa/Nairobi", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return (
+    <p data-tour="trial" className="mb-4 text-sm text-ink-2">
+      Free trial: <span className="text-ink">{left} left</span> (ends {end}).{" "}
+      <Link href="/settings/billing" className="underline underline-offset-4 hover:text-ink">Pay Syltech</Link> to keep going after that.
+    </p>
+  );
+}
+
+function TrialEnded() {
+  return (
+    <section className="mx-auto mt-10 max-w-lg px-2 text-center">
+      <h1 className="text-2xl font-semibold text-ink">Your free trial has ended</h1>
+      <p className="mt-3 text-ink-2">
+        Pay Syltech to open your dashboard again. Your routers and your customers&rsquo; connections keep running, but your hotspot page isn&rsquo;t selling packages until then.
+      </p>
+      <div className="mt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
+        <Link href="/settings/billing" className="inline-flex h-11 items-center rounded-lg bg-teal px-5 font-medium text-teal-ink">Go to billing</Link>
+        <Link href="/tickets/syltech" className="inline-flex h-11 items-center rounded-lg border border-line-strong px-5 text-ink hover:border-ink/50">Ask Syltech for help</Link>
+      </div>
+    </section>
   );
 }

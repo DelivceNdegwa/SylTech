@@ -284,7 +284,7 @@ def mount(router: NinjaRouter, owner, edit_owner) -> None:
     def choose_gateway(request, data: GatewayIn):
         isp = edit_owner(request)
         cfg = services.get_config(isp, data.gateway)
-        if cfg is None or not cfg.ready:
+        if cfg is None or not (cfg.ready or getattr(cfg, "keys_set", False)):
             raise ApiError("Set this gateway up before using it for payments.", code="gateway_not_ready")
         services.set_gateway(isp, data.gateway, request=request)
         return overview(request)
@@ -322,9 +322,11 @@ def mount(router: NinjaRouter, owner, edit_owner) -> None:
     def test_payment(request, gateway: Gateway, data: TestPaymentIn):
         isp = edit_owner(request)
         check_rate_limit("pay-test", str(request.auth.pk), limit=5, window_seconds=600)
+        cfg = _ready(isp, gateway)
+        if not cfg.ready:
+            raise ApiError("M-Pesa prompts are off for this account (or the passkey is missing).", code="prompts_off")
         tx = services.request_payment(isp=isp, purpose=MpesaTransaction.Purpose.TEST, phone=data.phone,
-                                      amount=data.amount, reference="TEST", user=request.auth,
-                                      cfg=_ready(isp, gateway))
+                                      amount=data.amount, reference="TEST", user=request.auth, cfg=cfg)
         return 202, tx
 
     @router.get("/transactions", response=TxPage)

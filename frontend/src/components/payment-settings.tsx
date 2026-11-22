@@ -22,6 +22,13 @@ type Config = {
   callback_ready: boolean;
   c2b_registered_at?: string | null;
   c2b_error?: string;
+  direct_ready?: boolean;
+};
+const takes = (cfg: Config) => cfg.ready || !!cfg.direct_ready;
+const keysIn = (cfg: Config) => !!cfg.secrets.consumer_key && !!cfg.secrets.consumer_secret;
+const flag = (cfg: Config, k: "use_prompts" | "use_direct", dflt: boolean) => {
+  const v = (cfg.fields as Record<string, unknown>)[k];
+  return typeof v === "boolean" ? v : dflt;
 };
 type Mode = { mode: "dev" | "prod"; charge: number };
 type Overview = { gateway: GatewayId; modes: Record<GatewayId, Mode>; mpesa: Config; kopokopo: Config };
@@ -85,7 +92,7 @@ export function PaymentSettings({ base, who, canEdit }: { base: string; who: "is
       <div className="grid gap-1.5 sm:grid-cols-2" role="tablist" aria-label="Payment gateway">
         {(Object.keys(GATEWAYS) as GatewayId[]).map((g) => {
           const c = data[g];
-          const inUse = data.gateway === g && c.ready;
+          const inUse = data.gateway === g && takes(c);
           const dev = data.modes[g]?.mode === "dev";
           return (
             <button key={g} role="tab" aria-selected={shown === g} onClick={() => setOpen(g)}
@@ -93,8 +100,8 @@ export function PaymentSettings({ base, who, canEdit }: { base: string; who: "is
                 shown === g ? "border-ink/60!" : "hover:border-ink/25")}>
               <span className="flex w-full items-center justify-between gap-3">
                 <span className="font-medium text-ink">{GATEWAYS[g].name}</span>
-                <span className={cx("label-mono", inUse ? "text-led-green" : c.ready ? "text-ink-2" : "text-muted")}>
-                  {inUse ? "in use" : c.ready ? "ready" : c.configured ? "incomplete" : "not set up"}
+                <span className={cx("label-mono", inUse ? "text-led-green" : takes(c) ? "text-ink-2" : "text-muted")}>
+                  {inUse ? "in use" : takes(c) ? "ready" : c.configured ? "incomplete" : "not set up"}
                 </span>
               </span>
               <span className="text-sm text-muted">{GATEWAYS[g].blurb}</span>
@@ -103,7 +110,7 @@ export function PaymentSettings({ base, who, canEdit }: { base: string; who: "is
           );
         })}
       </div>
-      {data[shown].ready && data.gateway !== shown && canEdit && (
+      {(data[shown].ready || (shown === "mpesa" && keysIn(data.mpesa))) && data.gateway !== shown && canEdit && (
         <div className="panel flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
           <span className="text-sm text-ink-2">{GATEWAYS[shown].name} is ready. Customers currently pay with {GATEWAYS[data.gateway].name}.</span>
           <Button loading={choosing} onClick={() => use(shown)}>Use {GATEWAYS[shown].name} for payments</Button>
@@ -112,7 +119,7 @@ export function PaymentSettings({ base, who, canEdit }: { base: string; who: "is
       {revealOnce && <RevealOnce values={revealOnce} onDone={() => setRevealOnce(null)} />}
       <Setup key={`${shown}:${String(data[shown].secrets_set_at)}`} gateway={shown} cfg={data[shown]} base={base} who={who}
         canEdit={canEdit} onSaved={() => refresh()} onKeysSaved={setRevealOnce} mode={data.modes[shown]} />
-      {who === "isp" && shown === "mpesa" && data.gateway === "mpesa" && data.mpesa.ready && (
+      {who === "isp" && shown === "mpesa" && data.gateway === "mpesa" && data.mpesa.configured && keysIn(data.mpesa) && (
         <Paybill cfg={data.mpesa} canEdit={canEdit} onDone={(c) => setData({ ...data, mpesa: c })} />
       )}
     </div>
@@ -129,7 +136,11 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
   const [shortcode, setShortcode] = useState(cfg.fields.shortcode ?? "");
   const [till, setTill] = useState(cfg.fields.till_number ?? "");
   const [label, setLabel] = useState(cfg.fields.account_label ?? "");
-  const sealed = g.secrets.every((k) => cfg.secrets[k]);
+  // How customers pay (M-Pesa direct, ISPs): a prompt (needs the passkey), the till/paybill themselves, or both
+  const [usePrompts, setUsePrompts] = useState(flag(cfg, "use_prompts", true));
+  const [useDirect, setUseDirect] = useState(flag(cfg, "use_direct", false));
+  const secretNames = gateway === "mpesa" && !usePrompts ? g.secrets.filter((k) => k !== "passkey") : g.secrets;
+  const sealed = secretNames.every((k) => cfg.secrets[k]);
   const [replacing, setReplacing] = useState(!sealed);
   const [keys, setKeys] = useState(emptyKeys(gateway));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -141,17 +152,19 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
   const fields: Record<string, string> = gateway === "mpesa"
     ? { kind, shortcode: shortcode.trim(), till_number: kind === "till" ? till.trim() : "", account_label: label.trim() }
     : { till_number: till.trim() };
-  const dirty = !cfg.configured || envChanged || Object.entries(fields).some(([k, v]) => (cfg.fields[k] ?? "") !== v) || Object.values(keys).some(Boolean);
-  const canSave = gateway === "mpesa" ? !!shortcode : !!till;
+  const flagsChanged = gateway === "mpesa" && (usePrompts !== flag(cfg, "use_prompts", true) || useDirect !== flag(cfg, "use_direct", false));
+  const dirty = !cfg.configured || envChanged || flagsChanged || Object.entries(fields).some(([k, v]) => (cfg.fields[k] ?? "") !== v) || Object.values(keys).some(Boolean);
+  const canSave = gateway === "mpesa" ? (kind === "till" ? !!till : !!shortcode) && (usePrompts || useDirect) : !!till;
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setErrors({});
     setFormError("");
     setSaving(true);
-    const sent = needKeys ? keys : emptyKeys(gateway);
+    const sent = needKeys ? Object.fromEntries(Object.entries(keys).filter(([k]) => secretNames.includes(k))) : emptyKeys(gateway);
+    const ways = gateway === "mpesa" ? { use_prompts: usePrompts, use_direct: useDirect } : {};
     try {
-      await api<Config>(`${base}/${gateway}`, { method: "PUT", body: { environment: env, ...fields, ...sent } });
+      await api<Config>(`${base}/${gateway}`, { method: "PUT", body: { environment: env, ...fields, ...ways, ...sent } });
       if (Object.values(sent).some(Boolean)) onKeysSaved({ ...sent });
       setKeys(emptyKeys(gateway));
       setReplacing(false);
@@ -194,9 +207,9 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
           {envChanged && <Alert tone="amber">Live and sandbox use different keys. Enter the {env === "production" ? "live" : "sandbox"} keys below.</Alert>}
           {gateway === "mpesa" ? (
             <div className="grid gap-4 sm:grid-cols-3">
-              <TextField label={kind === "paybill" ? "Paybill number" : "Store / head-office number"} inputMode="numeric" disabled={!canEdit}
+              <TextField label={kind === "paybill" ? "Paybill number" : "Store number (optional)"} inputMode="numeric" disabled={!canEdit}
                 value={shortcode} onChange={(e) => setShortcode(e.target.value.replace(/\D/g, ""))} error={errors.shortcode}
-                hint={kind === "paybill" ? "Also your API shortcode." : "The shortcode from Daraja (often not the till)."} />
+                hint={kind === "paybill" ? "Also your API shortcode." : "Only if Safaricom gave you a separate store (head-office) number. One till: leave empty."} />
               {kind === "till" && (
                 <TextField label="Till number" inputMode="numeric" disabled={!canEdit} value={till}
                   onChange={(e) => setTill(e.target.value.replace(/\D/g, ""))} error={errors.till_number ?? errors.non_field} hint="What customers pay to." />
@@ -211,11 +224,27 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
               onChange={(e) => setTill(e.target.value.toUpperCase().replace(/[^K0-9]/g, ""))} error={errors.till_number}
               placeholder="K000000" hint="Online payments accounts start with K." />
           )}
+          {gateway === "mpesa" && who === "isp" && (
+            <fieldset className="flex flex-col gap-2">
+              <legend className="mb-1 text-sm font-medium text-ink">How customers pay on your hotspot page</legend>
+              {([
+                [usePrompts, setUsePrompts, "M-Pesa prompt", "They type their number and get a pop-up for their PIN. Needs the passkey (Lipa Na M-Pesa Online)."],
+                [useDirect, setUseDirect, `Pay at your ${kind === "till" ? "till" : "paybill"}`, `They pay from the M-Pesa menu (${kind === "till" ? "Buy Goods" : "Paybill"}) and Syltech confirms it by itself. No passkey needed.`],
+              ] as const).map(([on, set, title, body]) => (
+                <label key={title} className={cx("flex cursor-pointer gap-3 rounded-lg border px-3.5 py-2.5", on ? "border-teal bg-teal-soft" : "border-line-strong")}>
+                  <input type="checkbox" checked={on} disabled={!canEdit} onChange={(e) => set(e.target.checked)} className="mt-1 accent-[var(--teal)]" />
+                  <span><span className="block text-sm font-medium text-ink">{title}</span><span className="block text-xs text-ink-2">{body}</span></span>
+                </label>
+              ))}
+              {!usePrompts && !useDirect && <p className="text-sm text-danger-ink">Choose at least one.</p>}
+              {usePrompts && useDirect && <p className="text-xs text-muted">Both: customers choose on the page.</p>}
+            </fieldset>
+          )}
         </Step>
 
         <Step n={2} title={`${g.name} API keys`} body={g.keysHelp}>
           {!needKeys ? (
-            <SealedVault cfg={cfg} names={g.secrets} canEdit={canEdit} onReplace={() => setReplacing(true)} />
+            <SealedVault cfg={cfg} names={secretNames} canEdit={canEdit} onReplace={() => setReplacing(true)} />
           ) : (
             <div className="flex flex-col gap-4">
               <div className="flex items-start gap-3 rounded-md border border-line bg-black/40 px-4 py-3 text-sm text-ink-2">
@@ -223,7 +252,7 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
                 <p>Keys are encrypted with {who === "isp" ? "your business's own key" : "Syltech's own key"} before they are stored, and are never shown again after you save, not even to you or Syltech staff. They are only unlocked in memory at the moment a payment is made.</p>
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
-                {g.secrets.map((k) => (
+                {secretNames.map((k) => (
                   <TextField key={k} label={SECRET_LABEL[k]} type="password" autoComplete="off" spellCheck={false} disabled={!canEdit}
                     value={keys[k]} onChange={(e) => setKeys((v) => ({ ...v, [k]: e.target.value }))} error={errors[k]}
                     placeholder={cfg.secrets[k] && !envChanged ? "Leave empty to keep" : ""} />
@@ -265,17 +294,22 @@ function Step({ n, title, body, children }: { n: number; title: string; body: st
 }
 
 function Readiness({ cfg, name }: { cfg: Config; name: string }) {
-  const sealed = Object.values(cfg.secrets).length > 0 && Object.values(cfg.secrets).every(Boolean);
+  const prompts = flag(cfg, "use_prompts", true);
+  const direct = flag(cfg, "use_direct", false);
+  const needed = Object.keys(cfg.secrets).filter((k) => prompts || k !== "passkey");
+  const sealed = needed.length > 0 && needed.every((k) => cfg.secrets[k]);
   const items = [
     { ok: cfg.configured, label: "Account details" },
     { ok: sealed, label: "Keys sealed" },
     { ok: cfg.last_test_ok === true, warn: cfg.last_test_ok === false, label: "Connection tested" },
     { ok: cfg.callback_ready, warn: !cfg.callback_ready, label: "Payment confirmations" },
+    ...(cfg.configured && direct ? [{ ok: !!cfg.c2b_registered_at, warn: !cfg.c2b_registered_at, label: "Till/paybill turned on" }] : []),
   ];
+  const ok = takes(cfg);
   return (
     <div className="panel flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3.5">
-      <span className={cx("text-sm font-medium", cfg.ready && cfg.last_test_ok ? "text-led-green" : "text-ink")}>
-        {name}: {cfg.ready && cfg.last_test_ok ? "ready to take payments" : cfg.ready ? "saved, test it next" : "not set up yet"}
+      <span className={cx("text-sm font-medium", ok && cfg.last_test_ok ? "text-led-green" : "text-ink")}>
+        {name}: {ok && cfg.last_test_ok ? "ready to take payments" : ok ? "saved, test it next" : cfg.configured ? "almost there" : "not set up yet"}
         {cfg.configured && <span className="ml-2 font-mono text-xs text-muted">{cfg.environment === "production" ? "LIVE" : "SANDBOX"}</span>}
       </span>
       <ol className="flex flex-wrap gap-x-5 gap-y-1.5 text-sm">
@@ -423,7 +457,7 @@ function TestPanel({ cfg, base, gateway, canEdit, onTested, mode }: {
       <Step n={3} title="Test it" body="Check the keys are accepted, then send yourself a small prompt to see the whole payment work.">
         {err && <Alert>{err}</Alert>}
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="secondary" loading={testing} disabled={!cfg.ready || !canEdit} onClick={testConnection}>
+          <Button type="button" variant="secondary" loading={testing} disabled={!(cfg.ready || keysIn(cfg)) || !canEdit} onClick={testConnection}>
             <RefreshCw size={15} /> Test connection
           </Button>
           {cfg.last_test_at && (
@@ -438,6 +472,9 @@ function TestPanel({ cfg, base, gateway, canEdit, onTested, mode }: {
             This server has no public HTTPS address yet, so the gateway can&rsquo;t send payment confirmations here. Test prompts still reach the phone; Syltech confirms them by asking the gateway a minute later. Live payments need the staging or production server.
           </Alert>
         )}
+        {gateway === "mpesa" && !flag(cfg, "use_prompts", true) ? (
+          <p className="text-sm text-muted">M-Pesa prompts are off, so there&rsquo;s no prompt to test. Test till/paybill payments below.</p>
+        ) : (
         <form onSubmit={sendPrompt} className="flex flex-wrap items-end gap-3" noValidate>
           <TextField label="Your Safaricom number" type="tel" autoComplete="tel" placeholder="0712 345 678" className="w-56" disabled={!cfg.ready || !canEdit}
             value={phone} onChange={(e) => setPhone(e.target.value)} />
@@ -445,6 +482,7 @@ function TestPanel({ cfg, base, gateway, canEdit, onTested, mode }: {
             <PhoneCall size={15} /> Send KES {mode?.mode === "dev" ? mode.charge : 1} prompt
           </Button>
         </form>
+        )}
         {tx && <PromptProgress tx={tx} />}
       </Step>
     </section>
@@ -481,12 +519,14 @@ function PromptProgress({ tx }: { tx: Tx }) {
   );
 }
 
-/** Customers can also pay from the M-Pesa menu (Paybill → account number) without a prompt (Daraja C2B). */
+/** Customers can also pay from the M-Pesa menu (Paybill → account, or Buy Goods → till) without a prompt (Daraja C2B). */
 function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDone: (c: Config) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(cfg.c2b_error ?? "");
   const on = Boolean(cfg.c2b_registered_at);
-  const number = cfg.fields.kind === "till" ? cfg.fields.till_number : cfg.fields.shortcode;
+  const till = cfg.fields.kind === "till";
+  const number = till ? cfg.fields.till_number : cfg.fields.shortcode;
+  const direct = flag(cfg, "use_direct", false);
   async function enable() {
     setBusy(true); setErr("");
     try { onDone(await api<Config>("/isp/payments/c2b", { method: "POST" })); }
@@ -496,11 +536,14 @@ function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDo
     <section data-tour="paybill" className="panel flex flex-col gap-3 px-6 py-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="max-w-xl">
-          <h3 className="font-medium text-ink">Paybill payments from the M-Pesa menu</h3>
+          <h3 className="font-medium text-ink">{till ? "Till" : "Paybill"} payments from the M-Pesa menu</h3>
           <p className="mt-1 text-sm text-ink-2">
-            Home customers can pay any time without a prompt: <span className="text-ink">Lipa na M-Pesa → {cfg.fields.kind === "till" ? "Buy Goods" : "Paybill"} → {number}</span>
-            {cfg.fields.kind !== "till" && <>, account <span className="text-ink">their PPPoE username</span> (or the phone number on their account)</>}.
-            The money goes to their credit and renews their package when it covers it. Payments that match nobody wait under Payments for you to assign.
+            Customers pay without a prompt: <span className="text-ink">Lipa na M-Pesa → {till ? "Buy Goods → till" : "Paybill →"} {number}</span>.
+            {direct
+              ? <> On your hotspot page they pick a package, say which number they&rsquo;ll pay from, and Syltech switches them on as soon as the money arrives{till ? "" : " (they type a short code Syltech shows them as the account)"}.</>
+              : <> Turn on &ldquo;Pay at your {till ? "till" : "paybill"}&rdquo; above to offer it on your hotspot page too.</>}
+            {!till && <> Home customers use their PPPoE username (or phone number) as the account; it goes to their credit.</>}
+            {" "}Payments that match nobody wait under Payments for you to assign.
           </p>
         </div>
         {on ? <span className="label-mono text-led-green">on</span> : <span className="label-mono text-muted">off</span>}
@@ -509,11 +552,69 @@ function Paybill({ cfg, canEdit, onDone }: { cfg: Config; canEdit: boolean; onDo
       {on ? (
         <p className="text-xs text-muted">Registered with Safaricom {timeAgo(cfg.c2b_registered_at!)}. Changed your keys or number? Register again.</p>
       ) : !cfg.callback_ready ? (
-        <Alert tone="amber">Syltech needs a public https address before Safaricom can send paybill payments (set when Syltech goes live).</Alert>
+        <Alert tone="amber">Syltech needs a public https address before Safaricom can send {till ? "till" : "paybill"} payments (set when Syltech goes live).</Alert>
       ) : null}
       {canEdit && (
-        <div><Button variant={on ? "secondary" : "primary"} loading={busy} onClick={enable}>{on ? "Register again" : "Accept paybill payments"}</Button></div>
+        <div><Button variant={on ? "secondary" : "primary"} loading={busy} onClick={enable}>{on ? "Register again" : `Turn on ${till ? "till" : "paybill"} payments`}</Button></div>
       )}
+      {on && canEdit && <DirectTest sandbox={cfg.environment === "sandbox"} />}
     </section>
+  );
+}
+
+type C2bTest = { started_at: string; simulated: boolean; instructions: string;
+  received?: { amount: string; receipt: string | null; at: string; payer: string; test: boolean } | null };
+
+/** Proves the whole till/paybill path: a payment made to the number reaches Syltech. Sandbox: Safaricom sends a
+ *  pretend one. Live: the ISP pays KES 1 themselves. Test payments are never credited to anyone. */
+function DirectTest({ sandbox }: { sandbox: boolean }) {
+  const [state, setState] = useState<"idle" | "starting" | "waiting" | "got" | "none">("idle");
+  const [t, setT] = useState<C2bTest | null>(null);
+  const [err, setErr] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  function watch(since: string, n = 0) {
+    timer.current = setTimeout(async () => {
+      try {
+        const r = await api<C2bTest>(`/isp/payments/c2b/test?since=${encodeURIComponent(since)}`);
+        if (r.received) { setT((x) => ({ ...(x as C2bTest), received: r.received })); setState("got"); return; }
+      } catch { /* keep trying */ }
+      if (n < 60) watch(since, n + 1); else setState("none");
+    }, 3000);
+  }
+  async function start() {
+    setErr(""); setState("starting");
+    try {
+      const r = await api<C2bTest>("/isp/payments/c2b/test", { method: "POST" });
+      setT(r); setState("waiting"); watch(r.started_at);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech."); setState("idle");
+    }
+  }
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button variant="secondary" loading={state === "starting"} disabled={state === "waiting"} onClick={start}>
+          <RefreshCw size={15} /> Test {sandbox ? "with a pretend payment" : "with KES 1 from your phone"}
+        </Button>
+        <span className="text-xs text-muted">{sandbox ? "Safaricom's sandbox sends a test payment to your number." : "Nobody is credited for a test payment."}</span>
+      </div>
+      {err && <Alert>{err}</Alert>}
+      {state === "waiting" && (
+        <p className="inline-flex items-center gap-2 text-sm text-ink-2" aria-live="polite">
+          <span className="size-4 animate-spin rounded-full border-2 border-led-amber border-r-transparent" />
+          {t?.instructions || "Waiting for Safaricom to tell Syltech about the payment…"}
+        </p>
+      )}
+      {state === "got" && t?.received && (
+        <p className="inline-flex items-center gap-1.5 text-sm text-led-green" aria-live="polite">
+          <CheckCircle2 size={15} /> Received KES {Number(t.received.amount)}{t.received.receipt && <> · receipt <span className="font-mono">{t.received.receipt}</span></>}. Till/paybill payments work.
+        </p>
+      )}
+      {state === "none" && (
+        <p className="text-sm text-danger-ink">Nothing arrived in 3 minutes. Check the number and keys, press &ldquo;Register again&rdquo;, then test again.</p>
+      )}
+    </div>
   );
 }

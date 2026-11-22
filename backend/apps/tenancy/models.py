@@ -78,6 +78,10 @@ class ISP(TimeStampedModel):
     tier = models.ForeignKey(Tier, on_delete=models.PROTECT, related_name="isps")
     tier_started_at = models.DateTimeField()
     tier_expires_at = models.DateTimeField(null=True, blank=True)
+    # Free trial: an ISP that hasn't paid Syltech is locked out (dashboard and hotspot sales) once it ends.
+    # paid_at: marked paid when added, or set by the first payment recorded on any invoice. Null trial = no trial.
+    trial_ends_at = models.DateTimeField(null=True, blank=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
     addons = models.JSONField(default=default_addons, blank=True,
                               help_text="Optional extras the ISP chose: sms, vouchers, reports.")
     notify_prefs = models.JSONField(default=dict, blank=True,
@@ -94,6 +98,13 @@ class ISP(TimeStampedModel):
 
     def __str__(self) -> str:
         return self.name
+
+    @property
+    def trial_over(self) -> bool:
+        """Locked: the free trial ended and Syltech hasn't been paid."""
+        from django.utils import timezone
+
+        return self.paid_at is None and self.trial_ends_at is not None and self.trial_ends_at <= timezone.now()
 
 
 class Membership(TimeStampedModel):

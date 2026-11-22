@@ -132,6 +132,7 @@ class CurrentISPOut(Schema):
     tier: TierOut
     tier_started_at: datetime
     tier_expires_at: datetime | None
+    trial: dict = {}  # {"ends_at": datetime | None, "paid": bool, "over": bool}
     addons: dict[str, bool]
     usage: dict[str, UsageItem]
     billing: BillingOut
@@ -180,6 +181,9 @@ class ISPRowOut(Schema):
     tier_expires_at: datetime | None
     created_at: datetime
     owner_joined: bool = True
+    trial_ends_at: datetime | None = None
+    paid_at: datetime | None = None
+    trial_over: bool = False
 
 
 class ISPPageOut(Schema):
@@ -201,6 +205,8 @@ class ISPPatch(Schema):
     tier_id: int | None = None
     tier_expires_at: datetime | None = None
     status: ISP.Status | None = None
+    paid: Literal[True] | None = None   # mark as paid: the trial stops applying (can't be undone here)
+    trial_ends_at: datetime | None = None  # extend or shorten an unpaid trial
 
 
 class PlatformStatsOut(Schema):
@@ -248,6 +254,7 @@ def _current_out(ctx) -> dict:
         "status": isp.status, "role": ctx.role, "tier": isp.tier,
         "tier_started_at": isp.tier_started_at, "tier_expires_at": isp.tier_expires_at,
         "created_at": isp.created_at,
+        "trial": {"ends_at": isp.trial_ends_at, "paid": isp.paid_at is not None, "over": isp.trial_over},
         "addons": {a: bool((isp.addons or {}).get(a)) for a in ADDONS},
         "usage": {r: {"used": used[r], "limit": isp.tier.limit_for(r)}
                   for r in limits.LIMITED_RESOURCES},
@@ -527,6 +534,8 @@ class AddISPIn(Schema):
     phone: str = Field(description=KE_PHONE_HELP)
     tier_id: int | None = None
     addons: list[Literal["sms", "vouchers", "reports"]] = Field(default_factory=list, max_length=3)
+    paid: bool = False  # already paid Syltech (e.g. before moving here): no trial, never locked
+    trial_minutes: int | None = Field(default=None, ge=1, le=365 * 24 * 60)  # empty = the platform default
 
     @field_validator("phone")
     @classmethod
@@ -548,7 +557,8 @@ def _row(isp) -> dict:
     return {"id": isp.pk, "name": isp.name, "slug": isp.slug, "email": isp.email, "phone": isp.phone,
             "status": isp.status, "tier_code": isp.tier.code, "tier_name": isp.tier.name,
             "owner_email": isp.owner.email, "tier_expires_at": isp.tier_expires_at, "created_at": isp.created_at,
-            "owner_joined": isp.owner.has_usable_password()}
+            "owner_joined": isp.owner.has_usable_password(),
+            "trial_ends_at": isp.trial_ends_at, "paid_at": isp.paid_at, "trial_over": isp.trial_over}
 
 
 @platform_router.post("/isps", response={201: AddedISPOut})
@@ -561,7 +571,8 @@ def add_isp(request, data: AddISPIn):
     tier = get_object_or_404(Tier, pk=data.tier_id) if data.tier_id else None
     user, isp = services.register_isp(isp_name=data.isp_name, owner_name=data.owner_name, email=str(data.email),
                                       phone=data.phone, password=None, addons=data.addons, tier=tier,
-                                      request=request, by_platform=True)
+                                      request=request, by_platform=True, paid=data.paid,
+                                      trial_minutes=data.trial_minutes)
     token = invites.make(user, tokens.ISP)
     invites.send_invite_email(user, tokens.ISP, token, workspace=isp.name, role="the owner",
                               by=request.auth.full_name or "Syltech")
@@ -628,16 +639,16 @@ def update_isp(request, isp_id: UUID, data: ISPPatch):
     elif "tier_expires_at" in changes:
         isp.tier_expires_at = changes["tier_expires_at"]
         isp.save(update_fields=["tier_expires_at", "updated_at"])
+    if changes.get("paid"):
+        isp = services.mark_paid(isp, actor=request.auth, request=request, reason="marked paid by Syltech staff")
+    elif "trial_ends_at" in changes:
+        isp = services.set_trial(isp, changes["trial_ends_at"], request=request)
     if "status" in changes and changes["status"] != isp.status:
         isp.status = changes["status"]
         isp.save(update_fields=["status", "updated_at"])
         audit.record("isp.status_changed", request=request, isp=isp, target=isp,
                      payload={"status": isp.status})
-    isp = ISP.objects.select_related("tier", "owner").get(pk=isp.pk)
-    return {"id": isp.pk, "name": isp.name, "slug": isp.slug, "email": isp.email,
-            "phone": isp.phone, "status": isp.status, "tier_code": isp.tier.code,
-            "tier_name": isp.tier.name, "owner_email": isp.owner.email,
-            "tier_expires_at": isp.tier_expires_at, "created_at": isp.created_at}
+    return _row(ISP.objects.select_related("tier", "owner").get(pk=isp.pk))
 
 
 # ---- paid add-on prices (Platform → Tariff) ---------------------------------------------------------

@@ -40,9 +40,9 @@ def test_staff_add_an_isp_and_the_owner_joins_by_invitation(client, platform_adm
 def test_signup_can_be_invitation_only(client, free_tier):
     body = {"isp_name": "Juja Net", "owner_name": "Owner", "email": "o@juja.co.ke", "phone": "0712345679",
             "password": "Str0ng-pass-2026"}
-    assert client.get(f"{API}/site/signup").json() == {"open": True}
+    assert client.get(f"{API}/site/signup").json()["open"] is True
     Directory.objects.update_or_create(pk=1, defaults={"open_signup": False})
-    assert client.get(f"{API}/site/signup").json() == {"open": False}
+    assert client.get(f"{API}/site/signup").json()["open"] is False
     res = client.post(f"{API}/auth/register-isp", json.dumps(body), content_type="application/json")
     assert res.status_code == 403 and res.json()["error"]["code"] == "signup_closed"
     assert not ISP.objects.filter(name="Juja Net").exists()
@@ -59,3 +59,11 @@ def test_isps_can_be_listed_before_they_connect_mpesa(free_tier):
     Directory.objects.update_or_create(pk=1, defaults={"list_without_payments": True})
     listing.forget_directory()
     assert listing.listable([isp.pk]) == {isp.pk} and listing.status(isp)["listed"] is True
+
+
+def test_qr_codes_for_the_packages_page_and_the_wifi(client, free_tier):
+    owner, isp = make_isp(free_tier)
+    svg = call(client, "get", "/isp/qr?target=packages", owner)
+    assert svg.status_code == 200 and svg["Content-Type"] == "image/svg+xml" and b"<svg" in svg.content
+    png = call(client, "get", "/isp/qr?target=wifi&fmt=png&download=true", owner)
+    assert png.content.startswith(b"\x89PNG") and "kahawa-net-wifi-qr.png" in png["Content-Disposition"]

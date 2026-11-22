@@ -207,11 +207,23 @@ def get_tenant(request, *, roles: tuple[str, ...] | None = None) -> TenantContex
     if membership.isp.status == ISP.Status.SUSPENDED:
         raise PermissionDenied("This ISP account is suspended. Contact Syltech support.",
                                code="isp_suspended")
+    if membership.isp.trial_over and not _open_when_locked(request):
+        raise PermissionDenied("Your free trial has ended. Pay Syltech to continue (Settings → Billing).",
+                               code="trial_ended")
     if roles and membership.role not in roles:
         raise PermissionDenied("Your role doesn't allow this action.", code="role_forbidden")
     if not access_rules.isp_allowed(membership.role, request.method, api_path(request)):
         raise PermissionDenied("Your role doesn't include this part of the dashboard.", code="role_forbidden")
     return TenantContext(user=user, isp=membership.isp, membership=membership)
+
+
+# After an unpaid trial ends, only what's needed to pay or ask for help still works.
+_LOCKED_OK = ("/isp/billing", "/isp/support", "/notifications")
+
+
+def _open_when_locked(request) -> bool:
+    path = api_path(request).rstrip("/")
+    return (path == "/isp/current" and request.method == "GET") or path.startswith(_LOCKED_OK)
 
 
 def require_platform_admin(request) -> User:

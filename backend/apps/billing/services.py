@@ -114,6 +114,8 @@ def close(inv: Invoice, now=None) -> Invoice:
         inv.status = Invoice.Status.PAID if inv.amount <= 0 else Invoice.Status.DUE
         if inv.status == Invoice.Status.PAID:
             inv.paid_at = now
+        elif inv.amount_paid > 0:  # paid early (e.g. to end a free trial)
+            _settle(inv)
         inv.save()
         InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.STATUS, from_status=old, to_status=inv.status,
                                     reason="Month closed; amount fixed from active customers.")
@@ -141,8 +143,16 @@ def roll(today: date | None = None) -> dict:
     return {"opened": opened, "closed": closed}
 
 
+def payable(inv: Invoice) -> bool:
+    """Open invoices; and, for an ISP that has never paid (free trial), this month's invoice early, so a trial
+    that has ended can be unlocked by paying."""
+    if inv.status in Invoice.OPEN:
+        return True
+    return inv.status == Invoice.Status.ACCRUING and inv.isp.paid_at is None
+
+
 def _settle(inv: Invoice) -> None:
-    if inv.status == Invoice.Status.REVERSED:
+    if inv.status in (Invoice.Status.REVERSED, Invoice.Status.ACCRUING):  # accruing: settled when the month closes
         return
     if inv.amount_paid >= inv.amount and inv.amount > 0:
         inv.status, inv.paid_at = Invoice.Status.PAID, inv.paid_at or timezone.now()
@@ -158,7 +168,7 @@ def record_payment(inv: Invoice, *, amount: Decimal, method: str, reference: str
         raise ApiError("Enter an amount above zero.", code="validation_error", details={"field": "amount"})
     with transaction.atomic():
         inv = Invoice.objects.select_for_update().get(pk=inv.pk)
-        if inv.status in (Invoice.Status.REVERSED, Invoice.Status.ACCRUING):
+        if not payable(inv):
             raise ApiError("This invoice isn't open for payment.", code="invoice_not_open")
         entry = InvoiceEntry.objects.create(invoice=inv, kind=InvoiceEntry.Kind.PAYMENT, amount=amount, method=method,
                                             reference=reference[:64], payment=tx, actor=actor, reason=reason[:255])
@@ -167,6 +177,10 @@ def record_payment(inv: Invoice, *, amount: Decimal, method: str, reference: str
         inv.status_reason = ""
         _settle(inv)
         inv.save()
+        if inv.isp.paid_at is None:  # the first payment to Syltech ends the free trial (and lifts a trial lock)
+            from apps.tenancy.services import mark_paid
+
+            mark_paid(inv.isp, actor=actor, reason=f"invoice {inv.number}")
         audit.record("invoice.payment_recorded", request=request, actor=actor, isp=inv.isp, target=inv,
                      payload={"amount": str(amount), "method": method, "reference": reference, "from": old,
                               "to": inv.status})
@@ -229,7 +243,7 @@ def set_status(inv: Invoice, status: str, *, reason: str, actor, request=None) -
 def start_payment(inv: Invoice, *, phone: str, user=None, amount: Decimal | None = None):
     from apps.payments import services as payments
 
-    if inv.status not in Invoice.OPEN:
+    if not payable(inv):
         raise ApiError("This invoice isn't open for payment.", code="invoice_not_open")
     amount = amount or inv.balance
     if amount <= 0:

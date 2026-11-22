@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { Check, Minus } from "lucide-react";
 
+import { minutesText } from "@/components/duration-field";
 import { NewPassword } from "@/components/new-password";
 import { AddonPicker, NO_ADDONS } from "@/components/addon-picker";
 import { Alert, Button, Logo, TextField } from "@/components/ui";
@@ -35,8 +36,10 @@ export default function SignupPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [signup, setSignup] = useState<{ open: boolean; trial_minutes: number } | null>(null);
 
   useEffect(() => {
+    api<{ open: boolean; trial_minutes: number }>("/site/signup").then(setSignup).catch(() => setSignup({ open: true, trial_minutes: 0 }));
     api<Tier[]>("/tiers")
       .then((tiers) => setTier(tiers.find((t) => t.is_default_signup) ?? tiers[0] ?? null))
       .catch(() => setTier(null));
@@ -79,8 +82,21 @@ export default function SignupPage() {
         <Logo />
         <div className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center py-12">
           <h1 className="text-3xl font-semibold leading-[1.1] text-ink">Set up your ISP</h1>
+          {signup && !signup.open ? (
+            <div className="mt-6 flex flex-col gap-4">
+              <p className="text-ink-2">
+                Syltech is setting up new ISPs by invitation right now. Ask the Syltech team to create your workspace; you&rsquo;ll get an email with a link to choose your password.
+              </p>
+              <p className="text-sm text-ink-2">
+                Got an invitation? Use the link in the email. Already using Syltech?{" "}
+                <Link href="/login" className="font-medium text-teal underline-offset-4 hover:underline">Sign in</Link>
+              </p>
+            </div>
+          ) : (
+          <>
           <p className="mt-3 text-ink-2">
             Create a workspace for your business. You can add your MikroTik routers as soon as you&rsquo;re in.
+            {signup?.trial_minutes ? <> Free for {minutesText(signup.trial_minutes)}, no payment details needed.</> : null}
           </p>
 
           <form onSubmit={onSubmit} className="mt-8 flex flex-col gap-5" noValidate>
@@ -118,6 +134,8 @@ export default function SignupPage() {
               </Link>
             </p>
           </form>
+          </>
+          )}
         </div>
       </section>
 

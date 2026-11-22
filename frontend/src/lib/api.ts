@@ -184,6 +184,7 @@ export type CurrentISP = {
   tier: Tier;
   tier_started_at: string;
   tier_expires_at: string | null;
+  trial?: { ends_at: string | null; paid: boolean; over: boolean };
   addons: Record<Addon, boolean>;
   usage: Record<"routers" | "subscribers" | "staff", Usage>;
   access: Record<string, "read" | "write">;
@@ -204,5 +205,9 @@ export type ISPRow = {
   owner_email: string;
   tier_expires_at: string | null;
   created_at: string;
+  owner_joined?: boolean;
+  trial_ends_at?: string | null;
+  paid_at?: string | null;
+  trial_over?: boolean;
 };
 export type Page<T> = { items: T[]; total: number; page: number; page_size: number };

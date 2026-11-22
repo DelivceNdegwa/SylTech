@@ -8,10 +8,12 @@ import { Alert, cx, Led, SectionIntro, Spinner } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { day, INVOICE_STATUS, type Invoice, monthName } from "@/lib/billing";
 import { usePoll } from "@/lib/routers";
+import { useSession } from "@/lib/session";
 
 type Overview = { current: Invoice; invoices: Invoice[]; outstanding: string };
 
 export default function IspBillingPage() {
+  const { isp } = useSession();
   const { data, error } = usePoll(() => api<Overview>("/isp/billing"), 60000, [], "isp-billing");
   if (error instanceof ApiError) return <Alert>{error.message}</Alert>;
   if (!data) return <Spinner label="Loading billing" />;
@@ -21,6 +23,18 @@ export default function IspBillingPage() {
   return (
     <div data-tour="billing" className="flex flex-col gap-4">
       <SectionIntro title="Your Syltech bill" body="Syltech charges monthly by your active customers: the PPPoE tariff for PPPoE customers plus the hotspot tariff for hotspot users. You only pay for what you serve." />
+      {isp?.trial && !isp.trial.paid && !(owed > 0 && firstOpen) && (
+        <Link data-tour="trial-pay" href={Number(c.amount) > 0 ? `/settings/billing/${c.id}` : "/tickets/syltech"} className={cx("panel flex flex-wrap items-center justify-between gap-3 px-5 py-4",
+          isp.trial.over ? "border-led-amber/50! bg-amber-soft/40 hover:border-led-amber!" : "hover:border-ink/30")}>
+          <span>
+            <span className="font-medium text-ink">{isp.trial.over ? "Your free trial has ended" : "You're on a free trial"}</span>
+            <span className="ml-2 text-sm text-ink-2">{Number(c.amount) > 0
+              ? <>Pay this month&rsquo;s bill so far ({money(c.amount)}) to {isp.trial.over ? "unlock your dashboard" : "keep going when it ends"}.</>
+              : <>Nothing to pay yet (no active customers this month). Ask Syltech to switch you to a paid account.</>}</span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-sm text-ink">{Number(c.amount) > 0 ? "Pay now" : "Ask Syltech"} <ChevronRight size={16} /></span>
+        </Link>
+      )}
       {owed > 0 && firstOpen && (
         <Link href={`/settings/billing/${firstOpen.id}`} className="panel flex flex-wrap items-center justify-between gap-3 border-led-amber/50! bg-amber-soft/40 px-5 py-4 hover:border-led-amber!">
           <span><span className="font-medium text-ink">{money(owed)} to pay</span><span className="ml-2 text-sm text-ink-2">{firstOpen.overdue ? "Overdue" : `Due ${day(firstOpen.due_date)}`}</span></span>

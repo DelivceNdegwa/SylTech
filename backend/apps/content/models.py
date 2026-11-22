@@ -68,6 +68,10 @@ class Directory(models.Model):
     open_signup = models.BooleanField(
         default=True,
         help_text="Anyone can create an ISP account. Off: sign-up is by invitation (Platform → ISPs → Add).")
+    trial_minutes = models.PositiveIntegerField(
+        default=5 * 24 * 60,
+        help_text="Free trial for new ISPs, in minutes (default 5 days). Unpaid ISPs are locked out when it ends. "
+                  "0 = no trial (never locked).")
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:

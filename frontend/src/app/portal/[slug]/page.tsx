@@ -2,7 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Gauge, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
+import { Check, Copy, Gauge, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
 import { cx } from "@/components/ui";
 
@@ -10,8 +10,10 @@ type Pkg = {
   id: string; name: string; description: string; price: string; validity_value: number;
   validity_unit: "minutes" | "hours" | "days" | "months"; download_kbps: number; devices: number; data_limit_mb: number | null;
 };
-type Portal = { isp: { name: string; slug: string; wifi_name?: string }; payments: boolean; vouchers: boolean; packages: Pkg[] };
-type Status = { status: "queued" | "prompted" | "paid" | "failed"; failure_reason: string; online: boolean; expires_at: string | null; package: string };
+type Ways = { prompt: boolean; direct: { kind: "paybill" | "till"; number: string } | null };
+type Portal = { isp: { name: string; slug: string; wifi_name?: string }; payments: boolean; vouchers: boolean; packages: Pkg[]; ways?: Ways };
+type Direct = { id: string; token: string; kind: "paybill" | "till"; number: string; account: string; amount: string };
+type Status = { status: "queued" | "prompted" | "awaiting" | "paid" | "failed"; failure_reason: string; online: boolean; expires_at: string | null; package: string };
 
 const UNIT = { minutes: ["minute", "minutes"], hours: ["hour", "hours"], days: ["day", "days"], months: ["month", "months"] } as const;
 const duration = (p: Pkg) => `${p.validity_value} ${UNIT[p.validity_unit][p.validity_value === 1 ? 0 : 1]}`;
@@ -113,21 +115,24 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
   const [phone, setPhone] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const [waiting, setWaiting] = useState<{ id: string; token: string; charged: string; test: boolean } | null>(null);
+  const [waiting, setWaiting] = useState<{ id: string; token: string; charged: string; test: boolean; direct?: Direct } | null>(null);
+  const ways: Ways = data.ways ?? { prompt: true, direct: null };
+  // Prompt on the phone, or pay the till/paybill from the M-Pesa menu (the ISP chooses which are offered)
+  const [method, setMethod] = useState<"prompt" | "direct">(ways.prompt || !ways.direct ? "prompt" : "direct");
   const [status, setStatus] = useState<Status | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chosen = data.packages.find((p) => p.id === pkg);
   const [slow, setSlow] = useState(false);  // no answer after 45 s: offer to resend or use a voucher
   useEffect(() => {
     onStep(waiting && status?.status !== "failed" ? 2 : 1);
-    if (!waiting || status?.status === "paid" || status?.status === "failed") { setSlow(false); return; }
+    if (!waiting || waiting.direct || status?.status === "paid" || status?.status === "failed") { setSlow(false); return; }
     const t = setTimeout(() => setSlow(true), RESEND_AFTER * 1000);
     return () => clearTimeout(t);
   }, [waiting, status?.status, onStep]);
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
-  function poll(id: string, token: string, n = 0) {
+  function poll(id: string, token: string, n = 0, max = 150) {
     timer.current = setTimeout(async () => {
       try {
         const s = await call<Status>(`${slug}/payments/${id}?token=${encodeURIComponent(token)}`);
@@ -135,7 +140,7 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
         if (s.online) return onOnline(s);
         if (s.status === "failed") return;
       } catch { /* keep trying */ }
-      if (n < 150) poll(id, token, n + 1);  // ~9 minutes; "Send again" starts a fresh one
+      if (n < max) poll(id, token, n + 1, max);  // prompt ~9 minutes ("Send again" starts a fresh one); till/paybill ~30
     }, n < 30 ? 2000 : 4000);
   }
 
@@ -145,6 +150,12 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
     setBusy(true);
     setStatus(null);
     try {
+      if (method === "direct") {
+        const d = await call<Direct>(`${slug}/pay-direct`, { mac, phone, package_id: pkg });
+        setWaiting({ id: d.id, token: d.token, charged: d.amount, test: false, direct: d });
+        poll(d.id, d.token, 0, 460);
+        return;
+      }
       const r = await call<{ id: string; token: string; charged: string; test_mode: boolean }>(`${slug}/buy`, { mac, phone, package_id: pkg });
       setWaiting({ id: r.id, token: r.token, charged: r.charged, test: r.test_mode });
       poll(r.id, r.token);
@@ -157,6 +168,11 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
 
   if (!data.payments) return <Note>This hotspot isn&rsquo;t taking M-Pesa payments right now.{data.vouchers ? " Use a voucher instead." : ""}</Note>;
   if (data.packages.length === 0) return <Note>No packages are on sale right now. Please check back soon.</Note>;
+
+  if (waiting?.direct && status?.status !== "failed") {
+    return <DirectWait d={waiting.direct} pkg={chosen?.name ?? ""} phone={phone} paid={status?.status === "paid"}
+      onCancel={() => { if (timer.current) clearTimeout(timer.current); setWaiting(null); setStatus(null); }} />;
+  }
 
   if (waiting) {
     const failed = status?.status === "failed";
@@ -230,8 +246,23 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
           </label>
         ))}
       </fieldset>
+      {ways.prompt && ways.direct && (
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-sm text-ink-2">How do you want to pay?</legend>
+          <div className="grid grid-cols-2 gap-2">
+            {([["prompt", "Prompt on my phone", "Just enter your PIN"], ["direct", `M-Pesa menu`, ways.direct.kind === "till" ? "Buy Goods (till)" : "Paybill"]] as const).map(([v, t, sub2]) => (
+              <label key={v} className={cx("flex cursor-pointer flex-col rounded-xl border px-3.5 py-2.5 transition-colors",
+                method === v ? "border-ink bg-surface-2" : "border-line-strong bg-surface hover:border-ink/40")}>
+                <input type="radio" name="method" value={v} checked={method === v} onChange={() => setMethod(v)} className="sr-only" />
+                <span className="text-sm font-medium text-ink">{t}</span>
+                <span className="text-xs text-muted">{sub2}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       <label className="flex flex-col gap-1.5">
-        <span className="text-sm text-ink-2">M-Pesa number</span>
+        <span className="text-sm text-ink-2">{method === "direct" ? "The M-Pesa number you\u2019ll pay from" : "M-Pesa number"}</span>
         <input type="tel" inputMode="tel" autoComplete="tel" placeholder="0712 345 678" value={phone} onChange={(e) => setPhone(e.target.value)}
           className="h-12 rounded-xl border border-line-strong bg-page px-4 text-lg text-ink placeholder:text-muted/70 focus:border-ink focus:outline-none" />
       </label>
@@ -239,9 +270,11 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
       {!mac && <NeedsWifi name={data.isp.name} what="pay" />}
       <button type="submit" disabled={busy || !mac || !pkg || phone.replace(/\D/g, "").length < 9}
         className="h-12 rounded-xl bg-teal font-semibold text-teal-ink transition-opacity disabled:opacity-40">
-        {busy ? "Sending…" : chosen ? `Pay ${kes(chosen.price)}` : "Pay"}
+        {busy ? (method === "direct" ? "One moment…" : "Sending…") : method === "direct" ? "Show me where to pay" : chosen ? `Pay ${kes(chosen.price)}` : "Pay"}
       </button>
-      <p className="text-center text-xs text-muted">You&rsquo;ll get an M-Pesa prompt on your phone. No app needed.</p>
+      <p className="text-center text-xs text-muted">
+        {method === "direct" ? "We\u2019ll show you the number to pay. You\u2019re switched on as soon as it arrives." : "You\u2019ll get an M-Pesa prompt on your phone. No app needed."}
+      </p>
     </form>
   );
 }
@@ -320,6 +353,65 @@ function Online({ status, canContinue, onContinue }: { status: Status; canContin
 const RESEND_AFTER = 45;  // seconds before "No prompt on your phone?" offers to send again
 
 /** A ring that fills while we wait for the PIN, so the wait has a visible end; turns green when paid. */
+/** Paying the till/paybill from the M-Pesa menu: exactly what to press, then wait (up to 30 minutes) for it. */
+function DirectWait({ d, pkg, phone, paid, onCancel }: { d: Direct; pkg: string; phone: string; paid: boolean; onCancel: () => void }) {
+  const till = d.kind === "till";
+  const rows: [string, string, boolean][] = [
+    ["Go to", `M-Pesa → Lipa na M-Pesa → ${till ? "Buy Goods and Services" : "Pay Bill"}`, false],
+    [till ? "Till number" : "Business number", d.number, true],
+    ...(till ? [] : [["Account number", d.account, true] as [string, string, boolean]]),
+    ["Amount", String(Number(d.amount)), true],
+  ];
+  return (
+    <section className="rounded-2xl border border-line-strong bg-surface px-5 py-6" aria-live="polite">
+      {paid ? (
+        <div className="text-center">
+          <WaitRing seconds={1} paid />
+          <h2 className="mt-5 text-lg font-semibold text-ink">Paid. Getting you online…</h2>
+        </div>
+      ) : (
+        <>
+          <h2 className="text-lg font-semibold text-ink">Pay {kes(d.amount)} for {pkg}</h2>
+          <p className="mt-1 text-sm text-ink-2">From <span className="font-mono text-ink">{phone}</span>, on your phone&rsquo;s M-Pesa menu:</p>
+          <dl className="mt-4 flex flex-col divide-y divide-line rounded-xl border border-line bg-page">
+            {rows.map(([k, v, copy], i) => (
+              <div key={k} className="portal-rise flex items-center gap-3 px-4 py-3" style={{ animationDelay: `${0.1 + i * 0.15}s` }}>
+                <dt className="w-32 shrink-0 text-sm text-muted">{k}</dt>
+                <dd className={cx("min-w-0 flex-1", copy ? "font-mono text-lg font-medium tracking-wide text-ink" : "text-sm text-ink")}>{v}</dd>
+                {copy && <CopyBtn text={v} label={k} />}
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-sm text-ink-2">Then enter your PIN. Keep this page open.</p>
+          <div className="mt-5 flex items-center gap-3 rounded-xl bg-page px-4 py-3">
+            <span className="relative flex size-3 shrink-0">
+              <span className="absolute inset-0 animate-ping rounded-full bg-teal opacity-60" />
+              <span className="relative size-3 rounded-full bg-teal" />
+            </span>
+            <p className="text-sm text-ink-2">Waiting for your payment. You&rsquo;re switched on the moment it arrives.</p>
+          </div>
+          <p className="mt-3 text-xs text-muted">
+            {till ? "Pay from the number above so we know it\u2019s you. " : "Type the account number exactly so we know it\u2019s you. "}
+            Pay within 30 minutes. If you pay less than the amount, it won&rsquo;t switch you on.
+          </p>
+          <button onClick={onCancel} className="mt-4 h-11 w-full rounded-xl border border-line-strong text-sm font-medium text-ink">Choose a different package</button>
+        </>
+      )}
+    </section>
+  );
+}
+
+function CopyBtn({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button type="button" aria-label={`Copy ${label}`} onClick={() => {
+      navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }).catch(() => {});
+    }} className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-2 hover:bg-surface-2 hover:text-ink">
+      {done ? <Check size={16} className="text-led-green" /> : <Copy size={16} />}
+    </button>
+  );
+}
+
 function WaitRing({ seconds, paid }: { seconds: number; paid: boolean }) {
   const r = 34, len = 2 * Math.PI * r;
   return (
