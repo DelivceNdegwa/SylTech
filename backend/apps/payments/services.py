@@ -354,12 +354,38 @@ def enable_c2b(isp, request=None) -> MpesaConfig:
         try:
             daraja.register_c2b(cfg, confirmation_url=confirm, validation_url=validate)
         except daraja.DarajaError as exc:
-            MpesaConfig.objects.filter(pk=cfg.pk).update(c2b_error=exc.message[:255])
-            raise ApiError(f"Safaricom didn't accept it: {exc.message}", code="c2b_register_failed") from exc
+            if cfg.environment != MpesaConfig.Environment.SANDBOX:
+                MpesaConfig.objects.filter(pk=cfg.pk).update(c2b_error=exc.message[:255])
+                raise ApiError(f"Safaricom didn't accept it: {exc.message}", code="c2b_register_failed") from exc
+            # Safaricom's sandbox URL registration is often down. Turn it on anyway so the whole path can be
+            # tested: the test then sends a pretend payment from Syltech itself (see pretend_c2b).
+            cfg.c2b_registered_at, cfg.c2b_error = timezone.now(), (SANDBOX_C2B_OFFLINE + exc.message)[:255]
+            cfg.save(update_fields=["c2b_registered_at", "c2b_error"])
+            audit.record("payments.c2b_enabled", request=request, isp=isp, target=cfg,
+                         payload={"shortcode": cfg.party_b, "safaricom_registered": False})
+            return cfg
     cfg.c2b_registered_at, cfg.c2b_error = timezone.now(), ""
     cfg.save(update_fields=["c2b_registered_at", "c2b_error"])
     audit.record("payments.c2b_enabled", request=request, isp=isp, target=cfg, payload={"shortcode": cfg.party_b})
     return cfg
+
+
+SANDBOX_C2B_OFFLINE = "Sandbox: Safaricom didn't answer, so test payments come from Syltech. Safaricom said: "
+
+
+def pretend_c2b(cfg: MpesaConfig, *, account: str) -> None:
+    """Sandbox only: a pretend till/paybill payment of KES 1 sent through the same path Safaricom's would take
+    (recorded, matched, never credited: the account is the test account)."""
+    import secrets
+
+    if cfg.environment != MpesaConfig.Environment.SANDBOX or not cfg.c2b_token:
+        raise ValueError("pretend payments are for sandbox numbers only")
+    handle_c2b(cfg.c2b_token, {
+        "TransactionType": "Pay Bill" if cfg.kind == MpesaConfig.Kind.PAYBILL else "Buy Goods",
+        "TransID": "SYLT" + secrets.token_hex(3).upper(), "TransAmount": "1.00",
+        "BusinessShortCode": cfg.party_b, "BillRefNumber": account, "MSISDN": "254708374149",
+        "FirstName": "Sandbox", "LastName": "Test",
+    })
 
 
 def handle_c2b(token: str, body: dict) -> bool:

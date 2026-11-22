@@ -522,8 +522,9 @@ function PromptProgress({ tx }: { tx: Tx }) {
 /** Customers can also pay from the M-Pesa menu (Paybill → account, or Buy Goods → till) without a prompt (Daraja C2B). */
 function Paybill({ cfg, base, who, canEdit, onDone }: { cfg: Config; base: string; who: "isp" | "platform"; canEdit: boolean; onDone: (c: Config) => void }) {
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState(cfg.c2b_error ?? "");
   const on = Boolean(cfg.c2b_registered_at);
+  const [err, setErr] = useState(on ? "" : (cfg.c2b_error ?? ""));
+  const offline = on && Boolean(cfg.c2b_error);
   const till = cfg.fields.kind === "till";
   const number = till ? cfg.fields.till_number : cfg.fields.shortcode;
   const direct = flag(cfg, "use_direct", false);
@@ -557,7 +558,11 @@ function Paybill({ cfg, base, who, canEdit, onDone }: { cfg: Config; base: strin
         {on ? <span className="label-mono text-led-green">on</span> : <span className="label-mono text-muted">off</span>}
       </div>
       {err && <Alert>{err}</Alert>}
-      {on ? (
+      {offline ? (
+        <Alert tone="amber">
+          On for testing only: Safaricom&rsquo;s sandbox didn&rsquo;t register the number, so the test below sends a pretend payment from Syltech through the same steps. Real numbers (live keys) must register with Safaricom; press &ldquo;Register again&rdquo; later to retry.
+        </Alert>
+      ) : on ? (
         <p className="text-xs text-muted">Registered with Safaricom {timeAgo(cfg.c2b_registered_at!)}. Changed your keys or number? Register again.</p>
       ) : !cfg.callback_ready ? (
         <Alert tone="amber">Syltech needs a public https address before Safaricom can send {till ? "till" : "paybill"} payments (set when Syltech goes live).</Alert>
@@ -606,7 +611,7 @@ function DirectTest({ base, sandbox }: { base: string; sandbox: boolean }) {
         <Button variant="secondary" loading={state === "starting"} disabled={state === "waiting"} onClick={start}>
           <RefreshCw size={15} /> Test {sandbox ? "with a pretend payment" : "with KES 1 from your phone"}
         </Button>
-        <span className="text-xs text-muted">{sandbox ? "Safaricom's sandbox sends a test payment to your number." : "Nobody is credited for a test payment."}</span>
+        <span className="text-xs text-muted">{sandbox ? "A pretend KES 1 payment (from Safaricom's sandbox, or from Syltech when it's down)." : "Nobody is credited for a test payment."}</span>
       </div>
       {err && <Alert>{err}</Alert>}
       {state === "waiting" && (
@@ -616,9 +621,12 @@ function DirectTest({ base, sandbox }: { base: string; sandbox: boolean }) {
         </p>
       )}
       {state === "got" && t?.received && (
-        <p className="inline-flex items-center gap-1.5 text-sm text-led-green" aria-live="polite">
-          <CheckCircle2 size={15} /> Received KES {Number(t.received.amount)}{t.received.receipt && <> · receipt <span className="font-mono">{t.received.receipt}</span></>}. Till/paybill payments work.
-        </p>
+        <div className="flex flex-col gap-1" aria-live="polite">
+          <p className="inline-flex items-center gap-1.5 text-sm text-led-green">
+            <CheckCircle2 size={15} /> Received KES {Number(t.received.amount)}{t.received.receipt && <> · receipt <span className="font-mono">{t.received.receipt}</span></>}. Till/paybill payments work.
+          </p>
+          {t.instructions && <p className="text-xs text-muted">{t.instructions}</p>}
+        </div>
       )}
       {state === "none" && (
         <p className="text-sm text-danger-ink">Nothing arrived in 3 minutes. Check the number and keys, press &ldquo;Register again&rdquo;, then test again.</p>

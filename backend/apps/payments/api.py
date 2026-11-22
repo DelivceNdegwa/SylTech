@@ -449,12 +449,17 @@ def mount_c2b(router: NinjaRouter, owner, edit_owner) -> None:
         where = (f"Buy Goods → till {cfg.party_b}" if cfg.kind == MpesaConfig.Kind.TILL
                  else f"Paybill → business number {cfg.party_b}, account number {TEST_ACCOUNT}")
         if cfg.environment == MpesaConfig.Environment.SANDBOX:
+            # Safaricom's sandbox simulator first; when it (or its URL registration) is down, Syltech sends the
+            # pretend payment through the same path itself, so matching and recording are still tested.
             try:
+                if cfg.c2b_error:
+                    raise daraja.DarajaError("Safaricom's sandbox couldn't register this number.")
                 daraja.c2b_simulate(cfg, amount=1, msisdn="254708374149", bill_ref=TEST_ACCOUNT)
+                note = ""
             except daraja.DarajaError as exc:
-                raise ApiError(f"Safaricom didn't send the test payment: {exc.message}",
-                               code="c2b_test_failed") from exc
-            return {"started_at": started, "simulated": True, "instructions": ""}
+                services.pretend_c2b(cfg, account=TEST_ACCOUNT)
+                note = f"Safaricom's sandbox is unavailable ({exc.message}), so Syltech sent the pretend payment."
+            return {"started_at": started, "simulated": True, "instructions": note}
         return {"started_at": started, "simulated": False,
                 "instructions": f"From your phone: Lipa na M-Pesa → {where} → amount 1. It shows here within seconds."}
 

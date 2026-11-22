@@ -109,3 +109,26 @@ def test_registering_tries_both_safaricom_versions_and_explains_the_sandbox_shor
         daraja.register_c2b(mock.Mock(party_b="600999", environment="production"),
                             confirmation_url="https://x.example/a", validation_url="https://x.example/b")
     assert [c.args[1] for c in p.call_args_list] == ["/mpesa/c2b/v2/registerurl", "/mpesa/c2b/v1/registerurl"]
+
+
+def test_sandbox_turns_on_when_safaricom_is_down_and_tests_with_a_pretend_payment(client, platform_admin, settings):
+    settings.PUBLIC_BASE_URL = "https://app.syltech.example"
+    body = {"environment": "sandbox", "kind": "paybill", "use_prompts": False, "use_direct": True,
+            "consumer_key": "a-realistic-key-value", "consumer_secret": "a-realistic-secret-value",
+            "shortcode": "174379"}
+    assert call(client, "put", "/platform/payments/mpesa", platform_admin, body).status_code == 200
+    down = daraja.DarajaError("Service is currently unreachable. Please try again later.")
+    with mock.patch.object(daraja, "register_c2b", side_effect=down):
+        assert call(client, "post", "/platform/payments/c2b", platform_admin).status_code == 200
+    cfg = MpesaConfig.objects.get(isp__isnull=True)
+    assert cfg.c2b_registered_at and cfg.c2b_error.startswith("Sandbox:")
+    with mock.patch.object(daraja, "c2b_simulate") as sim:
+        r = call(client, "post", "/platform/payments/c2b/test", platform_admin).json()
+    assert not sim.called and r["simulated"] and "Syltech sent" in r["instructions"]
+    got = call(client, "get", f"/platform/payments/c2b/test?since={r['started_at']}".replace("+", "%2B"),
+               platform_admin).json()["received"]
+    assert got["amount"] == "1.00" and got["receipt"].startswith("SYLT")
+    cfg.environment = MpesaConfig.Environment.PRODUCTION
+    cfg.save(update_fields=["environment"])
+    with mock.patch.object(daraja, "register_c2b", side_effect=down):  # live numbers must really register
+        assert call(client, "post", "/platform/payments/c2b", platform_admin).status_code == 400
