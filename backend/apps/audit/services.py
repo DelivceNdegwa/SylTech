@@ -26,6 +26,6 @@ def record(action: str, *, request=None, actor=None, isp=None, target=None,
         target_type=type(target).__name__ if target is not None else "",
         target_id=str(target.pk) if target is not None else "",
         target_label=_label(target),
-        payload=payload or {},
+        payload={**(payload or {}), **({"via": "Syltech"} if getattr(request, "_assist_isp", None) else {})},
         ip_address=client_ip(request) if request is not None else None,
     )

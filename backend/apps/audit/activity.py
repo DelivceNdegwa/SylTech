@@ -40,6 +40,7 @@ ACTIONS: dict[str, tuple[str, str]] = {
     "isp.marked_paid": ("billing", "marked as paid (trial no longer applies)"),
     "isp.trial_changed": ("billing", "changed the free trial of"),
     "isp.trial_ended": ("billing", "free trial ended, locked until paid:"),
+    "isp.setup_handed_over": ("platform", "left the remaining setup steps to"),
     "isp.status_changed": ("platform", "changed the account status of"),
     "isp.tier_changed": ("platform", "changed the plan of"),
     "router.created": ("network", "added the router"),

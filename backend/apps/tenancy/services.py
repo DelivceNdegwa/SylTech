@@ -170,3 +170,52 @@ def _forget_public(isp: ISP) -> None:
     portal_api.forget(isp.slug)
     portal_api.forget_near()
     forget_directory()
+
+
+def setup_progress(isp) -> dict:
+    """The steps an ISP takes to get customers online, in order, for the setup popup (the ISP) and the
+    onboarding wizard (Syltech staff setting an ISP up). Each stage has small checks; `current` is the first
+    stage not done. A stage that doesn't apply (no hotspot router: no hotspot check) is left out."""
+    from apps.packages.models import Package
+    from apps.payments import services as payments
+    from apps.routers.models import Router
+    from apps.subscribers import listing
+
+    routers = Router.objects.filter(isp=isp, enabled=True)
+    added = routers.exists()
+    connected = routers.filter(status__in=[Router.Status.ONLINE, Router.Status.OFFLINE]).exists()
+    hotspot_routers = routers.exclude(mode=Router.Mode.PPPOE)
+    ways = payments.payment_ways(isp)
+    vis = listing.status(isp)
+    router_checks = [
+        {"key": "router_added", "label": "Router added", "done": added},
+        {"key": "router_online", "label": "Router connected to Syltech (setup script pasted)", "done": connected},
+    ]
+    if not added or hotspot_routers.exists():
+        router_checks.append({"key": "hotspot", "label": "Hotspot set up on the router",
+                              "done": hotspot_routers.filter(hotspot_state__in=["ready", "skipped"]).exists()})
+    stages = [
+        {"key": "business", "title": "Business", "checks": [
+            {"key": "account", "label": "Business account created", "done": True},
+            {"key": "joined", "label": "Owner has signed in", "done": isp.owner.has_usable_password()},
+        ]},
+        {"key": "router", "title": "Router", "checks": router_checks},
+        {"key": "payments", "title": "Payments", "checks": [
+            {"key": "payments", "label": "Customers can pay (M-Pesa prompt or till/paybill)",
+             "done": ways["prompt"] or bool(ways["direct"])},
+        ]},
+        {"key": "packages", "title": "Packages", "checks": [
+            {"key": "packages", "label": "At least one package to sell",
+             "done": Package.objects.filter(isp=isp, is_active=True).exists()},
+        ]},
+        {"key": "live", "title": "Go live", "checks": [
+            {"key": "listed", "label": "Customers can find them on Syltech's map", "done": vis["listed"]},
+        ]},
+    ]
+    for s in stages:
+        s["done"] = all(c["done"] for c in s["checks"])
+    current = next((s["key"] for s in stages if not s["done"]), None)
+    return {"stages": stages, "current": current, "done": sum(s["done"] for s in stages), "total": len(stages),
+            "complete": current is None, "ways": ways, "listing": vis["checks"],
+            "routers": [{"id": str(r.pk), "name": r.name, "status": r.status, "mode": r.mode,
+                         "hotspot_state": r.hotspot_state} for r in routers.order_by("created_at")[:20]]}

@@ -1,13 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
-import { Building2, Check, ChevronDown, Copy, Plus, Search } from "lucide-react";
+import { ArrowRight, Building2, Check, ChevronDown, Copy, Plus, Search } from "lucide-react";
 
 import { DurationField } from "@/components/duration-field";
 import { Alert, Button, cx, EmptyState, Led, PageHeader, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, type ISPRow, type Page, type Tier } from "@/lib/api";
 import { useSession } from "@/lib/session";
+import { remainingText, type SetupProgress } from "@/lib/setup";
 
 const STATUS_LED = { active: "green", expired: "amber", suspended: "red" } as const;
 const STATUS_TEXT = { active: "Active", expired: "Plan expired", suspended: "Suspended" } as const;
@@ -251,7 +253,7 @@ function AddISP({ tiers, onClose, onAdded }: { tiers: Tier[]; onClose: () => voi
     } finally { setSaving(false); }
   }
 
-  if (added) return <InviteLink isp={added.isp} token={added.token} onDone={onClose} />;
+  if (added) return <InviteLink isp={added.isp} token={added.token} onDone={onClose} next />;
   return (
     <form onSubmit={submit} className="panel mb-6 flex flex-col gap-5 px-6 py-6" noValidate>
       <div>
@@ -297,7 +299,7 @@ function AddISP({ tiers, onClose, onAdded }: { tiers: Tier[]; onClose: () => voi
   );
 }
 
-function InviteLink({ isp, token, onDone }: { isp: ISPRow; token: string; onDone?: () => void }) {
+function InviteLink({ isp, token, onDone, next }: { isp: ISPRow; token: string; onDone?: () => void; next?: boolean }) {
   const link = `${typeof window === "undefined" ? "" : window.location.origin}/join?t=${encodeURIComponent(token)}`;
   const [copied, setCopied] = useState(false);
   const text = `Your Syltech workspace for ${isp.name} is ready. Choose your password here: ${link}`;
@@ -311,6 +313,14 @@ function InviteLink({ isp, token, onDone }: { isp: ISPRow; token: string; onDone
           {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Copied" : "Copy"}
         </Button>
       </div>
+      {next && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-teal bg-teal-soft px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm text-ink"><strong>Step 1 of 5 done.</strong> Don&rsquo;t wait for them to sign in: add their router, payments and packages now.</p>
+          <Link href={`/platform/isps/${isp.id}/setup` as never} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal px-3.5 text-sm font-medium text-teal-ink hover:bg-teal-hover">
+            Next: their router <ArrowRight size={15} />
+          </Link>
+        </div>
+      )}
       <div className="flex flex-wrap gap-3">
         <a href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer"
           className="inline-flex h-9 items-center rounded-lg border border-line-strong px-3.5 text-sm text-ink hover:border-ink/50">Share on WhatsApp</a>
@@ -320,7 +330,7 @@ function InviteLink({ isp, token, onDone }: { isp: ISPRow; token: string; onDone
   );
 }
 
-type Setup = { steps: { key: string; label: string; done: boolean }[]; listing: { key: string; ok: boolean; label: string }[] };
+type Setup = SetupProgress;
 
 /** One ISP up close: how far its setup has got, its trial or payment, and a fresh invitation if needed. */
 function ISPDetail({ isp, busy, onChange }: { isp: ISPRow; busy: boolean; onChange: (body: Record<string, unknown>) => void }) {
@@ -343,14 +353,21 @@ function ISPDetail({ isp, busy, onChange }: { isp: ISPRow; busy: boolean; onChan
         <h3 className="label-mono">Setup</h3>
         {err && <div className="mt-2"><Alert>{err}</Alert></div>}
         {!setup ? <Spinner label="Loading setup" /> : (
-          <ol className="mt-3 flex flex-col gap-2">
-            {setup.steps.map((s) => (
-              <li key={s.key} className={cx("flex items-center gap-2.5 text-sm", s.done ? "text-ink" : "text-muted")}>
-                {s.done ? <Check size={16} className="text-led-green" /> : <span className="ml-0.5 size-3.5 rounded-full border border-line-strong" />}
-                {s.label}
-              </li>
-            ))}
-          </ol>
+          <>
+            <ol className="mt-3 flex flex-col gap-2">
+              {setup.stages.map((s, i) => (
+                <li key={s.key} className={cx("flex items-center gap-2.5 text-sm", s.done ? "text-ink" : "text-muted")}>
+                  {s.done ? <Check size={16} className="text-led-green" /> : <span className="ml-0.5 grid size-4 place-items-center rounded-full border border-line-strong font-mono text-[0.6rem]">{i + 1}</span>}
+                  {s.title}
+                  {!s.done && <span className="text-xs">({s.checks.filter((c) => !c.done).map((c) => c.label.toLowerCase()).join("; ")})</span>}
+                </li>
+              ))}
+            </ol>
+            <Link href={`/platform/isps/${isp.id}/setup` as never} data-tour="isp-setup-open"
+              className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg border border-line-strong px-3.5 text-sm text-ink hover:border-ink/50">
+              {setup.complete ? "Open their setup" : <>Continue their setup · {remainingText(setup)}</>} <ArrowRight size={15} />
+            </Link>
+          </>
         )}
         {isp.owner_joined === false && (
           <div className="mt-4">

@@ -34,7 +34,13 @@ function csrfToken(): string {
 // Two separate sessions: the ISP dashboard and Syltech's platform console. Platform API paths
 // refresh the platform session; everything else refreshes the ISP session.
 type Scope = "isp" | "platform";
-const scopeOf = (path: string): Scope => (path.startsWith("/platform") ? "platform" : "isp");
+const scopeOf = (path: string): Scope => (path.startsWith("/platform") || assistIsp ? "platform" : "isp");
+
+// Syltech staff setting an ISP up: while set (the platform's onboarding page), the ISP's own dashboard routes
+// are called on that ISP's behalf with the staff member's platform session (X-Assist-ISP).
+let assistIsp: string | null = null;
+export function setAssist(ispId: string | null) { assistIsp = ispId; }
+const OWN_ROUTES = ["/platform", "/auth", "/geo", "/site", "/public"];
 const REFRESH_URL: Record<Scope, string> = { isp: "/auth/refresh", platform: "/platform-auth/refresh" };
 const refreshing: Record<Scope, Promise<boolean> | null> = { isp: null, platform: null };
 // Endpoints where a 401 means "wrong credentials", not "access token expired".
@@ -65,6 +71,7 @@ export async function api<T>(
     headers["X-CSRFToken"] = csrfToken();
   }
   if (init.ispId) headers["X-ISP-ID"] = init.ispId;
+  if (assistIsp && !OWN_ROUTES.some((p) => path.startsWith(p))) headers["X-Assist-ISP"] = assistIsp;
 
   const res = await fetch(`${BASE}${path}`, {
     method,

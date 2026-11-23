@@ -321,6 +321,13 @@ def isp_qr(request, target: Literal["packages", "wifi"] = "packages", fmt: Liter
     return res
 
 
+@isp_router.get("/setup")
+def my_setup(request):
+    """The setup popup: the steps to get customers online and which are done."""
+    ctx = get_tenant(request)
+    return services.setup_progress(ctx.isp)
+
+
 @isp_router.get("/listing")
 def listing_status(request):
     """'Can customers find you?': each condition for appearing in Syltech's public search, and whether it's met."""
@@ -600,31 +607,30 @@ def reinvite_owner(request, isp_id: UUID):
 
 @platform_router.get("/isps/{isp_id}/setup")
 def isp_setup(request, isp_id: UUID):
-    """Where an ISP is in setting up, for support staff helping them: each step, done or not, and what's next."""
-    from apps.packages.models import Package
-    from apps.payments import services as payments
-    from apps.routers.models import Router
-    from apps.subscribers import listing
-
+    """Where an ISP is in setting up, for the onboarding wizard and support staff: each stage, done or not."""
     require_platform_admin(request)
     isp = get_object_or_404(ISP.objects.select_related("owner"), pk=isp_id)
-    routers = Router.objects.filter(isp=isp, enabled=True)
-    ways = payments.payment_ways(isp)
-    hotspot = routers.filter(hotspot_state="ready").exists()
-    vis = listing.status(isp)
-    steps = [
-        ("joined", "The owner has joined (chosen a password)", isp.owner.has_usable_password()),
-        ("router", "A router is added", routers.exists()),
-        ("online", "A router is online", routers.filter(status=Router.Status.ONLINE).exists()),
-        ("hotspot", "Hotspot set up on a router", hotspot),
-        ("packages", "Packages to sell", Package.objects.filter(isp=isp, is_active=True).exists()),
-        ("payments", "Customers can pay (M-Pesa prompt or till/paybill)", ways["prompt"] or bool(ways["direct"])),
-        ("listed", "Customers can find them on Syltech's map", vis["listed"]),
-    ]
     return {"isp": {"id": str(isp.pk), "name": isp.name, "slug": isp.slug, "owner": isp.owner.full_name,
-                    "owner_email": isp.owner.email, "phone": isp.phone},
-            "steps": [{"key": k, "label": label, "done": done} for k, label, done in steps],
-            "ways": ways, "listing": vis["checks"]}
+                    "owner_email": isp.owner.email, "phone": isp.phone, "status": isp.status},
+            **services.setup_progress(isp)}
+
+
+class HandoverIn(Schema):
+    message: str = Field(default="", max_length=2000)
+
+
+@platform_router.post("/onboarding/{isp_id}/handover")
+def hand_over_setup(request, isp_id: UUID, data: HandoverIn):
+    """Staff leave the remaining setup steps to the ISP: a conversation from Syltech under their support
+    requests (Tickets → Syltech support) listing what's left, with an in-app alert and an email to the owner."""
+    from apps.support import platform_api as support
+
+    isp = get_object_or_404(ISP.objects.select_related("owner"), pk=isp_id)
+    ticket = support.hand_over_setup(isp, staff=request.auth, message=data.message.strip(),
+                                     progress=services.setup_progress(isp))
+    audit.record("isp.setup_handed_over", request=request, isp=isp, target=isp,
+                 payload={"ticket": ticket.pk})
+    return {"ticket_id": ticket.pk}
 
 
 @platform_router.patch("/isps/{isp_id}", response=ISPRowOut)

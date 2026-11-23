@@ -9,6 +9,7 @@ import { Mascot } from "@/components/guide/mascot";
 import { TourProvider, useTour } from "@/components/guide/tour";
 import { DetourBanner } from "@/components/detour-banner";
 import { NotificationsBell } from "@/components/notifications-bell";
+import { SetupChip, SetupPopup } from "@/components/setup-journey";
 import { ThemePicker } from "@/components/theme-toggle";
 import { Alert, Button, cx, Led, Logo, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -214,6 +215,7 @@ function Shell({ children, scope }: { children: React.ReactNode; scope: "isp" | 
       )}
 
       <main className="min-w-0 px-3 py-5 sm:px-5 lg:px-6 lg:py-6">
+        {scope === "isp" && isp && !locked && <><SetupChip /><SetupPopup /></>}
         {scope === "isp" && isp?.trial && !isp.trial.paid && isp.trial.ends_at && !isp.trial.over && <TrialNote endsAt={isp.trial.ends_at} />}
         {isp && isp.status !== "active" && !locked && (
           <div className="mb-6">

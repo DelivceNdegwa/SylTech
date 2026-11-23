@@ -27,6 +27,8 @@ PLATFORM_SECTIONS: dict[str, tuple[tuple[str, ...], set | str, set | str]] = {
     "overview": (("/platform/stats",), ALL, {SUPER}),
     "network": (("/platform/network",), {SUPER, NETWORK, TECH, SUPPORT}, {SUPER, NETWORK}),
     "isps": (("/platform/isps",), ALL, {SUPER, SUPPORT, FINANCE}),
+    # setting an ISP up for them, and leaving the rest to them (same roles as X-Assist-ISP)
+    "onboarding": (("/platform/onboarding",), ALL, {SUPER, SUPPORT, NETWORK, TECH}),
     "billing": (("/platform/billing",), {SUPER, FINANCE, SUPPORT}, {SUPER, FINANCE}),
     "tariff": (("/platform/tariff", "/platform/tiers", "/platform/addon-pricing"), {SUPER, FINANCE, SUPPORT},
                {SUPER, FINANCE}),

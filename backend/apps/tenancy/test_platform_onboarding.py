@@ -24,16 +24,16 @@ def test_staff_add_an_isp_and_the_owner_joins_by_invitation(client, platform_adm
     assert d["isp"]["owner_joined"] is False and d["token"]
     owner = User.objects.get(email="amina@kw.co.ke")
     assert not owner.has_usable_password()
-    steps = {s["key"]: s["done"] for s in call(client, "get", f"/platform/isps/{d['isp']['id']}/setup",
-                                                 platform_admin).json()["steps"]}
-    assert steps == {"joined": False, "router": False, "online": False, "hotspot": False, "packages": False,
-                     "payments": False, "listed": False}
+    setup = call(client, "get", f"/platform/isps/{d['isp']['id']}/setup", platform_admin).json()
+    assert [s["key"] for s in setup["stages"]] == ["business", "router", "payments", "packages", "live"]
+    assert setup["current"] == "business" and setup["done"] == 0 and not setup["complete"]
     again = call(client, "post", f"/platform/isps/{d['isp']['id']}/invite", platform_admin).json()
     assert again["token"] != d["token"] and invites.read(d["token"], tokens.ISP) is None  # the old link dies
     ok = client.post(f"{API}/auth/join", json.dumps({"token": again["token"], "password": "Str0ng-pass-2026"}),
                      content_type="application/json")
     assert ok.status_code == 200, ok.content
-    assert call(client, "get", f"/platform/isps/{d['isp']['id']}/setup", platform_admin).json()["steps"][0]["done"]
+    setup = call(client, "get", f"/platform/isps/{d['isp']['id']}/setup", platform_admin).json()
+    assert setup["stages"][0]["done"] and setup["current"] == "router"
     assert call(client, "post", "/platform/isps", platform_admin, body).status_code == 409  # same email
 
 

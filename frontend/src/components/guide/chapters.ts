@@ -48,6 +48,9 @@ export const CHAPTERS: Chapter[] = [
         body: "Set things up in this order and nothing will be missing when you need it:",
         list: ["Connect a router", "Make your speeds (e.g. 5 Mbps)", "Make packages from them (speed + price + time)", "Add customers, or let hotspot customers buy", "Connect M-Pesa so payments switch packages on"],
         tip: "If you start something out of order, Syltech offers to create what's missing and brings you back." },
+      { route: "/overview", target: ["setup-chip", "header"], mood: "cheer", title: "Your setup steps",
+        body: "Until you're live, “Setup” at the top shows how many steps are done and how many are left: business, router, payments, packages, go live. Press it to see the step you're on and jump straight to it.",
+        tip: "It also opens by itself when you sign in, and cheers each step you finish. Syltech may have done some steps for you already." },
     ],
   },
   {
@@ -280,6 +283,12 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
       { route: "/platform/isps", target: ["add-isp", "header"], mood: "point", title: "Add an ISP yourself",
         body: "Fill in the business and owner. Choose “Already paid” for an ISP that paid before (no trial), or give a free trial of any length. The owner gets an email to choose their password, and you get the link once to send by WhatsApp.",
         tip: "Minutes work for the trial too: handy for testing the lock." },
+      { route: "/platform/isps", target: ["isp-setup-open", "header"], mood: "cheer", title: "Set them up, step by step",
+        body: "After adding an ISP (or from any ISP's row), “Continue their setup” opens their steps: business, router, payments, packages, go live. Add their router and copy the script, connect their M-Pesa and create packages for them. Each finished step is ticked and celebrated, and it shows how many are left.",
+        tip: "You work on their own settings, so they see the same progress when they sign in. Changes show in their activity as made via Syltech. Their team stays theirs to manage." },
+      { route: "/platform/isps", target: ["isp-setup-open", "header"], mood: "point", title: "Or leave the rest to them",
+        body: "The setup page lists the steps still missing. Stop wherever suits you (packages and prices are often best left to the owner) and press “Leave the rest to them”: they get a message under Tickets → Syltech support, an alert and an email, and their setup guide opens at the next step.",
+        tip: "Their replies land in your Inbox like any support request." },
     ],
   },
   {

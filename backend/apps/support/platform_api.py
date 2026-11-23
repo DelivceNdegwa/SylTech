@@ -298,3 +298,32 @@ def update_ticket(request, ticket_id: int, data: TicketPatch):
             transaction.on_commit(lambda: _tell_isp(t, "We've marked this as resolved. Reply if it isn't."))
     return inbox_ticket(request, ticket_id)
 
+
+def hand_over_setup(isp, *, staff, message: str, progress: dict) -> PlatformTicket:
+    """Syltech set an ISP up part of the way and leaves the rest to them: a request from Syltech (waiting for
+    the ISP) listing the steps left, an alert in their dashboard and an email to the owner."""
+    from apps.mail import services as mail
+    from apps.notifications.services import notify
+
+    left = [s for s in progress["stages"] if not s["done"]]
+    todo = [f"{s['title']}: " + "; ".join(c["label"] for c in s["checks"] if not c["done"]) for s in left]
+    done = [s["title"] for s in progress["stages"] if s["done"]]
+    title = ("Your Syltech setup is ready" if not left
+             else f"Finish setting up: {len(left)} step{'s' if len(left) != 1 else ''} left")[:140]
+    body = "\n".join([message] * bool(message) + (["Done for you: " + ", ".join(done)] if done else [])
+                     + (["Still to do:"] + [f"- {t}" for t in todo] if todo else []))
+    with transaction.atomic():
+        t = PlatformTicket.objects.create(
+            isp=isp, opened_by=staff, title=title, description=body[:4000], category="account",
+            team=PlatformTicket.Team.SUPPORT, status=PlatformTicket.Status.WAITING, assignee=staff,
+            context={"setup_handover": {"left": [s["key"] for s in left], "done": done}})
+        link = f"/tickets/syltech?t={t.pk}"
+        transaction.on_commit(lambda: notify(isp.pk, kind="support_reply", link=link, title=title,
+                                             body=(message or "Open it to see what's left.")[:280]))
+        if isp.owner and isp.owner.is_active:
+            transaction.on_commit(lambda: mail.send(
+                to=isp.owner.email, kind="support_reply", isp_id=isp.pk, subject=f"Syltech: {title}", title=title,
+                lines=[line for line in body.split("\n") if line],
+                button=("Continue your setup", mail.link(link)), dedupe=f"handover:{t.pk}"))
+    return t
+

@@ -6,6 +6,10 @@ API clients can instead send `Authorization: Bearer <access token>` (no CSRF nee
 
 Which ISP a request acts on comes from the `X-ISP-ID` header; if absent and the user belongs to
 exactly one ISP, that one is used.
+
+Syltech staff can set up an ISP for them ("assist"): their own platform session plus an `X-Assist-ISP` header
+reaches that ISP's dashboard routes with an admin's rights (never the owner's: team and ownership stay with the
+ISP). Only some platform roles may, and every change is audited as theirs, marked "via Syltech".
 """
 
 import re
@@ -139,6 +143,38 @@ def api_path(request) -> str:
     return _API_ROOT.sub("", request.path)
 
 
+# Platform roles that may set up an ISP's routers, packages and payments for them.
+ASSIST_ROLES = {access_rules.SUPER, access_rules.SUPPORT, access_rules.NETWORK, access_rules.TECH}
+
+
+def _assisted_isp(request) -> str | None:
+    raw = request.headers.get("X-Assist-ISP")
+    if not raw:
+        return None
+    try:
+        return str(UUID(raw))
+    except ValueError:
+        return "00000000-0000-0000-0000-000000000000"
+
+
+def _assist_user(request) -> User | None:
+    """A platform staff member assisting an ISP (their platform session + X-Assist-ISP), or None."""
+    header = request.headers.get("Authorization", "")
+    token = (header.removeprefix("Bearer ").strip() if header.startswith("Bearer ")
+             else request.COOKIES.get(tokens.SCOPES[tokens.PLATFORM].access_cookie))
+    user = _user_from_token(token, tokens.PLATFORM)
+    if user is None:
+        return None
+    role = user.platform_role or (access_rules.SUPER if user.is_superuser else "")
+    if role not in ASSIST_ROLES:
+        raise PermissionDenied("Your role can't set up ISPs.", code="role_forbidden")
+    return user
+
+
+def assisting(request) -> bool:
+    return getattr(request, "_assist_isp", None) is not None
+
+
 def _csrf_ok(request) -> bool:
     check = CsrfViewMiddleware(lambda r: None)
     check.process_request(request)
@@ -153,6 +189,15 @@ class JWTAuth:
         self.scope = scope
 
     def __call__(self, request):
+        if self.scope == tokens.ISP and _assisted_isp(request):
+            user = _assist_user(request)
+            if user is not None:
+                if request.method not in SAFE_METHODS and not request.headers.get("Authorization") \
+                        and not _csrf_ok(request):
+                    raise PermissionDenied("CSRF check failed. Refresh the page and try again.", code="csrf_failed")
+                request.user = user
+                request._assist_isp = _assisted_isp(request)
+            return user
         header = request.headers.get("Authorization", "")
         if header.startswith("Bearer "):
             user = _user_from_token(header.removeprefix("Bearer ").strip(), self.scope, request)
@@ -196,6 +241,8 @@ def get_tenant(request, *, roles: tuple[str, ...] | None = None) -> TenantContex
     user = request.auth
     if user is None:
         raise NotAuthenticated("Please sign in.")
+    if assisting(request):
+        return _assist_context(request, user, roles)
     rows = getattr(request, "_tenant_rows", None)
     if rows is None:
         rows = _memberships(request, user.pk)
@@ -215,6 +262,28 @@ def get_tenant(request, *, roles: tuple[str, ...] | None = None) -> TenantContex
     if not access_rules.isp_allowed(membership.role, request.method, api_path(request)):
         raise PermissionDenied("Your role doesn't include this part of the dashboard.", code="role_forbidden")
     return TenantContext(user=user, isp=membership.isp, membership=membership)
+
+
+def _assist_context(request, user, roles) -> TenantContext:
+    """Syltech staff setting up an ISP: an admin's rights on that ISP (not saved as a membership)."""
+    from apps.tenancy.models import ISP, Membership
+
+    isp = ISP.objects.select_related("tier", "owner").filter(pk=request._assist_isp).first()
+    if isp is None:
+        raise PermissionDenied("That ISP doesn't exist.", code="no_isp_access")
+    if isp.status == ISP.Status.SUSPENDED:
+        raise PermissionDenied("This ISP account is suspended.", code="isp_suspended")
+    membership = Membership(user=user, isp=isp, role=access_rules.ADMIN, is_active=True)
+    if roles and membership.role not in roles:
+        raise PermissionDenied("Only the ISP's owner can do this.", code="role_forbidden")
+    path = api_path(request)
+    if path.startswith(_ISP_ONLY) or not access_rules.isp_allowed(membership.role, request.method, path):
+        raise PermissionDenied("Only the ISP's own team can do this.", code="role_forbidden")
+    return TenantContext(user=user, isp=isp, membership=membership)
+
+
+# Who works for the ISP is theirs to decide, even while Syltech sets them up.
+_ISP_ONLY = ("/isp/team",)
 
 
 # After an unpaid trial ends, only what's needed to pay or ask for help still works.

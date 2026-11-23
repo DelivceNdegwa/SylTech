@@ -63,8 +63,9 @@ const emptyKeys = (g: GatewayId) => Object.fromEntries(GATEWAYS[g].secrets.map((
  * "/isp/payments" (an ISP's own account) or "/platform/payments" (Syltech's). Keys are write-only:
  * shown once right after saving, then only "sealed".
  */
-export function PaymentSettings({ base, who, canEdit }: { base: string; who: "isp" | "platform"; canEdit: boolean }) {
-  const { data, error, setData, refresh } = usePoll(() => api<Overview>(base), 600000, [base], `payments:${base}`);
+export function PaymentSettings({ base, who, canEdit, cacheKey }: { base: string; who: "isp" | "platform"; canEdit: boolean; cacheKey?: string }) {
+  // cacheKey: Syltech staff setting up several ISPs must never see one ISP's settings while another's load.
+  const { data, error, setData, refresh } = usePoll(() => api<Overview>(base), 600000, [base, cacheKey], cacheKey ?? `payments:${base}`);
   const [open, setOpen] = useState<GatewayId | null>(null);
   // Lives here, not in <Setup>: saving re-keys <Setup>, and the one-time reveal must survive that.
   const [revealOnce, setRevealOnce] = useState<null | Record<string, string>>(null);
