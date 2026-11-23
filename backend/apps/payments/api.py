@@ -48,6 +48,7 @@ class MpesaIn(Schema):
     use_prompts: bool = True   # M-Pesa prompts (STK): needs the passkey
     use_direct: bool = False   # customers pay the till/paybill themselves (C2B): keys only
     till_number: str = Field(default="", pattern=r"^(\d{4,10})?$")
+    c2b_shortcode: str = Field(default="", pattern=r"^(\d{4,10})?$")  # menu payments, if a different number
     account_label: str = Field(default="", max_length=12, pattern=r"^[A-Za-z0-9 _-]*$")
     consumer_key: str | None = SECRET  # write-only; omit/null/blank keeps the stored value
     consumer_secret: str | None = SECRET
@@ -102,7 +103,8 @@ class ConfigOut(Schema):
     c2b_error: str = ""
 
 
-PUBLIC_FIELDS = {Gateway.MPESA: ("kind", "shortcode", "till_number", "account_label", "use_prompts", "use_direct"),
+PUBLIC_FIELDS = {Gateway.MPESA: ("kind", "shortcode", "till_number", "c2b_shortcode", "account_label", "use_prompts",
+                                 "use_direct"),
                  Gateway.KOPOKOPO: ("till_number",)}
 
 
@@ -412,7 +414,7 @@ def safaricom_urls(request):
         MpesaConfig.objects.filter(pk=cfg.pk, c2b_token__isnull=True).update(c2b_token=new_callback_token())
         cfg.refresh_from_db(fields=["c2b_token"])
     confirm, validate = services.c2b_urls(cfg)
-    return {"shortcode": cfg.party_b or cfg.shortcode, "kind": cfg.kind, "confirmation_url": confirm,
+    return {"shortcode": cfg.menu_number or cfg.shortcode, "kind": cfg.kind, "confirmation_url": confirm,
             "validation_url": validate, "c2b_registered_at": cfg.c2b_registered_at, "c2b_error": cfg.c2b_error,
             "stk_callback_note": "Nothing to register: Syltech sends a fresh, private callback address with every "
                                  "payment prompt."}
@@ -446,8 +448,8 @@ def mount_c2b(router: NinjaRouter, owner, edit_owner) -> None:
             raise ApiError("Turn on till/paybill payments first (it registers your addresses with Safaricom).",
                            code="c2b_not_registered")
         started = timezone.now()
-        where = (f"Buy Goods → till {cfg.party_b}" if cfg.kind == MpesaConfig.Kind.TILL
-                 else f"Paybill → business number {cfg.party_b}, account number {TEST_ACCOUNT}")
+        where = (f"Buy Goods → till {cfg.menu_number}" if cfg.kind == MpesaConfig.Kind.TILL
+                 else f"Paybill → business number {cfg.menu_number}, account number {TEST_ACCOUNT}")
         if cfg.environment == MpesaConfig.Environment.SANDBOX:
             # Safaricom's sandbox simulator first; when it (or its URL registration) is down, Syltech sends the
             # pretend payment through the same path itself, so matching and recording are still tested.

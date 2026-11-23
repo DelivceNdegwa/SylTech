@@ -136,6 +136,7 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
   const [shortcode, setShortcode] = useState(cfg.fields.shortcode ?? "");
   const [till, setTill] = useState(cfg.fields.till_number ?? "");
   const [label, setLabel] = useState(cfg.fields.account_label ?? "");
+  const [menuNumber, setMenuNumber] = useState(cfg.fields.c2b_shortcode ?? "");
   // How customers pay (M-Pesa direct, ISPs): a prompt (needs the passkey), the till/paybill themselves, or both
   const [usePrompts, setUsePrompts] = useState(flag(cfg, "use_prompts", true));
   const [useDirect, setUseDirect] = useState(flag(cfg, "use_direct", false));
@@ -150,7 +151,7 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
   const envChanged = cfg.configured && env !== cfg.environment;
   const needKeys = replacing || envChanged || !sealed;
   const fields: Record<string, string> = gateway === "mpesa"
-    ? { kind, shortcode: shortcode.trim(), till_number: kind === "till" ? till.trim() : "", account_label: label.trim() }
+    ? { kind, shortcode: shortcode.trim(), till_number: kind === "till" ? till.trim() : "", account_label: label.trim(), c2b_shortcode: useDirect ? menuNumber.trim() : (cfg.fields.c2b_shortcode ?? "") }
     : { till_number: till.trim() };
   const flagsChanged = gateway === "mpesa" && (usePrompts !== flag(cfg, "use_prompts", true) || useDirect !== flag(cfg, "use_direct", false));
   const dirty = !cfg.configured || envChanged || flagsChanged || Object.entries(fields).some(([k, v]) => (cfg.fields[k] ?? "") !== v) || Object.values(keys).some(Boolean);
@@ -239,6 +240,14 @@ function Setup({ gateway, cfg, base, who, canEdit, onSaved, onKeysSaved, mode }:
               {!usePrompts && !useDirect && <p className="text-sm text-danger-ink">Choose at least one.</p>}
               {usePrompts && useDirect && <p className="text-xs text-muted">Both: customers choose on the page.</p>}
             </fieldset>
+          )}
+          {gateway === "mpesa" && useDirect && (
+            <TextField data-tour="menu-number" className="max-w-sm" label="Menu payments number (optional)" inputMode="numeric" disabled={!canEdit}
+              value={menuNumber} onChange={(e) => setMenuNumber(e.target.value.replace(/\D/g, ""))} error={errors.c2b_shortcode}
+              placeholder={kind === "till" ? till || "Same as the till" : shortcode || "Same as the paybill"}
+              hint={env === "sandbox"
+                ? "Sandbox: the 600xxx shortcode from Daraja's C2B simulator (e.g. 600981). 174379 is for prompts only."
+                : `Only if Safaricom registered menu payments under a different number. Empty: the ${kind === "till" ? "till" : "paybill"} above.`} />
           )}
         </Step>
 
@@ -526,7 +535,7 @@ function Paybill({ cfg, base, who, canEdit, onDone }: { cfg: Config; base: strin
   const [err, setErr] = useState(on ? "" : (cfg.c2b_error ?? ""));
   const offline = on && Boolean(cfg.c2b_error);
   const till = cfg.fields.kind === "till";
-  const number = till ? cfg.fields.till_number : cfg.fields.shortcode;
+  const number = cfg.fields.c2b_shortcode || (till ? cfg.fields.till_number : cfg.fields.shortcode);
   const direct = flag(cfg, "use_direct", false);
   async function enable() {
     setBusy(true); setErr("");

@@ -177,13 +177,13 @@ def pay_bill(request, data: PayBillIn):
     payments.handle_c2b(cfg.c2b_token, {
         "TransactionType": "Pay Bill", "TransID": receipt,
         "TransTime": timezone.localtime().strftime("%Y%m%d%H%M%S"),
-        "TransAmount": str(data.amount), "BusinessShortCode": cfg.party_b, "BillRefNumber": data.account,
+        "TransAmount": str(data.amount), "BusinessShortCode": cfg.menu_number, "BillRefNumber": data.account,
         "MSISDN": "2547" + "".join(secrets.choice("0123456789") for _ in range(8)),
         "FirstName": first, "LastName": last,
     })
     tx = MpesaTransaction.objects.get(receipt=receipt)
     meta = tx.meta or {}
-    return {"receipt": receipt, "paybill": cfg.party_b, "matched": not meta.get("needs_customer"),
+    return {"receipt": receipt, "paybill": cfg.menu_number, "matched": not meta.get("needs_customer"),
             "renewed": meta.get("renewed", 0), "credit_after": meta.get("credit_after") or "0"}
 
 

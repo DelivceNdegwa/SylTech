@@ -113,7 +113,7 @@ export const CHAPTERS: Chapter[] = [
         tip: "Paid but not connected? Check here first, then issue a voucher so they're back online while you look into it." },
       { route: "/settings/payments", target: ["paybill", "mpesa"], mood: "point", title: "Till and paybill, no prompt needed",
         body: "Turn on till/paybill payments and customers pay from the M-Pesa menu. Home customers use their username as the account; hotspot customers get a short code to type (paybill) or pay from the number they gave (till). Press “Test” to see a payment arrive before customers use it.",
-        tip: "Test payments are never credited to anyone. In the sandbox, if Safaricom is down, it still turns on and Syltech sends the pretend payment itself." },
+        tip: "Test payments are never credited to anyone. Sandbox: put the 600xxx shortcode from Daraja's C2B simulator in “Menu payments number” (174379 is for prompts only). If Safaricom is down, it still turns on and Syltech sends the pretend payment itself." },
       { route: "/payments", target: ["pay-status", "header"], mood: "think", title: "When the account number is wrong",
         body: "A paybill payment that matches nobody waits under “Needs a customer”. Pick the right customer once and it's applied: no money is lost." },
     ],

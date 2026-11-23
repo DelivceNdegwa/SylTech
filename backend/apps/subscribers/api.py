@@ -232,7 +232,7 @@ def _detail(sub: Subscriber) -> dict:
 
     cfg = payments.active_config(sub.isp)
     if getattr(cfg, "c2b_registered_at", None) and sub.kind == Subscriber.Kind.PPPOE:
-        data["paybill"] = {"number": cfg.party_b, "kind": cfg.kind, "account": sub.username}
+        data["paybill"] = {"number": cfg.menu_number, "kind": cfg.kind, "account": sub.username}
     return data
 
 

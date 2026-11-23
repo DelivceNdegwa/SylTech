@@ -61,10 +61,14 @@ def save_config(*, isp, data: dict, secrets: dict, request=None, gateway: str = 
         creating = cfg is None
         cfg = cfg or model(isp=isp)
         env_changed = not creating and data.get("environment", cfg.environment) != cfg.environment
+        menu_before = None if creating or gateway != Gateway.MPESA else cfg.menu_number
         for k, v in data.items():
             setattr(cfg, k, v)
         if gateway == Gateway.MPESA and cfg.kind == MpesaConfig.Kind.PAYBILL:
             cfg.till_number = ""
+        if menu_before is not None and (cfg.menu_number != menu_before or env_changed):
+            # Safaricom knows the old number (or the other environment): register the new one again.
+            cfg.c2b_registered_at, cfg.c2b_error = None, ""
         if env_changed and not secrets:
             # Sandbox keys don't work live (and vice versa): never keep them across a switch.
             for name in model.SECRETS:
@@ -142,7 +146,7 @@ def payment_ways(isp) -> dict:
     cfg = MpesaConfig.objects.filter(isp=isp).first()
     direct = None
     if cfg is not None and cfg.direct_ready:
-        direct = {"kind": cfg.kind, "number": cfg.party_b}
+        direct = {"kind": cfg.kind, "number": cfg.menu_number}
     return {"prompt": prompt, "direct": direct}
 
 
@@ -173,7 +177,7 @@ def start_direct(*, isp, purpose: str, phone: str, amount: Decimal, reference: s
     return MpesaTransaction.objects.create(
         gateway=Gateway.MPESA, config=cfg, isp=isp, purpose=purpose, reference=reference or code, phone=phone,
         amount=amount, charged_amount=charge, test_mode=test_mode, status=MpesaTransaction.Status.AWAITING,
-        meta={**(meta or {}), "direct": True, "account_code": code, "kind": cfg.kind, "number": cfg.party_b})
+        meta={**(meta or {}), "direct": True, "account_code": code, "kind": cfg.kind, "number": cfg.menu_number})
 
 
 def match_direct(c2b_tx) -> MpesaTransaction | None:
@@ -362,11 +366,11 @@ def enable_c2b(isp, request=None) -> MpesaConfig:
             cfg.c2b_registered_at, cfg.c2b_error = timezone.now(), (SANDBOX_C2B_OFFLINE + exc.message)[:255]
             cfg.save(update_fields=["c2b_registered_at", "c2b_error"])
             audit.record("payments.c2b_enabled", request=request, isp=isp, target=cfg,
-                         payload={"shortcode": cfg.party_b, "safaricom_registered": False})
+                         payload={"shortcode": cfg.menu_number, "safaricom_registered": False})
             return cfg
     cfg.c2b_registered_at, cfg.c2b_error = timezone.now(), ""
     cfg.save(update_fields=["c2b_registered_at", "c2b_error"])
-    audit.record("payments.c2b_enabled", request=request, isp=isp, target=cfg, payload={"shortcode": cfg.party_b})
+    audit.record("payments.c2b_enabled", request=request, isp=isp, target=cfg, payload={"shortcode": cfg.menu_number})
     return cfg
 
 
@@ -383,7 +387,7 @@ def pretend_c2b(cfg: MpesaConfig, *, account: str) -> None:
     handle_c2b(cfg.c2b_token, {
         "TransactionType": "Pay Bill" if cfg.kind == MpesaConfig.Kind.PAYBILL else "Buy Goods",
         "TransID": "SYLT" + secrets.token_hex(3).upper(), "TransAmount": "1.00",
-        "BusinessShortCode": cfg.party_b, "BillRefNumber": account, "MSISDN": "254708374149",
+        "BusinessShortCode": cfg.menu_number, "BillRefNumber": account, "MSISDN": "254708374149",
         "FirstName": "Sandbox", "LastName": "Test",
     })
 

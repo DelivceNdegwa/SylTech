@@ -93,7 +93,7 @@ def test_unmatched_payments_wait_for_staff_and_tests_are_never_credited(client, 
 
 
 def test_registering_tries_both_safaricom_versions_and_explains_the_sandbox_shortcode():
-    cfg = mock.Mock(party_b="174379", environment="sandbox")
+    cfg = mock.Mock(menu_number="174379", environment="sandbox")
     seen = []
 
     def post(_cfg, path, payload):
@@ -106,7 +106,7 @@ def test_registering_tries_both_safaricom_versions_and_explains_the_sandbox_shor
     assert seen == ["/mpesa/c2b/v1/registerurl", "/mpesa/c2b/v2/registerurl"] and "600xxx" in err.value.message
     seen.clear()
     with mock.patch.object(daraja, "_post", side_effect=[daraja.DarajaError("nope"), {"ResponseCode": "0"}]) as p:
-        daraja.register_c2b(mock.Mock(party_b="600999", environment="production"),
+        daraja.register_c2b(mock.Mock(menu_number="600999", environment="production"),
                             confirmation_url="https://x.example/a", validation_url="https://x.example/b")
     assert [c.args[1] for c in p.call_args_list] == ["/mpesa/c2b/v2/registerurl", "/mpesa/c2b/v1/registerurl"]
 
@@ -132,3 +132,24 @@ def test_sandbox_turns_on_when_safaricom_is_down_and_tests_with_a_pretend_paymen
     cfg.save(update_fields=["environment"])
     with mock.patch.object(daraja, "register_c2b", side_effect=down):  # live numbers must really register
         assert call(client, "post", "/platform/payments/c2b", platform_admin).status_code == 400
+
+
+def test_a_separate_menu_number_is_registered_shown_and_changing_it_needs_registering_again(
+        client, platform_admin, free_tier, settings):
+    settings.PUBLIC_BASE_URL = "https://app.syltech.example"
+    body = {"environment": "sandbox", "kind": "paybill", "use_prompts": True, "use_direct": True,
+            "consumer_key": "a-realistic-key-value", "consumer_secret": "a-realistic-secret-value",
+            "passkey": "a-realistic-passkey-value", "shortcode": "174379", "c2b_shortcode": "600981"}
+    assert call(client, "put", "/platform/payments/mpesa", platform_admin, body).status_code == 200
+    with mock.patch.object(daraja, "_post", return_value={"ResponseCode": "0"}) as post:
+        assert call(client, "post", "/platform/payments/c2b", platform_admin).status_code == 200
+    assert post.call_args.args[2]["ShortCode"] == "600981"
+    cfg = MpesaConfig.objects.get(isp__isnull=True)
+    assert cfg.c2b_registered_at and cfg.party_b == "174379"  # prompts still use 174379
+    owner, isp = make_isp(free_tier)
+    assert call(client, "get", "/isp/billing", owner).json()["ways"]["direct"]["number"] == "600981"
+    body = {k: v for k, v in body.items() if k not in ("consumer_key", "consumer_secret", "passkey")}
+    assert call(client, "put", "/platform/payments/mpesa", platform_admin,
+                {**body, "c2b_shortcode": "600982"}).status_code == 200
+    cfg.refresh_from_db()
+    assert cfg.c2b_registered_at is None  # Safaricom only knows the old number

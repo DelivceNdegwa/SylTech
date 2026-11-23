@@ -85,6 +85,9 @@ class MpesaConfig(GatewayConfig):
     c2b_token = models.CharField(max_length=40, null=True, blank=True, unique=True)
     c2b_registered_at = models.DateTimeField(null=True, blank=True)
     c2b_error = models.CharField(max_length=255, blank=True)
+    # The number registered for menu payments, when it differs from the one above: Safaricom's sandbox uses
+    # 600xxx for C2B but 174379 for prompts; some tills register under their store number. Blank = party_b.
+    c2b_shortcode = models.CharField(max_length=12, blank=True)
     # How customers may pay on the hotspot page: an M-Pesa prompt (STK, needs the passkey), paying the till or
     # paybill themselves (Lipa na M-Pesa; confirmed by C2B, no passkey needed), or both.
     use_prompts = models.BooleanField(default=True)
@@ -125,6 +128,11 @@ class MpesaConfig(GatewayConfig):
     def party_b(self) -> str:
         """Where the money goes: the paybill (shortcode) or the till number."""
         return self.till_number if self.kind == self.Kind.TILL else self.shortcode
+
+    @property
+    def menu_number(self) -> str:
+        """The number customers pay from the M-Pesa menu (C2B): registered with Safaricom and shown to them."""
+        return self.c2b_shortcode or self.party_b
 
 
 class KopoKopoConfig(GatewayConfig):

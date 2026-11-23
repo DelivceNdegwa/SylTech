@@ -59,7 +59,7 @@ def pay(client, cfg, *, receipt="QKX12AB34C", amount="1500", account="jane.w"):
 
 def test_safaricom_refuses_words_in_callback_addresses():
     with pytest.raises(daraja.DarajaError):
-        daraja.register_c2b(mock.Mock(party_b="600123"), confirmation_url="https://x.example/mpesa/confirm",
+        daraja.register_c2b(mock.Mock(menu_number="600123"), confirmation_url="https://x.example/mpesa/confirm",
                             validation_url="https://x.example/v")
 
 

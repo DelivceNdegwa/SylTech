@@ -177,7 +177,7 @@ def register_c2b(config, *, confirmation_url: str, validation_url: str) -> None:
     if banned:
         raise DarajaError(f"Safaricom refuses callback addresses containing \"{banned[0]}\". Change PUBLIC_BASE_URL.",
                           code="c2b_url")
-    payload = {"ShortCode": config.party_b, "ResponseType": "Completed",
+    payload = {"ShortCode": config.menu_number, "ResponseType": "Completed",
                "ConfirmationURL": confirmation_url, "ValidationURL": validation_url}
     # The sandbox documents v1 and often answers v2 with "Service is currently unreachable"; live uses v2.
     # Try the expected one first, then the other, and report the first error if both fail.
@@ -194,9 +194,10 @@ def register_c2b(config, *, confirmation_url: str, validation_url: str) -> None:
             return
         except DarajaError as exc:
             first = first or exc
-    if config.environment == "sandbox" and str(config.party_b) == "174379":
+    if config.environment == "sandbox" and str(config.menu_number) == "174379":
         raise DarajaError(f"{first.message} In the sandbox, till/paybill payments use the C2B test shortcode (600xxx "
-                          "on Daraja's Test credentials page), not 174379, which is for prompts only.", code=first.code)
+                          "on Daraja's C2B simulator page), not 174379, which is for prompts only. Enter it as the "
+                          "menu payments number in the M-Pesa settings.", code=first.code)
     raise first
 
 
@@ -208,7 +209,7 @@ def c2b_simulate(config, *, amount: int, msisdn: str, bill_ref: str) -> None:
                           code="not_sandbox")
     till = config.kind == config.Kind.TILL
     body = _post(config, "/mpesa/c2b/v1/simulate", {
-        "ShortCode": config.party_b, "CommandID": "CustomerBuyGoodsOnline" if till else "CustomerPayBillOnline",
+        "ShortCode": config.menu_number, "CommandID": "CustomerBuyGoodsOnline" if till else "CustomerPayBillOnline",
         "Amount": amount, "Msisdn": msisdn, "BillRefNumber": "" if till else bill_ref,
     })
     if str(body.get("ResponseCode", "0")) not in ("0", "00000000"):
