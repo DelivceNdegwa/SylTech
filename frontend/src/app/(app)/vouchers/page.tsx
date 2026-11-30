@@ -180,7 +180,8 @@ function IssueOne({ initial, onDone, onClose }: { initial: Draft | null; onDone:
       <DetourLink to="/packages/new?kind=hotspot" label="the voucher" className="-mt-2"
         draft={() => ({ form: "issue", pkg, purpose, amount, who, note, until })}>+ New package, then come back</DetourLink>
       <div className="grid gap-4 sm:grid-cols-3">
-        <TextField label="For" placeholder="Name or phone" value={who} onChange={(e) => setWho(e.target.value)} />
+        <TextField label="For" placeholder="Name or phone" value={who} onChange={(e) => setWho(e.target.value)}
+          hint="A phone number puts it in their account, ready to use." />
         <TextField label={purpose === "cash" ? "Note (optional)" : "What happened"} placeholder={purpose === "mpesa_issue" ? "e.g. Paid QKX12AB, not activated" : ""}
           value={note} onChange={(e) => setNote(e.target.value)} />
         <TextField label="Use by (optional)" type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} />

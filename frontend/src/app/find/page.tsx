@@ -49,11 +49,12 @@ function ByName() {
           </label>
           <ul className="mt-2 flex max-w-md flex-col" aria-live="polite">
             {results?.map((p) => (
-              <li key={p.slug} className="border-b border-line last:border-0">
-                <Link href={`/portal/${p.slug}`} className="group flex items-center justify-between py-3.5">
+              <li key={p.slug} className="flex items-center gap-3 border-b border-line last:border-0">
+                <Link href={`/portal/${p.slug}`} className="group flex flex-1 items-center justify-between py-3.5">
                   <span className="font-medium text-ink group-hover:underline group-hover:underline-offset-4">{p.name}</span>
                   <ArrowRight size={18} className="text-ink-2 transition-transform group-hover:translate-x-0.5 group-hover:text-ink" />
                 </Link>
+                <Link href={`/account/${p.slug}`} className="shrink-0 rounded-lg border border-line-strong px-3 py-1.5 text-sm text-ink-2 hover:border-ink/40 hover:text-ink">My account</Link>
               </li>
             ))}
             {results && results.length === 0 && <li className="py-3 text-sm text-ink-2">No provider by that name uses Syltech. Check the spelling, or ask your provider for their link.</li>}
@@ -66,7 +67,7 @@ function ByName() {
           </div>
           <div>
             <h3 className="font-semibold text-ink">Home internet customer?</h3>
-            <p className="mt-1 text-ink-2">Pay any time from the M-Pesa menu: Paybill, your provider&rsquo;s number, and your username as the account.</p>
+            <p className="mt-1 text-ink-2">Pay any time from the M-Pesa menu: Paybill, your provider&rsquo;s number, and your username as the account. Or find your provider above and open <span className="text-ink">My account</span> to see your package, renew and get help.</p>
           </div>
           <p className="text-sm text-muted">Run an internet business? <Link href="/login" className="text-ink underline underline-offset-4">ISP sign in</Link><IfSignup> or <Link href="/signup" className="text-ink underline underline-offset-4">start free</Link></IfSignup>.</p>
         </div>

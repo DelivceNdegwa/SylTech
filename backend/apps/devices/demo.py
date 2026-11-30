@@ -52,10 +52,13 @@ def readings(router) -> dict:
             ppp.append({"name": s.username, "mac": mac, "ip": f"10.20.{rng.randint(0, 9)}.{rng.randint(2, 250)}",
                         "uptime": uptime})
         else:
-            hotspot.append({"user": mac, "mac": mac, "ip": f"10.5.{rng.randint(50, 60)}.{rng.randint(2, 250)}",
+            ip = f"10.5.{rng.randint(50, 60)}.{rng.randint(2, 250)}"
+            hotspot.append({"user": s.username or mac, "mac": mac, "ip": ip,
                             "uptime": rng.randint(60, 3 * 3600) + (minute % 180) * 60, "idle": rng.randint(0, 120)})
         radios[mac] = {"signal": signal, "ap": rng.choice(["wifi1", "wifi2", "cap-east", "cap-west"])}
         leases[mac] = rng.choice(HOSTS)
         if not capless:
-            queues[s.username if s.kind == "pppoe" else mac] = {"down_bps": down, "cap_bps": plan}
+            used = int(uptime * plan / 8 * rng.uniform(0.02, 0.15))  # bytes this session, roughly
+            queues[s.username or mac] = {"down_bps": down, "cap_bps": plan, "down_bytes": used,
+                                         "up_bytes": used // rng.randint(6, 12)}
     return {"ppp": ppp, "hotspot": hotspot, "radios": radios, "leases": leases, "queues": queues}

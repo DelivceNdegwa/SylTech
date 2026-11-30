@@ -26,6 +26,7 @@ from apps.sms import api as sms_api
 from apps.subscribers.analytics_api import customers_router as customers_analytics
 from apps.subscribers.analytics_api import payments_router as payments_analytics
 from apps.subscribers.api import router as subscribers_router
+from apps.subscribers.customer_api import router as customer_router
 from apps.subscribers.portal_api import router as portal_router
 from apps.subscribers.vouchers_api import router as vouchers_router
 from apps.support import platform_api as support_platform
@@ -59,6 +60,7 @@ api.add_router("/platform/security", security_router)
 api.add_router("/subscribers", subscribers_router)
 api.add_router("/vouchers", vouchers_router)
 api.add_router("/portal", portal_router)
+api.add_router("/customer", customer_router)
 api.add_router("/isp/billing", billing_api.isp_router)
 api.add_router("/platform/billing", billing_api.platform_router)
 api.add_router("/site", content_api.public_router)

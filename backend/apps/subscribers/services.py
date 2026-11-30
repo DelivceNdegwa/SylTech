@@ -191,9 +191,12 @@ def create_batch(*, isp, package: Package, count: int, name: str, valid_until=No
         raise ApiError(f"Make between 1 and {MAX_BATCH} codes at a time.", code="validation_error",
                        details={"field": "count"})
     with transaction.atomic():
+        from apps.payments.models import normalize_phone
+
         batch = VoucherBatch.objects.create(isp=isp, name=name, package=package, count=count,
                                             valid_until=valid_until, created_by=user, purpose=purpose,
-                                            unit_price=unit_price, issued_to=issued_to[:120], note=note[:255])
+                                            unit_price=unit_price, issued_to=issued_to[:120], note=note[:255],
+                                            for_phone=(normalize_phone(issued_to) or "") if count == 1 else "")
         existing = set()
         made: list[str] = []
         while len(made) < count:  # 31^8 ≈ 850 billion codes: collisions are rare; re-draw any that happen

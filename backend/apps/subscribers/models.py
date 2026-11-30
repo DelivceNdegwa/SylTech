@@ -205,6 +205,8 @@ class VoucherBatch(TenantModel):
     unit_price = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
                                      help_text="Money taken per code (recorded on redemption). Empty = package price.")
     issued_to = models.CharField(max_length=120, blank=True, help_text="Single codes: who it was for (name/phone).")
+    for_phone = models.CharField(max_length=12, blank=True, db_index=True,
+                                 help_text="issued_to as a phone: the code shows in that customer's account.")
     note = models.CharField(max_length=255, blank=True)
     package = models.ForeignKey(Package, on_delete=models.PROTECT, related_name="+")
     count = models.PositiveIntegerField()

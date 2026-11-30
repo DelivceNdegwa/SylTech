@@ -13,6 +13,8 @@ EVENTS: dict[str, dict] = {
     "invoice_paid": {"label": "Payment to Syltech received", "roles": ("owner", "admin", "finance"), "email": True},
     "trial_ending": {"label": "Your free trial is ending", "roles": ("owner", "admin", "finance"), "email": True},
     "trial_ended": {"label": "Your free trial has ended", "roles": ("owner", "admin", "finance"), "email": True},
+    "customer_ticket": {"label": "A customer reported a problem from their account",
+                        "roles": ("owner", "admin", "support"), "email": False},
     "support_reply": {"label": "Syltech replied to a support request", "roles": ("owner", "admin"), "email": False},
 }
 CUSTOMER_EMAIL = "customer_email"  # also email customers who have an address: receipts, reminders, package ended

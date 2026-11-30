@@ -5,6 +5,7 @@ import { Suspense, use, useEffect, useRef, useState, type FormEvent } from "reac
 import { Check, Copy, Gauge, LayoutGrid, LogIn, Phone, RefreshCw, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
 import { cx } from "@/components/ui";
+import { dataSize, duration, kes, localPhone, mbps, remember, remembered, until } from "@/lib/portal";
 
 type Pkg = {
   id: string; name: string; description: string; price: string; validity_value: number;
@@ -19,16 +20,7 @@ type Tab = "buy" | "voucher" | "reconnect" | "login";
 /** How they got online: the last screen words it to match. */
 type Via = "paid" | "back" | "login";
 
-const UNIT = { minutes: ["minute", "minutes"], hours: ["hour", "hours"], days: ["day", "days"], months: ["month", "months"] } as const;
-const duration = (p: Pkg) => `${p.validity_value} ${UNIT[p.validity_unit][p.validity_value === 1 ? 0 : 1]}`;
-const mbps = (k: number) => (k >= 1000 ? `${+(k / 1000).toFixed(1)} Mbps` : `${k} kbps`);
-const kes = (v: string | number) => `KES ${Number(v).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
-const until = (iso: string) => new Date(iso).toLocaleString("en-KE", { timeZone: "Africa/Nairobi", weekday: "short", hour: "2-digit", minute: "2-digit" });
-const localPhone = (p: string) => (p.startsWith("254") && p.length === 12 ? `0${p.slice(3, 6)} ${p.slice(6, 9)} ${p.slice(9)}` : p);
-// The login code is kept on this phone so Login is filled in next time (the router forgets the phone; we don't).
-const codeKey = (slug: string) => `syltech:login:${slug}`;
-const remember = (slug: string, code?: string) => { if (code) try { localStorage.setItem(codeKey(slug), code); } catch { /* private mode */ } };
-const remembered = (slug: string) => { try { return localStorage.getItem(codeKey(slug)) ?? ""; } catch { return ""; } };
+
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/v1/portal/${path}`, {
@@ -95,7 +87,7 @@ function Portal({ slug }: { slug: string }) {
           <span className="flex size-10 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-lg font-semibold text-ink">{data?.isp.name ?? " "}</h1>
-            <p className="text-sm text-muted">Wi-Fi</p>
+            <p className="text-sm text-muted">Wi-Fi · <a href={`/account/${slug}`} className="underline underline-offset-2 hover:text-ink">My account</a></p>
           </div>
           {data?.isp.support && (
             <a href={`tel:${data.isp.support}`} className="flex shrink-0 flex-col items-end rounded-lg px-2 py-1 text-right hover:bg-surface">
@@ -113,6 +105,7 @@ function Portal({ slug }: { slug: string }) {
           <>
             {mac && online.via === "paid" && <Steps at={3} />}
             <Online status={online.s} via={online.via} canContinue={!!loginUrl} onContinue={goOnline} />
+            <p className="mt-3 text-center text-sm text-ink-2">See your time left, history and vouchers any time in <a href={`/account/${slug}`} className="text-ink underline underline-offset-4">My account</a>.</p>
           </>
         ) : (
           <>
@@ -284,7 +277,7 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher, onReconnect }: {
                 <span>{duration(p)}</span>
                 <span className="inline-flex items-center gap-1"><Gauge size={12} />{mbps(p.download_kbps)}</span>
                 {p.devices > 1 && <span className="inline-flex items-center gap-1"><Users size={12} />{p.devices} devices</span>}
-                {p.data_limit_mb && <span>{p.data_limit_mb >= 1024 ? `${+(p.data_limit_mb / 1024).toFixed(1)} GB` : `${p.data_limit_mb} MB`}</span>}
+                {p.data_limit_mb && <span>{dataSize(p.data_limit_mb)}</span>}
               </span>
             </span>
             <span className="font-mono text-lg font-medium text-ink">{kes(p.price)}</span>

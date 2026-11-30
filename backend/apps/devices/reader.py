@@ -39,6 +39,15 @@ def rate_pair(v) -> tuple[int, int]:
         return 0, 0
 
 
+def _byte_pair(v) -> tuple[int, int]:
+    """Simple-queue 'bytes' = 'upload/download' since the session's queue appeared (resets on reconnect)."""
+    try:
+        up, down = str(v or "0/0").split("/")[:2]
+        return int(up), int(down)
+    except ValueError:
+        return 0, 0
+
+
 def _bps(v: str) -> int:
     v = v.strip().lower()
     mult = {"k": 1_000, "m": 1_000_000, "g": 1_000_000_000}.get(v[-1:], 1)
@@ -71,11 +80,12 @@ def read_live(api) -> dict:
     leases = {str(r.get("mac-address", "")).upper(): r.get("host-name", "")
               for r in _rows(api, "/ip/dhcp-server/lease/print", "mac-address,host-name")}
     queues = {}
-    for r in _rows(api, "/queue/simple/print", "name,rate,max-limit"):
+    for r in _rows(api, "/queue/simple/print", "name,rate,max-limit,bytes"):
         name = str(r.get("name", ""))
         if name.startswith("<") and name.endswith(">"):  # dynamic: <pppoe-USER> or <hotspot-USER>
             name = name[1:-1].split("-", 1)[-1]
         _, down = rate_pair(r.get("rate"))
         _, cap = rate_pair(r.get("max-limit"))
-        queues[name] = {"down_bps": down, "cap_bps": cap}
+        up_b, down_b = _byte_pair(r.get("bytes"))
+        queues[name] = {"down_bps": down, "cap_bps": cap, "down_bytes": down_b, "up_bytes": up_b}
     return {"ppp": ppp, "hotspot": hotspot, "radios": radios, "leases": leases, "queues": queues}

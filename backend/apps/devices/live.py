@@ -98,7 +98,9 @@ def ingest(router, readings: dict, now=None) -> dict:
         plan_kbps = getattr(getattr(getattr(sub, "package", None), "bandwidth", None), "download_kbps", None)
         row = {"kind": kind, "login": login, "mac": mac, "ip": s.get("ip", ""), "uptime": s.get("uptime", 0),
                "signal": radio.get("signal"), "ap": radio.get("ap", ""), "down_bps": (queue or {}).get("down_bps", 0),
-               "cap_bps": (queue or {}).get("cap_bps", 0), "plan_kbps": plan_kbps, **describe(host, mac),
+               "cap_bps": (queue or {}).get("cap_bps", 0), "plan_kbps": plan_kbps,
+               "down_bytes": (queue or {}).get("down_bytes", 0), "up_bytes": (queue or {}).get("up_bytes", 0),
+               **describe(host, mac),
                "sub": str(sub.pk) if sub else None,
                "name": (sub.full_name or sub.username or sub.phone or "") if sub else "",
                "package": sub.package.name if sub and sub.package_id else "", "issues": []}
