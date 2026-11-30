@@ -1,7 +1,9 @@
 """The hotspot portal: the public page a customer sees when they join an ISP's Wi-Fi.
 
 They pick a package and pay by M-Pesa (or type a voucher); their device (MAC) is registered as a
-hotspot customer, the package is activated on payment, and the router lets the device online.
+hotspot customer with a login code, the package is activated on payment, and the portal signs the device in on
+the router with that code (username = password). Later, on another device or after the phone changed its
+address, they sign in with the code (Login) or with the M-Pesa receipt of what they paid (Reconnect).
 
 Hot path, so: the package list is pre-rendered JSON bytes in Redis (no ORM, no serialisation per
 visit), every write is rate limited per IP / phone / device, and payment status is polled with a
@@ -43,7 +45,7 @@ def forget(slug: str) -> None:
 
 
 def _isp(slug: str) -> ISP:
-    isp = ISP.objects.filter(slug=slug, status=ISP.Status.ACTIVE).only("id", "name", "slug", "addons").first()
+    isp = ISP.objects.filter(slug=slug, status=ISP.Status.ACTIVE).only("id", "name", "slug", "addons", "phone").first()
     if isp is None:
         raise NotFound("This hotspot isn't available.")
     return isp
@@ -196,7 +198,8 @@ def portal(request, slug: str):
         pkgs = Package.objects.filter(isp=isp, kind=Package.Kind.HOTSPOT, is_active=True).select_related("bandwidth")
         body = orjson.dumps({
             # wifi_name: what customers look for in their Wi-Fi list (the business Wi-Fi name, else the name)
-            "isp": {"name": isp.name, "slug": isp.slug, "wifi_name": wifi_name_or_default(isp.wifi_name or isp.name)},
+            "isp": {"name": isp.name, "slug": isp.slug, "wifi_name": wifi_name_or_default(isp.wifi_name or isp.name),
+                    "support": isp.phone},
             "payments": _payments_ready(isp),
             "ways": payments.payment_ways(isp),  # {"prompt": bool, "direct": {kind, number} | None}
             "vouchers": bool((isp.addons or {}).get("vouchers")),
@@ -307,6 +310,12 @@ class StatusOut(Schema):
     online: bool = False
     expires_at: str | None = None
     package: str = ""
+    username: str = ""  # their login code: the portal signs the device in with it, and shows it to keep
+
+
+def _online(sub: Subscriber) -> dict:
+    return {"status": "paid", "online": True, "expires_at": sub.expires_at.isoformat(),
+            "package": sub.package.name if sub.package else "", "username": sub.username}
 
 
 # Reasons a customer can act on. Anything else is the ISP's setup and stays off the customer's screen.
@@ -326,7 +335,7 @@ def payment_status(request, slug: str, tx_id: UUID, token: str = ""):
     if tx.status == MpesaTransaction.Status.PAID and tx.fulfilled_at:
         sub = Subscriber.objects.filter(pk=(tx.meta or {}).get("subscriber_id")).select_related("package").first()
         if sub and sub.online_allowed:
-            out.update(online=True, expires_at=sub.expires_at.isoformat(), package=sub.package.name)
+            out.update(_online(sub))
     return out
 
 
@@ -346,4 +355,95 @@ def use_voucher(request, slug: str, data: VoucherIn):
     sub = _device(isp, data.mac)
     period = services.redeem(isp=isp, code=data.code, subscriber=sub)
     return {"status": "paid", "online": True, "expires_at": period.expires_at.isoformat(),
-            "package": period.package_name}
+            "package": period.package_name, "username": sub.username}
+
+
+# ---- coming back: this device, a login code, or an M-Pesa receipt -------------------------------------------
+
+class DeviceOut(Schema):
+    known: bool = False       # this device has bought here before
+    online: bool = False      # ...and its package is still running: the portal signs it straight back in
+    package: str = ""
+    expires_at: str | None = None
+    ended_at: str | None = None
+    username: str = ""
+
+
+@router.get("/{slug}/device", response=DeviceOut, auth=None)
+def device(request, slug: str, mac: str = ""):
+    """The router sent a device here that has bought before (its session ended, the router restarted): welcome it
+    back. The login code comes back only while its package runs, which is all the router needs to let it on."""
+    m = normalize_mac(mac)
+    if not m:
+        return {}
+    check_rate_limit("portal-device-ip", client_ip(request), limit=30, window_seconds=60)
+    sub = (Subscriber.objects.filter(isp__slug=slug, kind=Subscriber.Kind.HOTSPOT, mac_address=m)
+           .select_related("package").first())
+    if sub is None:
+        return {}
+    if not sub.online_allowed:
+        return {"known": True, "package": sub.package.name if sub.package else "",
+                "ended_at": sub.expires_at.isoformat() if sub.expires_at else None}
+    return {"known": True, **_online(sub)}
+
+
+def _cannot(message: str, code: str, field: str):
+    raise ApiError(message, code=code, details={"field": field})
+
+
+def _usable(sub: Subscriber, field: str) -> dict:
+    if sub.is_disabled:
+        _cannot("This login has been switched off. Call support for help.", "login_disabled", field)
+    if not sub.online_allowed:
+        from django.utils import timezone
+
+        when = f" ended {timezone.localtime(sub.expires_at):%-d %b, %H:%M}" if sub.expires_at else " hasn't started"
+        _cannot(f"Your package{when}. Choose a package under Plans to get back online.", "login_expired", field)
+    return _online(sub)
+
+
+class LoginIn(Schema):
+    username: str = Field(min_length=3, max_length=64)
+
+
+@router.post("/{slug}/login", response=StatusOut, auth=None)
+def login(request, slug: str, data: LoginIn):
+    """Sign in with a login code (on another phone, or after the phone changed its address)."""
+    check_rate_limit("portal-login-ip", client_ip(request), limit=15, window_seconds=900)
+    isp = _isp(slug)
+    name = data.username.strip().replace(" ", "")
+    sub = (Subscriber.objects.filter(isp=isp, kind=Subscriber.Kind.HOTSPOT, username__iexact=name)
+           .select_related("package").first())
+    if sub is None:
+        _cannot("We don't know that username. Check it against your SMS or receipt.", "login_unknown", "username")
+    return _usable(sub, "username")
+
+
+class ReconnectIn(Schema):
+    receipt: str = Field(min_length=8, max_length=20)
+
+
+@router.post("/{slug}/reconnect", response=StatusOut, auth=None)
+def reconnect(request, slug: str, data: ReconnectIn):
+    """Already paid but not online (closed the page, new phone, forgot the code): the M-Pesa receipt from their
+    payment message finds what they bought."""
+    check_rate_limit("portal-reconnect-ip", client_ip(request), limit=10, window_seconds=900)
+    isp = _isp(slug)
+    receipt = data.receipt.strip().upper().replace(" ", "")
+    tx = MpesaTransaction.objects.filter(isp=isp, receipt=receipt, status=MpesaTransaction.Status.PAID).first()
+    if tx is None:
+        _cannot(f"We can't find M-Pesa receipt {receipt} for {isp.name}. Check it in your M-Pesa message. "
+                "Just paid? Give it a minute.", "receipt_unknown", "receipt")
+    meta = tx.meta or {}
+    if meta.get("needs_customer"):
+        _cannot("We received this payment but couldn't tell which package it was for. Call support and we'll "
+                "switch you on.", "receipt_unmatched", "receipt")
+    sub = (Subscriber.objects.filter(isp=isp, pk=meta.get("subscriber_id")).select_related("package").first()
+           if meta.get("subscriber_id") else None)
+    if sub is None:
+        if tx.fulfilled_at is None and not tx.fulfil_error:
+            _cannot("Payment found. We're switching it on: try again in a moment.", "receipt_pending", "receipt")
+        _cannot("This payment isn't for a Wi-Fi package. Call support for help.", "receipt_other", "receipt")
+    if sub.kind != Subscriber.Kind.HOTSPOT:
+        _cannot("This receipt is for a home internet account, not the Wi-Fi.", "receipt_other", "receipt")
+    return _usable(sub, "receipt")

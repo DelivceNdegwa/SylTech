@@ -68,7 +68,9 @@ def test_simulated_prompt_answered_on_the_test_phone(seeded, django_capture_on_c
     with django_capture_on_commit_callbacks(execute=True):  # payment fulfilment runs after commit
         out = demo_api.answer(None, tx.pk, demo_api.AnswerIn(answer="pay"))
     assert out["status"] == MpesaTransaction.Status.PAID
-    assert demo_api.device(None, seeded.slug, mac="aa-bb-cc-00-11-22")["allowed"] is True
+    code = Subscriber.objects.get(pk=sub.pk).username
+    assert demo_api.device(None, seeded.slug, username=code, password=code)["allowed"] is True
+    assert demo_api.device(None, seeded.slug, username=code, password="wrong")["allowed"] is False
 
 
 def test_dev_endpoints_vanish_outside_development(settings):

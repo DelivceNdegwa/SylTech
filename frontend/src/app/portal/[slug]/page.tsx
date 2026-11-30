@@ -2,7 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useRef, useState, type FormEvent } from "react";
-import { Check, Copy, Gauge, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
+import { Check, Copy, Gauge, LayoutGrid, LogIn, Phone, RefreshCw, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
 import { cx } from "@/components/ui";
 
@@ -11,15 +11,24 @@ type Pkg = {
   validity_unit: "minutes" | "hours" | "days" | "months"; download_kbps: number; devices: number; data_limit_mb: number | null;
 };
 type Ways = { prompt: boolean; direct: { kind: "paybill" | "till"; number: string } | null };
-type Portal = { isp: { name: string; slug: string; wifi_name?: string }; payments: boolean; vouchers: boolean; packages: Pkg[]; ways?: Ways };
+type Portal = { isp: { name: string; slug: string; wifi_name?: string; support?: string }; payments: boolean; vouchers: boolean; packages: Pkg[]; ways?: Ways };
 type Direct = { id: string; token: string; kind: "paybill" | "till"; number: string; account: string; amount: string };
-type Status = { status: "queued" | "prompted" | "awaiting" | "paid" | "failed"; failure_reason: string; online: boolean; expires_at: string | null; package: string };
+type Status = { status: "queued" | "prompted" | "awaiting" | "paid" | "failed"; failure_reason: string; online: boolean; expires_at: string | null; package: string; username?: string };
+type Device = { known: boolean; online: boolean; package: string; expires_at: string | null; ended_at: string | null; username: string };
+type Tab = "buy" | "voucher" | "reconnect" | "login";
+/** How they got online: the last screen words it to match. */
+type Via = "paid" | "back" | "login";
 
 const UNIT = { minutes: ["minute", "minutes"], hours: ["hour", "hours"], days: ["day", "days"], months: ["month", "months"] } as const;
 const duration = (p: Pkg) => `${p.validity_value} ${UNIT[p.validity_unit][p.validity_value === 1 ? 0 : 1]}`;
 const mbps = (k: number) => (k >= 1000 ? `${+(k / 1000).toFixed(1)} Mbps` : `${k} kbps`);
 const kes = (v: string | number) => `KES ${Number(v).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
 const until = (iso: string) => new Date(iso).toLocaleString("en-KE", { timeZone: "Africa/Nairobi", weekday: "short", hour: "2-digit", minute: "2-digit" });
+const localPhone = (p: string) => (p.startsWith("254") && p.length === 12 ? `0${p.slice(3, 6)} ${p.slice(6, 9)} ${p.slice(9)}` : p);
+// The login code is kept on this phone so Login is filled in next time (the router forgets the phone; we don't).
+const codeKey = (slug: string) => `syltech:login:${slug}`;
+const remember = (slug: string, code?: string) => { if (code) try { localStorage.setItem(codeKey(slug), code); } catch { /* private mode */ } };
+const remembered = (slug: string) => { try { return localStorage.getItem(codeKey(slug)) ?? ""; } catch { return ""; } };
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/v1/portal/${path}`, {
@@ -42,33 +51,58 @@ function Portal({ slug }: { slug: string }) {
   const dst = q.get("dst") ?? "";
   const [data, setData] = useState<Portal | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [tab, setTab] = useState<"buy" | "voucher">("buy");
-  const [online, setOnline] = useState<Status | null>(null);
+  const [tab, setTab] = useState<Tab>("buy");
+  const [online, setOnlineState] = useState<{ s: Status; via: Via } | null>(null);
   const [step, setStep] = useState(1);  // 1 choose · 2 pay (prompt sent) · 3 online
+  const [ended, setEnded] = useState<Device | null>(null);  // bought here before; that package has ended
 
   useEffect(() => {
     call<Portal>(slug).then(setData).catch((e) => setLoadError(e.message));
   }, [slug]);
+  // A device that bought here before: sign it straight back in while its package runs.
+  useEffect(() => {
+    if (!mac) return;
+    call<Device>(`${slug}/device?mac=${encodeURIComponent(mac)}`).then((d) => {
+      if (d.online) setOnlineState({ s: { status: "paid", failure_reason: "", online: true, expires_at: d.expires_at, package: d.package, username: d.username }, via: "back" });
+      else if (d.known && d.ended_at) setEnded(d);
+    }).catch(() => { /* just show the plans */ });
+  }, [slug, mac]);
+
+  const setOnline = (s: Status, via: Via = "paid") => { remember(slug, s.username); setOnlineState({ s, via }); };
 
   function goOnline() {
-    // Hand the device back to the MikroTik hotspot, which now knows this MAC and lets it through.
-    if (!loginUrl) return;
+    // Hand the device back to the MikroTik hotspot with its login code (username = password), which lets it through.
+    if (!loginUrl || !online) return;
+    const code = online.s.username || mac;  // customers from before login codes: the MAC, no password
     const u = new URL(loginUrl);
-    u.searchParams.set("username", mac);
-    u.searchParams.set("password", "");
+    u.searchParams.set("username", code);
+    u.searchParams.set("password", online.s.username ? code : "");
     if (dst) u.searchParams.set("dst", dst);
     window.location.href = u.toString();
   }
+
+  const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
+    { id: "buy", label: "Plans", icon: <LayoutGrid size={16} /> },
+    ...(data?.vouchers ? [{ id: "voucher" as Tab, label: "Voucher", icon: <Ticket size={16} /> }] : []),
+    { id: "reconnect", label: "Reconnect", icon: <RefreshCw size={16} /> },
+    { id: "login", label: "Login", icon: <LogIn size={16} /> },
+  ];
 
   return (
     <main className="portal min-h-dvh bg-page text-ink">
       <div className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-8 pt-6">
         <header className="mb-6 flex items-center gap-3">
           <span className="flex size-10 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h1 className="truncate text-lg font-semibold text-ink">{data?.isp.name ?? " "}</h1>
             <p className="text-sm text-muted">Wi-Fi</p>
           </div>
+          {data?.isp.support && (
+            <a href={`tel:${data.isp.support}`} className="flex shrink-0 flex-col items-end rounded-lg px-2 py-1 text-right hover:bg-surface">
+              <span className="text-xs text-muted">Need help?</span>
+              <span className="inline-flex items-center gap-1 font-mono text-sm text-ink"><Phone size={12} aria-hidden />{localPhone(data.isp.support)}</span>
+            </a>
+          )}
         </header>
 
         {loadError ? (
@@ -77,26 +111,35 @@ function Portal({ slug }: { slug: string }) {
           <div className="flex flex-col gap-2" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-20 animate-pulse rounded-2xl bg-surface" />)}</div>
         ) : online ? (
           <>
-            {mac && <Steps at={3} />}
-            <Online status={online} canContinue={!!loginUrl} onContinue={goOnline} />
+            {mac && online.via === "paid" && <Steps at={3} />}
+            <Online status={online.s} via={online.via} canContinue={!!loginUrl} onContinue={goOnline} />
           </>
         ) : (
           <>
-            {!mac ? <SignInHere slug={slug} name={data.isp.name} wifi={data.isp.wifi_name || data.isp.name} /> : <Steps at={step} />}
-            {data.vouchers && (
-              <div role="tablist" className="mb-4 grid grid-cols-2 rounded-xl border border-line-strong bg-surface p-1">
-                {(["buy", "voucher"] as const).map((t) => (
-                  <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                    className={cx("flex h-10 items-center justify-center gap-2 rounded-lg text-sm", tab === t ? "bg-teal font-medium text-teal-ink" : "text-ink-2")}>
-                    {t === "buy" ? <><Smartphone size={15} /> Pay with M-Pesa</> : <><Ticket size={15} /> I have a voucher</>}
-                  </button>
-                ))}
-              </div>
+            {!mac ? <SignInHere slug={slug} name={data.isp.name} wifi={data.isp.wifi_name || data.isp.name} /> : tab === "buy" && <Steps at={step} />}
+            <div role="tablist" aria-label="Get online" className={cx("mb-4 grid rounded-xl border border-line-strong bg-surface p-1", tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+              {tabs.map((t) => (
+                <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
+                  className={cx("flex h-14 flex-col items-center justify-center gap-1 rounded-lg text-xs transition-colors",
+                    tab === t.id ? "bg-teal font-medium text-teal-ink" : "text-ink-2 hover:text-ink")}>
+                  {t.icon}{t.label}
+                </button>
+              ))}
+            </div>
+            {tab === "buy" && ended && (
+              <p className="portal-rise mb-4 rounded-xl bg-surface px-4 py-3 text-sm text-ink-2">
+                <span className="font-medium text-ink">Welcome back.</span> Your {ended.package || "package"} ended {ended.ended_at ? until(ended.ended_at) : ""}. Pick a package to get back online.
+              </p>
             )}
             {tab === "buy" ? (
-              <Buy slug={slug} mac={mac} data={data} onOnline={setOnline} onStep={setStep} onVoucher={data.vouchers ? () => setTab("voucher") : undefined} />
-            ) : (
+              <Buy slug={slug} mac={mac} data={data} onOnline={setOnline} onStep={setStep} onVoucher={data.vouchers ? () => setTab("voucher") : undefined}
+                onReconnect={() => setTab("reconnect")} />
+            ) : tab === "voucher" ? (
               <Voucher slug={slug} mac={mac} onOnline={setOnline} />
+            ) : tab === "reconnect" ? (
+              <Reconnect slug={slug} mac={mac} onOnline={(s) => setOnline(s, "login")} />
+            ) : (
+              <Login slug={slug} mac={mac} onOnline={(s) => setOnline(s, "login")} />
             )}
           </>
         )}
@@ -108,8 +151,8 @@ function Portal({ slug }: { slug: string }) {
   );
 }
 
-function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
-  slug: string; mac: string; data: Portal; onOnline: (s: Status) => void; onStep: (n: number) => void; onVoucher?: () => void;
+function Buy({ slug, mac, data, onOnline, onStep, onVoucher, onReconnect }: {
+  slug: string; mac: string; data: Portal; onOnline: (s: Status) => void; onStep: (n: number) => void; onVoucher?: () => void; onReconnect: () => void;
 }) {
   const [pkg, setPkg] = useState<string>(data.packages[0]?.id ?? "");
   const [phone, setPhone] = useState("");
@@ -171,7 +214,8 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
 
   if (waiting?.direct && status?.status !== "failed") {
     return <DirectWait d={waiting.direct} pkg={chosen?.name ?? ""} phone={phone} paid={status?.status === "paid"}
-      onCancel={() => { if (timer.current) clearTimeout(timer.current); setWaiting(null); setStatus(null); }} />;
+      onCancel={() => { if (timer.current) clearTimeout(timer.current); setWaiting(null); setStatus(null); }}
+      onReconnect={() => { if (timer.current) clearTimeout(timer.current); onReconnect(); }} />;
   }
 
   if (waiting) {
@@ -184,6 +228,7 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher }: {
             <h2 className="mt-4 text-lg font-semibold text-ink">Payment didn&rsquo;t go through</h2>
             <p className="mt-1 text-ink-2">{status?.failure_reason || "Please try again."}</p>
             <button onClick={() => { setWaiting(null); setStatus(null); }} className="mt-6 h-12 w-full rounded-xl bg-teal font-semibold text-teal-ink">Try again</button>
+            <button onClick={onReconnect} className="mt-2 h-11 w-full rounded-xl text-sm text-ink-2 underline underline-offset-4">I paid and got an M-Pesa message</button>
           </>
         ) : (
           <>
@@ -311,10 +356,64 @@ function Voucher({ slug, mac, onOnline }: { slug: string; mac: string; onOnline:
   );
 }
 
+/** One code field (login code or M-Pesa receipt) that signs this phone in: the shared shape of Login and Reconnect. */
+function CodeForm({ title, body, label, placeholder, initial = "", min, action, mac, onSubmit }: {
+  title: string; body: React.ReactNode; label: string; placeholder: string; initial?: string; min: number; action: string; mac: string;
+  onSubmit: (code: string) => Promise<void>;
+}) {
+  const [code, setCode] = useState(initial);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (initial) setCode((c) => c || initial); }, [initial]);
+  async function go(e: FormEvent) {
+    e.preventDefault();
+    setErr("");
+    setBusy(true);
+    try { await onSubmit(code.replace(/\s/g, "")); } catch (e2) { setErr((e2 as Error).message); } finally { setBusy(false); }
+  }
+  return (
+    <form onSubmit={go} className="portal-rise flex flex-col gap-4" noValidate>
+      <div>
+        <h2 className="text-lg font-semibold text-ink">{title}</h2>
+        <p className="mt-1 text-sm text-ink-2">{body}</p>
+      </div>
+      <label className="flex flex-col gap-1.5">
+        <span className="text-sm text-ink-2">{label}</span>
+        <input autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder={placeholder} value={code}
+          onChange={(e) => { setCode(e.target.value.toUpperCase()); setErr(""); }} aria-invalid={!!err}
+          className={cx("h-14 rounded-xl border bg-page px-4 text-center font-mono text-2xl tracking-[0.2em] text-ink placeholder:text-muted/50 focus:outline-none",
+            err ? "border-danger-ink" : "border-line-strong focus:border-ink")} />
+      </label>
+      {err && <p role="alert" className="text-sm text-danger-ink">{err}</p>}
+      {!mac && <NeedsWifi what="sign in" />}
+      <button type="submit" disabled={busy || !mac || code.replace(/[^A-Z0-9]/g, "").length < min}
+        className="h-12 rounded-xl bg-teal font-semibold text-teal-ink disabled:opacity-40">{busy ? "Checking…" : action}</button>
+    </form>
+  );
+}
+
+function Login({ slug, mac, onOnline }: { slug: string; mac: string; onOnline: (s: Status) => void }) {
+  const [saved, setSaved] = useState("");
+  useEffect(() => setSaved(remembered(slug)), [slug]);
+  return (
+    <CodeForm title="Sign in with your login" mac={mac} min={4} initial={saved} label="Username" placeholder="K7Q2MX" action="Sign in"
+      body={<>Use it on another phone, or when this one asks again. It&rsquo;s in your payment SMS and on the screen after you paid. Your password is the same, so just this.</>}
+      onSubmit={async (username) => onOnline(await call<Status>(`${slug}/login`, { username }))} />
+  );
+}
+
+function Reconnect({ slug, mac, onOnline }: { slug: string; mac: string; onOnline: (s: Status) => void }) {
+  return (
+    <CodeForm title="Reconnect" mac={mac} min={8} label="M-Pesa receipt" placeholder="QJI5HNTXYZ" action="Connect now"
+      body={<>Already paid? Type the code at the start of your M-Pesa message, and we&rsquo;ll put you back on what you bought.</>}
+      onSubmit={async (receipt) => onOnline(await call<Status>(`${slug}/reconnect`, { receipt }))} />
+  );
+}
+
 /** The last step of the journey, shown live: paid ✓ → connecting this phone → online, then the phone is handed
  * back to the hotspot (which now knows it) by itself, or with "Start browsing". First-timers learn what happens
  * next time. */
-function Online({ status, canContinue, onContinue }: { status: Status; canContinue: boolean; onContinue: () => void }) {
+function Online({ status, via, canContinue, onContinue }: { status: Status; via: Via; canContinue: boolean; onContinue: () => void }) {
   const [stage, setStage] = useState(0);  // 0 paid · 1 connecting · 2 online
   useEffect(() => {
     const a = setTimeout(() => setStage(1), 700);
@@ -322,7 +421,8 @@ function Online({ status, canContinue, onContinue }: { status: Status; canContin
     const c = canContinue ? setTimeout(onContinue, 4200) : undefined;  // hand back to the router automatically
     return () => { clearTimeout(a); clearTimeout(b); if (c) clearTimeout(c); };
   }, [canContinue, onContinue]);
-  const rows: [string, number][] = [["Payment received", 0], ["Connecting this phone to the internet", 1], ["You're online", 2]];
+  const first = { paid: "Payment received", back: `Welcome back: your ${status.package || "package"} is still running`, login: "Found your package" }[via];
+  const rows: [string, number][] = [[first, 0], ["Connecting this phone to the internet", 1], ["You're online", 2]];
   return (
     <section className="rounded-2xl border border-led-green/40 bg-surface px-5 py-7" aria-live="polite">
       <span className={cx("mx-auto flex size-16 items-center justify-center rounded-full text-teal-ink transition-colors duration-500", stage === 2 ? "bg-led-green" : "bg-teal")}>
@@ -343,8 +443,18 @@ function Online({ status, canContinue, onContinue }: { status: Status; canContin
       {canContinue && (
         <button onClick={onContinue} className="mt-6 h-12 w-full rounded-xl bg-teal font-semibold text-teal-ink">Start browsing</button>
       )}
-      <p className="mt-4 rounded-xl bg-page px-3.5 py-2.5 text-xs text-ink-2">
-        <span className="font-medium text-ink">Next time:</span> just join the Wi-Fi. This phone stays online until your package ends; when it does, this page opens again so you can renew.
+      {status.username && (
+        <div className="portal-rise mt-4 flex items-center gap-3 rounded-xl border border-line bg-page px-4 py-3" style={{ animationDelay: "0.6s" }}>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs text-muted">Your login (username and password)</p>
+            <p className="font-mono text-xl font-medium tracking-[0.2em] text-ink">{status.username}</p>
+          </div>
+          <CopyBtn text={status.username} label="login" />
+        </div>
+      )}
+      <p className="mt-3 rounded-xl bg-page px-3.5 py-2.5 text-xs text-ink-2">
+        <span className="font-medium text-ink">Next time:</span> just join the Wi-Fi. This phone stays online until your package ends.
+        {status.username ? " On another phone, open Login and type the code above." : " When it ends, this page opens again so you can renew."}
       </p>
     </section>
   );
@@ -354,7 +464,7 @@ const RESEND_AFTER = 45;  // seconds before "No prompt on your phone?" offers to
 
 /** A ring that fills while we wait for the PIN, so the wait has a visible end; turns green when paid. */
 /** Paying the till/paybill from the M-Pesa menu: exactly what to press, then wait (up to 30 minutes) for it. */
-function DirectWait({ d, pkg, phone, paid, onCancel }: { d: Direct; pkg: string; phone: string; paid: boolean; onCancel: () => void }) {
+function DirectWait({ d, pkg, phone, paid, onCancel, onReconnect }: { d: Direct; pkg: string; phone: string; paid: boolean; onCancel: () => void; onReconnect?: () => void }) {
   const till = d.kind === "till";
   const rows: [string, string, boolean][] = [
     ["Go to", `M-Pesa → Lipa na M-Pesa → ${till ? "Buy Goods and Services" : "Pay Bill"}`, false],
@@ -395,6 +505,7 @@ function DirectWait({ d, pkg, phone, paid, onCancel }: { d: Direct; pkg: string;
             Pay within 30 minutes. If you pay less than the amount, it won&rsquo;t switch you on.
           </p>
           <button onClick={onCancel} className="mt-4 h-11 w-full rounded-xl border border-line-strong text-sm font-medium text-ink">Choose a different package</button>
+          {onReconnect && <button onClick={onReconnect} className="mt-2 h-10 w-full text-sm text-ink-2 underline underline-offset-4">Paid but still waiting? Use your M-Pesa receipt</button>}
         </>
       )}
     </section>

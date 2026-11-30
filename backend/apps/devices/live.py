@@ -62,17 +62,25 @@ def ingest(router, readings: dict, now=None) -> dict:
 
     names = [p["name"] for p in readings["ppp"] if p["name"]]
     macs = [h["mac"] for h in readings["hotspot"] if h["mac"]]
+    hot_users = [h["user"] for h in readings["hotspot"] if h.get("user")]
     subs = {}
-    if names or macs:
+    if names or macs or hot_users:
         q = Q()
         if names:
             q |= Q(kind=Subscriber.Kind.PPPOE, username__in=names)
         if macs:
             q |= Q(kind=Subscriber.Kind.HOTSPOT, mac_address__in=macs)
+        if hot_users:  # signed in with their login code, maybe from another device
+            q |= Q(kind=Subscriber.Kind.HOTSPOT, username__in=hot_users)
         for s in (Subscriber.objects.filter(q, isp_id=router.isp_id).select_related("package__bandwidth")
                   .only("id", "kind", "full_name", "username", "mac_address", "phone", "expires_at", "is_disabled",
                         "package__id", "package__name", "package__bandwidth__download_kbps")):
-            subs[("pppoe", s.username) if s.kind == "pppoe" else ("hotspot", s.mac_address)] = s
+            if s.kind == "pppoe":
+                subs[("pppoe", s.username)] = s
+            else:
+                subs[("hotspot", s.mac_address)] = s
+                if s.username:
+                    subs[("hotspot-user", s.username)] = s
 
     rows, found = [], {}  # found: sub_id -> {kind: evidence}
     ppp_count: dict[str, int] = {}
@@ -82,7 +90,7 @@ def ingest(router, readings: dict, now=None) -> dict:
                 + [("hotspot", h["mac"], h) for h in readings["hotspot"]])
     new_mem = {"up": {}, "rc": {}, "weak": {}, "over": {}, "nolimit": {}}
     for kind, login, s in sessions:
-        sub = subs.get((kind, login))
+        sub = subs.get((kind, login)) or (subs.get(("hotspot-user", s.get("user"))) if kind == "hotspot" else None)
         mac = s.get("mac", "")
         radio = readings["radios"].get(mac, {})
         host = readings["leases"].get(mac, "")

@@ -197,7 +197,7 @@ def test_router_sync_adds_disables_kicks_and_removes(setup):
     assert secret["password"] == "pw-123456" and secret["profile"] == "Home 5M" and secret["disabled"] == "no"
     assert secret["caller-id"] == "AA:BB:CC:00:00:01" and secret["comment"] == f"syltech:{jane.pk}"
     user = api.menus[("ip", "hotspot", "user")][0]
-    assert user["name"] == user["mac-address"] == "AA:BB:CC:00:00:02"
+    assert user["name"] == user["password"] == dev.username and "mac-address" not in user  # login code, any device
     assert user["limit-bytes-total"] == str(1024 * 1024 * 1024)
 
     # expiry: disabled on the router and the live session is cut
@@ -463,7 +463,8 @@ def test_a_customer_can_have_several_services(client, setup):
         "kind": "hotspot", "mac_address": "02:11:22:33:44:55", "package_id": str(hour.pk), "same_customer_as": first["id"]})
     assert phone.status_code == 201
     d = call(client, "get", f"/subscribers/{first['id']}", user).json()
-    assert d["services"] == 3 and {s["login"] for s in d["siblings"]} == {"jane.shop", "02:11:22:33:44:55"}
+    code = Subscriber.objects.get(pk=phone.json()["id"]).username
+    assert d["services"] == 3 and {s["login"] for s in d["siblings"]} == {"jane.shop", f"{code} · 02:11:22:33:44:55"}
     assert d["account"]["name"] == "Jane Wanjiku"
     page = call(client, "get", "/subscribers?q=jane", user).json()
     assert {i["services"] for i in page["items"]} == {3}

@@ -25,7 +25,7 @@ export default function HotspotPage() {
 function Hotspot() {
   const q = useSearchParams();
   const signingIn = q.get("username");
-  return signingIn ? <SignIn slug={q.get("isp") ?? ""} mac={signingIn} /> : <Join />;
+  return signingIn ? <SignIn slug={q.get("isp") ?? ""} user={signingIn} password={q.get("password") ?? ""} /> : <Join />;
 }
 
 function useDevice(): [string, () => void] {
@@ -104,19 +104,20 @@ function Join() {
   );
 }
 
-function SignIn({ slug, mac }: { slug: string; mac: string }) {
+function SignIn({ slug, user, password }: { slug: string; user: string; password: string }) {
+  const [mac] = useDevice();
   const [v, setV] = useState<Verdict | null>(null);
   const [err, setErr] = useState("");
   const [origin, setOrigin] = useState("");
   useEffect(() => setOrigin(window.location.origin), []);
   useEffect(() => {
-    dev<Verdict>(`hotspot/${encodeURIComponent(slug)}?mac=${encodeURIComponent(mac)}`).then(setV).catch((e) => setErr(e.message));
-  }, [slug, mac]);
+    dev<Verdict>(`hotspot/${encodeURIComponent(slug)}?username=${encodeURIComponent(user)}&password=${encodeURIComponent(password)}`).then(setV).catch((e) => setErr(e.message));
+  }, [slug, user, password]);
   const until = v?.expires_at ? new Date(v.expires_at).toLocaleString("en-KE", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
   return (
     <>
       <h1 className="mt-3 text-3xl font-semibold tracking-tight">The router&rsquo;s answer</h1>
-      <p className="mt-2 font-mono text-sm text-ink-2">{mac}</p>
+      <p className="mt-2 font-mono text-sm text-ink-2">Signing in as {user} · device {mac}</p>
       {err && <div className="mt-6"><Alert>{err}</Alert></div>}
       {!v && !err && <div className="mt-8"><Spinner label="Signing in" /></div>}
       {v && (
@@ -125,7 +126,7 @@ function SignIn({ slug, mac }: { slug: string; mac: string }) {
             {v.allowed ? <Check size={24} /> : <X size={24} />}
           </span>
           <h2 className="mt-4 text-xl font-semibold">{v.allowed ? `You're online with ${v.provider}` : `${v.provider} didn't let this device in`}</h2>
-          <p className="mt-1 text-ink-2">{v.allowed ? `${v.package}, until ${until}.` : "It has no package running. Go back and pay, or use a voucher."}</p>
+          <p className="mt-1 text-ink-2">{v.allowed ? `${v.package}, until ${until}.` : "Wrong login, or no package running. Go back and pay, use a voucher, or sign in again."}</p>
         </section>
       )}
       <div className="mt-6 flex flex-wrap gap-2">

@@ -52,7 +52,9 @@ export const SOURCE_LABEL: Record<string, string> = { manual: "Added by staff", 
 
 export const displayName = (s: Pick<Subscriber, "full_name" | "username" | "mac_address">) =>
   s.full_name || s.username || s.mac_address;
-export const login = (s: Pick<Subscriber, "kind" | "username" | "mac_address">) => (s.kind === "pppoe" ? s.username : s.mac_address);
+/** How they sign in: the PPPoE username; for hotspot, their login code first (the friendly part), then the device. */
+export const login = (s: Pick<Subscriber, "kind" | "username" | "mac_address">) =>
+  s.kind === "pppoe" ? s.username : [s.username, s.mac_address].filter(Boolean).join(" · ");
 export const phoneLocal = (p: string) => (p.startsWith("254") ? `0${p.slice(3, 6)} ${p.slice(6, 9)} ${p.slice(9)}` : p);
 
 /** "in 3 days", "in 5 h", "2 days ago". */

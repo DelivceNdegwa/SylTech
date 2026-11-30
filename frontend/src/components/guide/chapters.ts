@@ -94,6 +94,8 @@ export const CHAPTERS: Chapter[] = [
     steps: [
       { route: "/subscribers", target: "actions", mood: "point", title: "Add home customers here",
         body: "PPPoE customers get a username and password on your router. Hotspot customers appear by themselves when they pay on your hotspot page." },
+      { route: "/subscribers", target: ["sub-list", "header"], mood: "point", title: "Hotspot customers have a login code",
+        body: "Each hotspot customer gets a short code, shown before their device in the list. It's their username and their password, so they can use their package on another phone from the Login tab of your hotspot page. They also get it by SMS when they pay. Lost their code? The Reconnect tab finds their package from the M-Pesa receipt. Open a customer to see the code or give a new one." },
       { route: "/subscribers", target: ["filters", "header"], mood: "point", title: "Know who's about to run out",
         body: "“Expiring” shows who runs out soon, so you can remind them before they leave. With SMS set up, Syltech reminds them for you." },
       { route: "/subscribers", target: ["sub-list", "header"], mood: "think", title: "Open a customer for everything else",

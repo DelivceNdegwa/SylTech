@@ -1,5 +1,7 @@
-"""Put subscribers on a router: PPPoE accounts as `/ppp secret`, hotspot devices as `/ip hotspot user`
-(logged in by MAC). Runs inside the router sync task, after package profiles exist.
+"""Put subscribers on a router: PPPoE accounts as `/ppp secret`, hotspot customers as `/ip hotspot user`
+named by their login code, with the same code as the password. No MAC lock, so the code works on any device
+(the package's profile caps how many at once); the portal signs devices in with it. Customers made before login
+codes existed keep a MAC-named user. Runs inside the router sync task, after package profiles exist.
 
 Syltech only touches entries whose comment is "syltech:<subscriber id>". Expired or switched-off
 customers stay on the router but disabled (renewing is instant), and their live session is cut.
@@ -47,6 +49,10 @@ def attrs_for(router, sub: Subscriber) -> dict:
         a.update({"password": sub.password, "service": "pppoe"})
         if sub.mac_address:
             a["caller-id"] = sub.mac_address
+    elif sub.username:
+        a["password"] = sub.username
+        cap = sub.package.data_limit_mb
+        a["limit-bytes-total"] = str(cap * 1024 * 1024) if cap else "0"
     else:
         a["mac-address"] = sub.mac_address
         cap = sub.package.data_limit_mb
@@ -99,6 +105,9 @@ def sync(router, api) -> list[str]:
                     path.update(**{".id": row[".id"], **changed})
                 if sub.kind == Subscriber.Kind.PPPOE and not sub.mac_address and row.get("caller-id"):
                     tuple(api("/ppp/secret/unset", **{".id": row[".id"], "value-name": "caller-id"}))
+                if "mac-address" not in a and _norm(row.get("mac-address")) not in ("", "00:00:00:00:00:00") \
+                        and sub.kind == Subscriber.Kind.HOTSPOT:  # moved to a login code: lift the old MAC lock
+                    tuple(api("/ip/hotspot/user/unset", **{".id": row[".id"], "value-name": "mac-address"}))
                 if a["disabled"] == "yes" and _norm(row.get("disabled")) != "yes":
                     cut.append(a["name"])  # just switched off: end the live session too
             except LibRouterosError as exc:

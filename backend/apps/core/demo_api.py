@@ -132,14 +132,17 @@ class DeviceOut(Schema):
 
 
 @router.get("/hotspot/{slug}", response=DeviceOut, auth=None)
-def device(request, slug: str, mac: str):
-    """What the hotspot decides when a device signs in with its MAC address as the username."""
+def device(request, slug: str, username: str = "", password: str = ""):
+    """What the hotspot decides when a device signs in: with a login code (username = password), or by MAC for
+    customers made before login codes."""
     _guard()
     isp = ISP.objects.filter(slug=slug).first()
     if isp is None:
         raise HttpError(404, "No such provider.")
-    sub = (Subscriber.objects.filter(isp=isp, kind=Subscriber.Kind.HOTSPOT, mac_address=normalize_mac(mac) or mac)
-           .select_related("package").first())
+    hot = Subscriber.objects.filter(isp=isp, kind=Subscriber.Kind.HOTSPOT).select_related("package")
+    mac = normalize_mac(username)
+    sub = (hot.filter(mac_address=mac, username="").first() if mac
+           else hot.filter(username=username).first() if password == username else None)
     if sub is None or not sub.online_allowed:
         return {"provider": isp.name, "allowed": False}
     return {"provider": isp.name, "allowed": True, "package": sub.package.name if sub.package else "",

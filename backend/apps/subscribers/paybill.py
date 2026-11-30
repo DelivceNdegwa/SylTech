@@ -1,8 +1,8 @@
 """Money paid straight to the ISP's paybill (no prompt): find the customer, add it to their credit, renew.
 
-How a customer pays: Lipa na M-Pesa → Paybill → the ISP's number → account = their PPPoE username (or the
-phone number on their account) → amount. The amount goes into their credit; while the credit covers their
-package, the package renews (paying for three months renews three times). What's left stays as credit.
+How a customer pays: Lipa na M-Pesa → Paybill → the ISP's number → account = their PPPoE username or hotspot
+login code (or the phone number on their account) → amount. The amount goes into their credit; while the credit
+covers their package, the package renews (paying for three months renews three times). What's left stays as credit.
 
 When nobody matches the account typed, the payment waits under Payments as "needs a customer" and the
 ISP assigns it. Money is never dropped.
@@ -25,13 +25,15 @@ def _clean(account: str) -> str:
 
 
 def find(isp_id, account: str) -> Subscriber | None:
-    """The customer an account number points at: PPPoE username first, then the phone on their account."""
+    """The customer an account number points at: PPPoE username or hotspot login code first, then the phone on
+    their account."""
     from apps.payments.models import normalize_phone
 
     acc = _clean(account)
     if not acc:
         return None
-    sub = Subscriber.objects.filter(isp_id=isp_id, kind=Subscriber.Kind.PPPOE, username__iexact=acc).first()
+    sub = (Subscriber.objects.filter(isp_id=isp_id, username__iexact=acc)
+           .order_by("-kind").first())  # pppoe before hotspot, should a username differ from a code only by case
     if sub is not None:
         return sub
     phone = normalize_phone(acc)

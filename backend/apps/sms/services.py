@@ -19,6 +19,7 @@ PLACEHOLDERS = {
     "amount": "Amount paid, e.g. 60",
     "expires": "When their time ends, e.g. Tue 16 Nov, 9:00 PM",
     "receipt": "M-Pesa receipt",
+    "login": "Their login: the Wi-Fi login code (hotspot) or PPPoE username",
     "isp": "Your business name",
     "isp_phone": "Your contact phone",
 }
@@ -28,7 +29,7 @@ ACTIONS = {
         "name": "Payment received",
         "when": "A customer pays by M-Pesa and their package starts.",
         "body": "Hi {{name}}, we received KES {{amount}} for {{package}}. You're connected until {{expires}}. "
-                "Receipt {{receipt}}. {{isp}}",
+                "Login: {{login}}. Receipt {{receipt}}. {{isp}}",
     },
     "expiry_reminder": {
         "name": "Expiry reminder",
@@ -74,7 +75,7 @@ def context_for(sub, *, isp=None, amount="", receipt="") -> dict:
     isp = isp or sub.isp
     return {"name": (sub.full_name or "").split(" ")[0] or "there", "package": sub.package.name if sub.package else "",
             "amount": amount, "expires": when(sub.expires_at), "receipt": receipt, "isp": isp.name,
-            "isp_phone": isp.phone}
+            "isp_phone": isp.phone, "login": sub.username}
 
 
 # --- config ----------------------------------------------------------------------------------------------

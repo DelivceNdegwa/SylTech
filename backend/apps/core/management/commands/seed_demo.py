@@ -235,10 +235,17 @@ class Command(BaseCommand):
         routers = routers or list(Router.objects.filter(isp=isp))
         subs, periods, txs = [], [], []
         units = {"minutes": 60, "hours": 3600, "days": 86400, "months": 30 * 86400}
+        from apps.subscribers.models import LOGIN_CODE_LENGTH, VOUCHER_ALPHABET
+
+        codes = set(Subscriber.objects.filter(isp=isp).values_list("username", flat=True))
         for _ in range(rng.randint(40, 90)):
             mac = "02:" + ":".join(f"{rng.randint(0, 255):02X}" for _ in range(5))
+            code = ""
+            while not code or code in codes:  # bulk_create skips save(), which would give the login code
+                code = "".join(rng.choice(VOUCHER_ALPHABET) for _ in range(LOGIN_CODE_LENGTH))
+            codes.add(code)
             sub = Subscriber(isp=isp, kind="hotspot", mac_address=mac, phone=f"2547{rng.randint(10000000, 99999999)}",
-                             notes=tag, router=rng.choice(routers) if tag else None)
+                             username=code, notes=tag, router=rng.choice(routers) if tag else None)
             sub.created_at_seed = now - timedelta(days=rng.uniform(0, 45))
             subs.append(sub)
         for n in range(rng.randint(5, 18) if homes else 0):

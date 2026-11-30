@@ -13,6 +13,18 @@ from apps.tenancy.models import TenantModel
 
 MAC_RE = re.compile(r"^" + r"[:-]?".join([r"([0-9A-F]{2})"] * 6) + r"$")
 EXPIRING_WITHIN = timedelta(days=7)  # client's rule: flag PPPoE customers a week before expiry
+VOUCHER_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to read off a printed card
+LOGIN_CODE_LENGTH = 6  # 31^6 ≈ 890 million: short enough to type, and the portal rate-limits guesses
+
+
+def new_login_code(isp_id) -> str:
+    """A hotspot customer's login code, unused in this ISP (also by a PPPoE username, ignoring case)."""
+    import secrets
+
+    while True:
+        code = "".join(secrets.choice(VOUCHER_ALPHABET) for _ in range(LOGIN_CODE_LENGTH))
+        if not Subscriber.objects.filter(isp_id=isp_id, username__iexact=code).exists():
+            return code
 
 
 def normalize_mac(raw: str) -> str | None:
@@ -58,7 +70,8 @@ class Subscriber(TenantModel):
     located_at = models.DateTimeField(null=True, blank=True)
     router = models.ForeignKey(Router, null=True, blank=True, on_delete=models.SET_NULL, related_name="subscribers",
                                help_text="PPPoE: the router that serves them. Hotspot: empty = all hotspot routers.")
-    # PPPoE
+    # PPPoE: the username they set up on their router. Hotspot: a short login code (new_login_code) that is both
+    # the username and the password on the router, so they can sign in on any device or after their MAC changes.
     username = models.CharField(max_length=64, blank=True)
     password_enc = models.TextField(blank=True)
     # Device MAC: the hotspot identity; for PPPoE an optional lock to one device (caller-id).
@@ -80,8 +93,8 @@ class Subscriber(TenantModel):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["isp", "username"], condition=Q(kind="pppoe"),
-                                    name="subscriber_unique_pppoe_username"),
+            models.UniqueConstraint(fields=["isp", "username"], condition=~Q(username=""),
+                                    name="subscriber_unique_username"),
             models.UniqueConstraint(fields=["isp", "mac_address"], condition=Q(kind="hotspot"),
                                     name="subscriber_unique_hotspot_mac"),
         ]
@@ -98,6 +111,13 @@ class Subscriber(TenantModel):
 
     def __str__(self) -> str:
         return self.username or self.mac_address or self.full_name or str(self.pk)
+
+    def save(self, *args, **kwargs):
+        if self.kind == self.Kind.HOTSPOT and not self.username:
+            self.username = new_login_code(self.isp_id)
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "username"}
+        super().save(*args, **kwargs)
 
     @property
     def password(self) -> str:
@@ -130,8 +150,9 @@ class Subscriber(TenantModel):
 
     @property
     def login_name(self) -> str:
-        """Name of the account on the router: PPPoE username, or the MAC for hotspot."""
-        return self.username if self.kind == self.Kind.PPPOE else self.mac_address
+        """Name of the account on the router: the username (PPPoE, and hotspot login code); the MAC for hotspot
+        customers made before login codes existed."""
+        return self.username or self.mac_address
 
 
 class Subscription(TenantModel):
@@ -166,7 +187,6 @@ class Subscription(TenantModel):
         return f"{self.package_name} {self.starts_at:%Y-%m-%d} → {self.expires_at:%Y-%m-%d}"
 
 
-VOUCHER_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L: easy to read off a printed card
 
 
 class VoucherBatch(TenantModel):

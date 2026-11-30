@@ -50,7 +50,7 @@ function Detail({ id }: { id: string }) {
         <div className="flex flex-col gap-4">
           <SubscriberLive id={s.id} />
           <Services s={s} canEdit={canEdit} onChange={changed} />
-          {s.kind === "pppoe" && <Credentials s={s} canEdit={canEdit} autoShow={isNew} />}
+          {s.kind === "pppoe" ? <Credentials s={s} canEdit={canEdit} autoShow={isNew} /> : s.username && <HotspotLogin s={s} canEdit={canEdit} onChange={changed} />}
           <Details s={s} canEdit={canEdit} onChange={changed} />
           <RouterStatus s={s} />
           {canEdit && <Danger s={s} onChange={changed} canDelete={["owner", "admin"].includes(isp?.role ?? "")} />}
@@ -368,6 +368,52 @@ function Credentials({ s, canEdit, autoShow }: { s: SubscriberDetail; canEdit: b
         </button>
       )}
       <p className="mt-2 text-xs text-muted">Viewing or resetting is recorded in the audit log.</p>
+    </section>
+  );
+}
+
+/** A hotspot customer's login code: username and password on the router, so they can sign in on any device from
+ * the portal's Login tab. Staff read it out over the phone, or give a new one if it got shared. */
+function HotspotLogin({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boolean; onChange: (d: SubscriberDetail) => void }) {
+  const [copied, setCopied] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function renew() {
+    setBusy(true);
+    setErr("");
+    try {
+      onChange(await api<SubscriberDetail>(`/subscribers/${s.id}/new-code`, { method: "POST" }));
+      setConfirming(false);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="panel px-5 py-4" data-tour="sub-login-code">
+      <h2 className="label-mono flex items-center gap-2"><KeyRound size={13} /> Hotspot login</h2>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <span className="font-mono text-2xl font-medium tracking-[0.2em] text-ink">{s.username}</span>
+        <button onClick={async () => { try { await navigator.clipboard.writeText(s.username); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* blocked */ } }}
+          className="p-1.5 text-muted hover:text-ink" aria-label="Copy login code">{copied ? <Check size={15} /> : <Copy size={15} />}</button>
+      </div>
+      <p className="mt-1 text-xs text-muted">Username and password are both this code. They type it under Login on the Wi-Fi page to use their package on another phone.</p>
+      {canEdit && (confirming ? (
+        <div className="mt-3 rounded-lg border border-line-strong p-3 text-sm">
+          <p className="text-ink-2">Phones signed in with {s.username} drop off and need the new code.</p>
+          {err && <p className="mt-2 text-danger-ink">{err}</p>}
+          <div className="mt-2 flex gap-2">
+            <Button onClick={renew} loading={busy} className="h-9 px-3">Give a new code</Button>
+            <Button variant="ghost" onClick={() => setConfirming(false)} className="h-9 px-3">Keep this one</Button>
+          </div>
+        </div>
+      ) : (
+        <button onClick={() => setConfirming(true)} className="mt-3 inline-flex items-center gap-1.5 text-sm text-ink-2 hover:text-ink">
+          <RefreshCw size={13} /> New code
+        </button>
+      ))}
     </section>
   );
 }

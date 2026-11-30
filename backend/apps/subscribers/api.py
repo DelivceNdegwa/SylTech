@@ -20,6 +20,7 @@ from apps.routers.models import Router
 
 from . import services
 from .models import EXPIRING_WITHIN, Subscriber, normalize_mac
+from .models import new_login_code as new_login_code_for
 
 router = NinjaRouter(tags=["subscribers"], auth=jwt_auth)
 
@@ -224,14 +225,15 @@ def _detail(sub: Subscriber) -> dict:
         others = list(Subscriber.objects.filter(account_id=sub.account_id).exclude(pk=sub.pk)
                       .select_related("package").order_by("created_at")[:20])
         data["account"] = {"id": sub.account_id, "name": sub.account.name}
-        data["siblings"] = [{"id": o.pk, "kind": o.kind, "login": o.username or o.mac_address,
+        data["siblings"] = [{"id": o.pk, "kind": o.kind, "login": o.username if o.kind == Subscriber.Kind.PPPOE
+                             else " · ".join(filter(None, [o.username, o.mac_address])),
                              "package": o.package.name if o.package else "", "state": o.state(),
                              "expires_at": o.expires_at} for o in others]
         data["services"] = len(others) + 1
     from apps.payments import services as payments
 
     cfg = payments.active_config(sub.isp)
-    if getattr(cfg, "c2b_registered_at", None) and sub.kind == Subscriber.Kind.PPPOE:
+    if getattr(cfg, "c2b_registered_at", None) and sub.username:
         data["paybill"] = {"number": cfg.menu_number, "kind": cfg.kind, "account": sub.username}
     return data
 
@@ -445,13 +447,30 @@ def reveal_password(request, sub_id: UUID, reset: bool = False):
     check_rate_limit("pppoe-pw", str(request.auth.pk), limit=30, window_seconds=600)
     sub = _get(ctx, sub_id)
     if sub.kind != Subscriber.Kind.PPPOE:
-        raise ApiError("Hotspot customers sign in by device, not password.", code="not_pppoe")
+        raise ApiError("Hotspot customers sign in with their login code, which is also the password.",
+                       code="not_pppoe")
     if reset:
         services.save(sub, password=services.new_password(), request=request)
         sub.refresh_from_db()
     audit.record("subscriber.password_reset" if reset else "subscriber.password_viewed", request=request,
                  isp=ctx.isp, target=sub, payload={"username": sub.username})
     return {"username": sub.username, "password": sub.password}
+
+
+@router.post("/{sub_id}/new-code", response=SubscriberDetailOut)
+def new_login_code(request, sub_id: UUID):
+    """Give a hotspot customer a fresh login code (the old one got shared, or they want a new one). Devices
+    signed in with the old code drop off the next time the router syncs."""
+    ctx = get_tenant(request, roles=WRITE_ROLES)
+    sub = _get(ctx, sub_id)
+    if sub.kind != Subscriber.Kind.HOTSPOT:
+        raise ApiError("Only hotspot customers have a login code.", code="not_hotspot")
+    old = sub.username
+    sub.username = new_login_code_for(sub.isp_id)
+    services.save(sub, request=request)
+    audit.record("subscriber.login_code_changed", request=request, isp=ctx.isp, target=sub,
+                 payload={"old": old, "new": sub.username})
+    return _detail(_get(ctx, sub.pk))
 
 
 @router.delete("/{sub_id}", response={204: None})

@@ -3,7 +3,16 @@
 When a customer joins the ISP's Wi-Fi, the MikroTik hotspot shows its sign-in page. These steps make
 that page send the customer to Syltech's portal (`https://<syltech-domain>/portal/<isp-slug>`), where
 they pick a package and pay by M-Pesa (or type a voucher). Once paid, Syltech creates a hotspot user
-named after the device's MAC address on the router, and the router lets the device online.
+named after the customer's **login code** (e.g. `K7Q2MX`, the password is the same code), and the portal
+signs the device in with it.
+
+The portal has four tabs: **Plans** (buy), **Voucher**, **Reconnect** (type the M-Pesa receipt of a payment
+already made: finds the package and signs this device in) and **Login** (type the login code: use the package
+on another phone, or after the phone changed its address). A device that bought before is recognised by its
+MAC and signed straight back in while its package runs. The ISP's phone number shows as "Need help?".
+The login code is in the payment SMS (`{{login}}`), works as the paybill account number, and staff see it
+(and can replace it) on the customer's page. Customers made before login codes got one when the update ran;
+their router users are renamed on the next sync, and live sessions carry on until they end.
 
 > Status: the portal, payments and router provisioning are built and tested. These router-side steps
 > are written from RouterOS documentation but **not yet tried on a live hotspot** (the lab routers have
@@ -20,13 +29,15 @@ In WinBox: IP → Hotspot → Walled Garden → +, Dst. Host `app.syltech.co.ke`
 /ip hotspot walled-garden add dst-host=app.syltech.co.ke comment="Syltech portal"
 ```
 
-## 2. Let paid devices in by their MAC address
+## 2. Let devices sign in with their login code
 
 ```
-/ip hotspot profile set [find] login-by=mac,http-chap,cookie mac-auth-mode=mac-as-username
+/ip hotspot profile set [find] login-by=mac,http-chap,http-pap,cookie mac-auth-mode=mac-as-username
 ```
 
-Syltech creates each paying device as a hotspot user whose name is its MAC address, with no password.
+Syltech creates each customer as a hotspot user named by their login code, with the same code as the password
+(no MAC lock: the package's "devices" sets how many phones at once). `http-pap` lets the portal hand the code
+back to the router. Syltech's automatic hotspot setup already sets this.
 
 ## 3. Send the sign-in page to the portal
 
@@ -39,7 +50,7 @@ Replace the hotspot's `login.html` (WinBox → Files → `hotspot/login.html`, d
 ```
 
 The router fills in `$(mac)`, `$(ip)`, `$(link-login-only)` and `$(link-orig-esc)`. After payment the
-portal sends the device back to `link-login-only` with its MAC as the username, which signs it in, and
+portal sends the device back to `link-login-only` with its login code as username and password, which signs it in, and
 then on to the page it originally asked for.
 
 ## 3b. Let customers start from the website
