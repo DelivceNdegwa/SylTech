@@ -5,7 +5,7 @@ import { use, useCallback, useEffect, useRef, useState, type FormEvent, type Rea
 import { Check, Clock, Gauge, History as HistoryIcon, Home, LifeBuoy, LogOut, MessageSquare, Phone, ShoppingBag, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
 import { cx } from "@/components/ui";
-import { bytes, dataSize, duration, kes, localPhone, mbps, remembered, span, until } from "@/lib/portal";
+import { bytes, dataSize, duration, kes, localPhone, mbps, remembered, rememberProvider, span, until } from "@/lib/portal";
 
 /* ---- types ------------------------------------------------------------------------------------------------- */
 
@@ -102,7 +102,7 @@ function SignIn({ slug, onSignedIn }: { slug: string; onSignedIn: (t: string) =>
   const [p, setP] = useState<Provider | null>(null);
   const [err, setErr] = useState("");
   const [way, setWay] = useState<"login" | "sms">("login");
-  useEffect(() => { call<Provider>(`/${slug}`).then(setP).catch((e) => setErr(e.message)); }, [slug]);
+  useEffect(() => { call<Provider>(`/${slug}`).then((x) => { setP(x); rememberProvider(x.isp); }).catch((e) => setErr(e.message)); }, [slug]);
   if (err) return <><Header /><p className="rounded-xl border border-line-strong bg-surface px-4 py-3 text-sm text-ink-2">{err}</p></>;
   if (!p) return <Skeleton />;
   return (
@@ -236,6 +236,7 @@ function Dashboard({ token, onSignOut }: { token: string; onSignOut: () => void 
 
   const guard = useCallback((e: unknown) => { if (e instanceof SignedOut) onSignOut(); else setErr((e as Error).message); }, [onSignOut]);
   const loadAccount = useCallback(() => call<Account>("/me/account", { token }).then((a) => {
+    rememberProvider(a.isp);
     setAcct(a);
     setSid((cur) => cur || a.services[0]?.id || "");
   }).catch(guard), [token, guard]);

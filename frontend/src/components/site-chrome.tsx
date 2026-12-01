@@ -16,7 +16,7 @@ const LINKS = [
 ];
 
 const SIGN_IN = [
-  { href: "/find", label: "Internet customer", hint: "Buy a package or check your time" },
+  { href: "/account", label: "Internet customer", hint: "Your package, time left, renewals and help" },
   { href: "/login", label: "Internet provider", hint: "Your Syltech dashboard" },
 ];
 const START = [

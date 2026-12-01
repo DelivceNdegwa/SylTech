@@ -2,7 +2,8 @@
 
 A customer's own page at their provider: what they have, what's happening right now, and what they can do about it.
 Linked as **My account** from the hotspot page header, the "you're online" screen, and the provider search on the
-Syltech website. It is public (its own sign-in), so it also works inside the hotspot's walled garden.
+Syltech website. **Sign in → Internet customer** on the website opens `/account`: type the provider's name, then
+sign in. A phone that signed in before is offered "Continue with <provider>". It is public (its own sign-in), so it also works inside the hotspot's walled garden.
 
 ## Signing in
 
