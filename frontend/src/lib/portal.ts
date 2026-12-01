@@ -29,8 +29,3 @@ const codeKey = (slug: string) => `syltech:login:${slug}`;
 export const remember = (slug: string, code?: string) => { if (code) try { localStorage.setItem(codeKey(slug), code); } catch { /* private mode */ } };
 export const remembered = (slug: string) => { try { return localStorage.getItem(codeKey(slug)) ?? ""; } catch { return ""; } };
 
-/** The provider whose account page this phone last opened, so "My internet account" can go straight back. */
-export type LastProvider = { name: string; slug: string };
-const lastKey = "syltech:account:last";
-export const lastProvider = (): LastProvider | null => { try { return JSON.parse(localStorage.getItem(lastKey) ?? "null"); } catch { return null; } };
-export const rememberProvider = (p: LastProvider) => { try { localStorage.setItem(lastKey, JSON.stringify({ name: p.name, slug: p.slug })); } catch { /* private mode */ } };

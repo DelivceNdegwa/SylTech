@@ -7,6 +7,10 @@ sent by SMS to the phone on their account when the ISP has SMS. A sign-in covers
 
 The session is a signed token (no table): it names the ISP and each service with a fingerprint of its login, so
 a new password or a new login code ends the sessions that used the old one. 30 days.
+
+Customers can also sign in at /account without naming their provider (`/sign-in`, `/sms-code`): Syltech finds
+the provider(s) and hands back one session per provider. The phone keeps them, and `/accounts` shows each
+provider's network state and whether the customer has internet there.
 """
 
 import hashlib
@@ -63,23 +67,27 @@ class Session:
         return sub
 
 
+def _session(token: str) -> Session | None:
+    try:
+        data = signing.loads(token, salt=SALT, max_age=MAX_AGE)
+    except signing.BadSignature:
+        return None
+    isp = ISP.objects.filter(pk=data.get("i"), status=ISP.Status.ACTIVE).only("id", "name", "slug", "phone",
+                                                                              "addons").first()
+    if isp is None:
+        return None
+    want = data.get("s") or {}
+    rows = (Subscriber.objects.filter(isp=isp, pk__in=list(want)).select_related("package__bandwidth", "router")
+            .order_by("kind", "created_at"))
+    subs = {str(s.pk): s for s in rows if hmac.compare_digest(_fp(s), want.get(str(s.pk), ""))}
+    if not subs:
+        return None  # every login changed since (new password / new code): sign in again
+    return Session(isp=isp, subs=subs)
+
+
 class CustomerAuth(HttpBearer):
     def authenticate(self, request, token):
-        try:
-            data = signing.loads(token, salt=SALT, max_age=MAX_AGE)
-        except signing.BadSignature:
-            return None
-        isp = ISP.objects.filter(pk=data.get("i"), status=ISP.Status.ACTIVE).only("id", "name", "slug", "phone",
-                                                                                  "addons").first()
-        if isp is None:
-            return None
-        want = data.get("s") or {}
-        rows = (Subscriber.objects.filter(isp=isp, pk__in=list(want)).select_related("package__bandwidth", "router")
-                .order_by("kind", "created_at"))
-        subs = {str(s.pk): s for s in rows if hmac.compare_digest(_fp(s), want.get(str(s.pk), ""))}
-        if not subs:
-            return None  # every login changed since (new password / new code): sign in again
-        request.customer = Session(isp=isp, subs=subs)
+        request.customer = _session(token)
         return request.customer
 
 
@@ -102,7 +110,224 @@ def _whole_customer(sub: Subscriber) -> list[Subscriber]:
     return [sub, *others]
 
 
-# ---- signing in -----------------------------------------------------------------------------------------------
+class SignInIn(Schema):
+    username: str = Field(min_length=3, max_length=64)
+    password: str = Field(default="", max_length=128)
+
+
+WRONG = "That doesn't match an account. Check your username (or Wi-Fi login code) and password."
+
+
+class PhoneIn(Schema):
+    phone: str = Field(max_length=20)
+
+
+def _otp_key(isp_id, phone) -> str:
+    return f"cust-otp:{isp_id}:{phone}"
+
+
+def _phone(v: str) -> str:
+    p = normalize_phone(v)
+    if not p:
+        raise ApiError("Enter the phone number on your account, e.g. 0712 345 678.", code="validation_error",
+                       details={"field": "phone"})
+    return p
+
+
+class CodeIn(Schema):
+    phone: str = Field(max_length=20)
+    code: str = Field(min_length=6, max_length=6)
+
+
+def _isp_out(isp: ISP) -> dict:
+    return {"name": isp.name, "slug": isp.slug, "support": isp.phone}
+
+
+def _accounts(subs: list[Subscriber]) -> dict:
+    """One session per provider, each covering the whole customer there."""
+    by_isp: dict = {}
+    for sub in subs:
+        isp, got = by_isp.setdefault(sub.isp_id, (sub.isp, {}))
+        for x in _whole_customer(sub):
+            got.setdefault(x.pk, x)
+    return {"accounts": [{"isp": _isp_out(isp), **_token(isp, list(got.values()))}
+                         for isp, got in by_isp.values()]}
+
+
+def _check_otp(key: str, code: str) -> None:
+    st = cache.get(key)
+    if not st:
+        raise ApiError("That code has expired. Ask for a new one.", code="code_expired", details={"field": "code"})
+    if not hmac.compare_digest(st["h"], hashlib.sha256(code.strip().encode()).hexdigest()):
+        st["tries"] += 1
+        if st["tries"] >= 5:
+            cache.delete(key)
+            raise ApiError("Too many wrong tries. Ask for a new code.", code="code_expired", details={"field": "code"})
+        cache.set(key, st, OTP_TTL)
+        raise ApiError("That code isn't right. Check the SMS and try again.", code="code_wrong",
+                       details={"field": "code"})
+    cache.delete(key)
+
+
+def _new_otp(key: str) -> str:
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    cache.set(key, {"h": hashlib.sha256(code.encode()).hexdigest(), "tries": 0}, OTP_TTL)
+    return code
+
+
+# ---- signing in without naming the provider (/account) ---------------------------------------------------------
+
+@router.post("/sign-in", auth=None)
+def sign_in_anywhere(request, data: SignInIn):
+    """Username + password, or a Wi-Fi login code, at whichever provider(s) it belongs to.
+
+    A home (PPPoE) username always needs its password, even when the same text is also a Wi-Fi code somewhere
+    else, so typing your username alone never opens a stranger's Wi-Fi account. A Wi-Fi code then counts only
+    when the password is empty or the code again."""
+    check_rate_limit("cust-signin-ip", client_ip(request), limit=20, window_seconds=900)
+    name = data.username.strip().replace(" ", "")
+    check_rate_limit("cust-signin-any", name.lower(), limit=8, window_seconds=900)
+    found = list(Subscriber.objects.filter(username__iexact=name, isp__status=ISP.Status.ACTIVE)
+                 .select_related("isp").order_by("created_at")[:20])
+    homes = [x for x in found if x.kind == Subscriber.Kind.PPPOE]
+    if homes and not data.password:
+        raise ApiError("Enter your password too (home internet accounts have one).", code="password_required",
+                       details={"field": "password"})
+    pw = data.password
+    ok = [x for x in homes if hmac.compare_digest(x.password.encode(), pw.encode())]
+    ok += [x for x in found if x.kind == Subscriber.Kind.HOTSPOT and (not pw or pw.upper() == x.username.upper())]
+    if not ok:
+        raise ApiError(WRONG, code="sign_in_failed", details={"field": "password" if pw else "username"})
+    return _accounts(ok)
+
+
+@router.post("/sms-code", auth=None)
+def send_code_anywhere(request, data: PhoneIn):
+    """A sign-in code to the phone, sent by one of its providers that has SMS. Same answer for every number."""
+    from apps.sms import services as sms
+
+    check_rate_limit("cust-otp-ip", client_ip(request), limit=6, window_seconds=900)
+    phone = _phone(data.phone)
+    check_rate_limit("cust-otp-phone", f"any:{phone}", limit=3, window_seconds=900)
+    ids = list(Subscriber.objects.filter(phone=phone, isp__status=ISP.Status.ACTIVE)
+               .values_list("isp_id", flat=True).distinct()[:MAX_SERVICES])
+    sender = next((i for i in ISP.objects.filter(pk__in=ids).order_by("name")
+                   if (i.addons or {}).get("sms") and sms.can_send(i)), None)
+    if sender is not None:
+        code = _new_otp(_otp_key("any", phone))
+        sms.queue(sender.pk, to=phone, purpose="action", action="sign_in_code",
+                  body=f"{code} is your internet account sign-in code. It works for 10 minutes. Don't share it.")
+    return {"sent": True, "expires_in": OTP_TTL}
+
+
+@router.post("/sms-code/verify", auth=None)
+def verify_code_anywhere(request, data: CodeIn):
+    check_rate_limit("cust-otp-verify-ip", client_ip(request), limit=20, window_seconds=900)
+    phone = _phone(data.phone)
+    _check_otp(_otp_key("any", phone), data.code)
+    subs = list(Subscriber.objects.filter(phone=phone, isp__status=ISP.Status.ACTIVE).select_related("isp")
+                .order_by("kind", "created_at")[:MAX_SERVICES * 3])
+    if not subs:
+        raise ApiError("No account uses this phone number.", code="sign_in_failed", details={"field": "phone"})
+    return _accounts(subs)
+
+
+class TokensIn(Schema):
+    tokens: list[str] = Field(max_length=20)
+
+
+@router.post("/accounts", auth=None)
+def accounts(request, data: TokensIn):
+    """The providers this phone is signed in to: is their network up, and does the customer have internet there.
+    In the order given; a session that has ended comes back as {"ok": false}."""
+    check_rate_limit("cust-accounts-ip", client_ip(request), limit=120, window_seconds=600)
+    now = timezone.now()
+    out = []
+    for tok in data.tokens:
+        s = _session(tok) if tok else None
+        if s is None:
+            out.append({"ok": False})
+            continue
+        subs = list(s.subs.values())
+        names = [x.full_name for x in subs if x.full_name]
+        out.append({"ok": True, "isp": _isp_out(s.isp), "name": names[0] if names else "",
+                    "network": _network(s.isp, subs),
+                    "services": [{"id": str(x.pk), "kind": x.kind, "username": x.username, "mac": x.mac_address,
+                                  "package": x.package.name if x.package else "", "state": x.state(now),
+                                  "expires_at": x.expires_at} for x in subs]})
+    return out
+
+
+# ---- connection health ------------------------------------------------------------------------------------------
+
+def _network(isp: ISP, subs: list[Subscriber]) -> dict:
+    """Is the provider's network up where this customer is: their own router(s), else the provider as a whole."""
+    from apps.routers.models import Router, RouterIncident
+
+    down_states = (Router.Status.OFFLINE, Router.Status.ERROR)
+    mine = {x.router_id: x.router for x in subs if x.router_id and x.router and x.router.enabled}
+    if mine:
+        down = [r for r in mine.values() if r.status in down_states]
+        if not down:
+            return {"state": "online", "since": None}
+    else:
+        states = list(Router.objects.filter(isp=isp, enabled=True)
+                      .exclude(status__in=(Router.Status.PENDING, Router.Status.CONNECTING))
+                      .values_list("status", flat=True)[:200])
+        if not states:
+            return {"state": "unknown", "since": None}
+        if Router.Status.ONLINE in states:
+            return {"state": "online", "since": None}
+        down = None
+    inc = RouterIncident.objects.filter(isp=isp, ended_at__isnull=True)
+    if down:
+        inc = inc.filter(router_id__in=[r.pk for r in down])
+    first = inc.order_by("started_at").values_list("started_at", flat=True).first()
+    return {"state": "outage", "since": first}
+
+
+def _health(sub: Subscriber, isp: ISP, online: bool, network: dict, now) -> dict:
+    """One plain verdict on the customer's connection, for the top of their account.
+    tone: good | warn | bad | off. Uses what Syltech already watches: the router, outages and the customer's own
+    open issues (keeps reconnecting, weak signal, paid but not connected)."""
+    from apps.devices.models import CustomerIssue
+
+    home = sub.kind == Subscriber.Kind.PPPOE
+    state = sub.state(now)
+
+    def v(key, tone, title, detail, since=None):
+        return {"state": key, "tone": tone, "title": title, "detail": detail, "since": since}
+
+    if state == "disabled":
+        return v("paused", "bad", "Switched off",
+                 f"{isp.name} has switched this service off. Call them to sort it out.")
+    if state in ("expired", "never"):
+        return v("no_package", "off", "No active package", "Buy a package to get back online.")
+    if network["state"] == "outage":
+        return v("outage", "bad", "Network problem in your area",
+                 f"{isp.name}'s equipment near you isn't responding. They've been alerted and are working on it.",
+                 network["since"])
+    issues = {i.kind: i.started_at for i in CustomerIssue.objects.filter(subscriber=sub, ended_at__isnull=True,
+                                                                          anomaly=False)}
+    K = CustomerIssue.Kind
+    if K.RECONNECTS in issues:
+        return v("unstable", "warn", "Your connection keeps dropping",
+                 ("Your router keeps reconnecting. Check its power and the cable, or report it."
+                  if home else "Your device keeps reconnecting. Move closer to the Wi-Fi, or report it."),
+                 issues[K.RECONNECTS])
+    if online and K.WEAK_SIGNAL in issues:
+        return v("weak", "warn", "Weak Wi-Fi signal", "You're connected, but the signal is weak. Move closer to the "
+                 "router or access point for better speed.", issues[K.WEAK_SIGNAL])
+    if online:
+        return v("healthy", "good", "Working well", "You're connected and your provider's network is up.")
+    if home:
+        return v("offline", "bad" if K.PAID_OFFLINE in issues else "warn", "Not connected",
+                 "Your router isn't connected. Check it's plugged in and its lights are on, then restart it. "
+                 "Still off? Report it below.", issues.get(K.PAID_OFFLINE))
+    return v("offline", "warn", "Not connected", "Join the Wi-Fi and your phone signs in by itself.")
+
+
+# ---- signing in at one provider --------------------------------------------------------------------------------
 
 @router.get("/{slug}", auth=None)
 def provider(request, slug: str):
@@ -112,14 +337,6 @@ def provider(request, slug: str):
     isp = _isp(slug)
     return {"isp": {"name": isp.name, "slug": isp.slug, "support": isp.phone},
             "sms_sign_in": bool((isp.addons or {}).get("sms")) and sms.can_send(isp)}
-
-
-class SignInIn(Schema):
-    username: str = Field(min_length=3, max_length=64)
-    password: str = Field(default="", max_length=128)
-
-
-WRONG = "That doesn't match an account. Check your username (or Wi-Fi login code) and password."
 
 
 @router.post("/{slug}/sign-in", auth=None)
@@ -140,22 +357,6 @@ def sign_in(request, slug: str, data: SignInIn):
     return _token(isp, _whole_customer(sub))
 
 
-class PhoneIn(Schema):
-    phone: str = Field(max_length=20)
-
-
-def _otp_key(isp_id, phone) -> str:
-    return f"cust-otp:{isp_id}:{phone}"
-
-
-def _phone(v: str) -> str:
-    p = normalize_phone(v)
-    if not p:
-        raise ApiError("Enter the phone number on your account, e.g. 0712 345 678.", code="validation_error",
-                       details={"field": "phone"})
-    return p
-
-
 @router.post("/{slug}/sms-code", auth=None)
 def send_code(request, slug: str, data: PhoneIn):
     """Text a 6-digit code to the phone on their account. The answer is the same whether or not the number is a
@@ -170,16 +371,10 @@ def send_code(request, slug: str, data: PhoneIn):
         raise ApiError(f"{isp.name} doesn't send sign-in codes by SMS. Use your username or Wi-Fi login code.",
                        code="sms_off")
     if Subscriber.objects.filter(isp=isp, phone=phone).exists():
-        code = f"{secrets.randbelow(10 ** 6):06d}"
-        cache.set(_otp_key(isp.pk, phone), {"h": hashlib.sha256(code.encode()).hexdigest(), "tries": 0}, OTP_TTL)
+        code = _new_otp(_otp_key(isp.pk, phone))
         sms.queue(isp.pk, to=phone, purpose="action", action="sign_in_code",
                   body=f"{code} is your {isp.name} sign-in code. It works for 10 minutes. Don't share it.")
     return {"sent": True, "expires_in": OTP_TTL}
-
-
-class CodeIn(Schema):
-    phone: str = Field(max_length=20)
-    code: str = Field(min_length=6, max_length=6)
 
 
 @router.post("/{slug}/sms-code/verify", auth=None)
@@ -187,19 +382,7 @@ def verify_code(request, slug: str, data: CodeIn):
     check_rate_limit("cust-otp-verify-ip", client_ip(request), limit=20, window_seconds=900)
     isp = _isp(slug)
     phone = _phone(data.phone)
-    key = _otp_key(isp.pk, phone)
-    st = cache.get(key)
-    if not st:
-        raise ApiError("That code has expired. Ask for a new one.", code="code_expired", details={"field": "code"})
-    if not hmac.compare_digest(st["h"], hashlib.sha256(data.code.strip().encode()).hexdigest()):
-        st["tries"] += 1
-        if st["tries"] >= 5:
-            cache.delete(key)
-            raise ApiError("Too many wrong tries. Ask for a new code.", code="code_expired", details={"field": "code"})
-        cache.set(key, st, OTP_TTL)
-        raise ApiError("That code isn't right. Check the SMS and try again.", code="code_wrong",
-                       details={"field": "code"})
-    cache.delete(key)
+    _check_otp(_otp_key(isp.pk, phone), data.code)
     subs = list(Subscriber.objects.filter(isp=isp, phone=phone).order_by("kind", "created_at")[:MAX_SERVICES])
     if not subs:
         raise ApiError("No account uses this phone number.", code="sign_in_failed", details={"field": "phone"})
@@ -264,7 +447,10 @@ def service(request, sub_id: UUID):
     paybill = None
     if getattr(cfg, "c2b_registered_at", None) and sub.username:
         paybill = {"number": cfg.menu_number, "kind": cfg.kind, "account": sub.username}
-    return {"service": _service(sub, timezone.now()), "online": bool(sessions), "sessions": sessions,
+    now = timezone.now()
+    network = _network(s.isp, [sub])
+    return {"service": _service(sub, now), "online": bool(sessions), "sessions": sessions, "network": network,
+            "health": _health(sub, s.isp, bool(sessions), network, now),
             "history": history, "packages": [_pkg(p) for p in pkgs], "ways": ways, "paybill": paybill}
 
 

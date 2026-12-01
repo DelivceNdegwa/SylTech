@@ -142,3 +142,102 @@ def test_contact_support_opens_a_ticket_for_the_isp(client, setup):  # noqa: F81
     assert Notification.objects.filter(isp=isp, kind="customer_ticket").exists()
     assert _post(client, "/me/tickets", body, tok).json()["error"]["code"] == "duplicate"
     assert [x["id"] for x in _get(client, "/me/tickets", tok).json()] == [t.pk]
+
+
+# ---- /account: signing in without naming the provider -------------------------------------------------------
+
+def _second_isp(free_tier):
+    from apps.routers.models import Router
+    from apps.routers.tests import make_isp
+
+    _, other = make_isp(free_tier, email="owner@mtaa.co.ke", name="Mtaa Fibre")
+    r2 = Router.objects.create(isp=other, name="Mast", mode="both", status="online", connection="direct",
+                               host="10.0.0.2", api_password="x")
+    return other, r2
+
+
+def test_sign_in_anywhere_finds_the_provider(client, setup, free_tier):  # noqa: F811
+    _, isp, r, home, hour = setup
+    other, _ = _second_isp(free_tier)
+    _home(isp, r, home)
+    wifi = Subscriber.objects.create(isp=other, kind="hotspot", mac_address="AA:00:00:00:00:02")
+
+    assert _post(client, "/sign-in", {"username": "jane.w"}).json()["error"]["code"] == "password_required"
+    assert _post(client, "/sign-in", {"username": "jane.w", "password": "nope"}).status_code == 400
+    acc = _post(client, "/sign-in", {"username": "jane.w", "password": "pw-123456"}).json()["accounts"]
+    assert [a["isp"]["slug"] for a in acc] == [isp.slug]
+    assert _get(client, "/me/account", acc[0]["token"]).json()["name"] == "Jane Wanjiku"
+
+    acc = _post(client, "/sign-in", {"username": wifi.username.lower()}).json()["accounts"]
+    assert [a["isp"]["slug"] for a in acc] == [other.slug]
+
+
+def test_a_home_username_never_opens_someone_elses_wifi_code(client, setup, free_tier):  # noqa: F811
+    _, isp, r, home, hour = setup
+    other, _ = _second_isp(free_tier)
+    wifi = Subscriber.objects.create(isp=other, kind="hotspot", mac_address="AA:00:00:00:00:02")
+    s = Subscriber(isp=isp, kind="pppoe", username=wifi.username, router=r, package=home)
+    s.password = "secret-99"
+    s.save()
+    # the same text is a home username at one provider and a Wi-Fi code at another: the password is required
+    assert _post(client, "/sign-in", {"username": wifi.username}).json()["error"]["code"] == "password_required"
+    acc = _post(client, "/sign-in", {"username": wifi.username, "password": "secret-99"}).json()["accounts"]
+    assert [a["isp"]["slug"] for a in acc] == [isp.slug]
+    # the Wi-Fi customer types the code again as the password
+    acc = _post(client, "/sign-in", {"username": wifi.username, "password": wifi.username.lower()}).json()["accounts"]
+    assert [a["isp"]["slug"] for a in acc] == [other.slug]
+
+
+def test_sms_sign_in_anywhere_covers_every_provider(client, setup, free_tier):  # noqa: F811
+    from apps.sms import services as sms
+    from apps.sms.models import Message
+    from apps.sms.tests import celcom
+
+    _, isp, r, home, hour = setup
+    other, _ = _second_isp(free_tier)
+    assert _post(client, "/sms-code", {"phone": "0712345678"}).json()["sent"] is True  # nobody has SMS: no text
+    assert not Message.objects.exists()
+    _home(isp, r, home)
+    Subscriber.objects.create(isp=other, kind="hotspot", mac_address="AA:00:00:00:00:02", phone="254712345678")
+    other.addons = {"sms": True}
+    other.save()
+    sms.save_config(other, provider=celcom(status="verified"), secrets={"api_key": "K" * 12, "partner_id": "P"},
+                    sender_id="MTAA", enabled=True, system_alerts=False, alert_phone="")
+    _post(client, "/sms-code", {"phone": "0712 345 678"})
+    msg = Message.objects.get()
+    assert msg.isp_id == other.pk
+    code = re.match(r"(\d{6})", msg.body).group(1)
+    acc = _post(client, "/sms-code/verify", {"phone": "0712345678", "code": code}).json()["accounts"]
+    assert sorted(a["isp"]["slug"] for a in acc) == sorted([isp.slug, other.slug])
+
+
+def test_accounts_overview_and_connection_health(client, setup):  # noqa: F811
+    from apps.devices.models import CustomerIssue
+    from apps.routers.models import RouterIncident
+
+    _, isp, r, home, hour = setup
+    jane = _home(isp, r, home)
+    tok = _post(client, f"/{isp.slug}/sign-in", {"username": "jane.w", "password": "pw-123456"}).json()["token"]
+    rows = _post(client, "/accounts", {"tokens": [tok, "forged"]}).json()
+    assert rows[1] == {"ok": False}
+    assert rows[0]["network"]["state"] == "online" and rows[0]["services"][0]["state"] == "active"
+    assert rows[0]["services"][0]["package"] == "Home 5M"
+
+    h = _get(client, f"/me/services/{jane.pk}", tok).json()["health"]
+    assert h["state"] == "offline"  # active package, router up, the home router isn't connected
+
+    now = timezone.now()
+    CustomerIssue.objects.create(isp=isp, subscriber=jane, router=r, kind="reconnects", started_at=now,
+                                 last_seen_at=now)
+    assert _get(client, f"/me/services/{jane.pk}", tok).json()["health"]["state"] == "unstable"
+
+    r.status = "offline"
+    r.save()
+    RouterIncident.objects.create(isp=isp, router=r, started_at=now, cause="offline")
+    assert _post(client, "/accounts", {"tokens": [tok]}).json()[0]["network"]["state"] == "outage"
+    h = _get(client, f"/me/services/{jane.pk}", tok).json()["health"]
+    assert h["state"] == "outage" and h["since"]
+
+    Subscriber.objects.filter(pk=jane.pk).update(expires_at=now - timedelta(hours=1))
+    assert _post(client, "/accounts", {"tokens": [tok]}).json()[0]["services"][0]["state"] == "expired"
+    assert _get(client, f"/me/services/{jane.pk}", tok).json()["health"]["state"] == "no_package"

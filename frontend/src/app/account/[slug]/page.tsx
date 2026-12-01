@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { use, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, Clock, Gauge, History as HistoryIcon, Home, LifeBuoy, LogOut, MessageSquare, Phone, ShoppingBag, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
+import { Check, ChevronLeft, Clock, Gauge, History as HistoryIcon, Home, LifeBuoy, LogOut, MessageSquare, Phone, ShoppingBag, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
 import { cx } from "@/components/ui";
-import { bytes, dataSize, duration, kes, localPhone, mbps, remembered, rememberProvider, span, until } from "@/lib/portal";
+import { call, readToken, rememberProvider, saveToken, SignedOut } from "@/lib/customer";
+import { bytes, dataSize, duration, kes, localPhone, mbps, remembered, span, until } from "@/lib/portal";
 
 /* ---- types ------------------------------------------------------------------------------------------------- */
 
@@ -22,33 +23,16 @@ type Account = { isp: { name: string; slug: string; support: string }; name: str
 type Session = { device: string; maker: string; mac: string; uptime: number; down_bps: number; plan_kbps: number | null; signal: number | null; down_bytes: number; up_bytes: number };
 type Period = { package: string; price: string; starts_at: string; expires_at: string; source: "manual" | "payment" | "voucher"; receipt: string };
 type Ways = { prompt: boolean; direct: { kind: "paybill" | "till"; number: string } | null };
+type Tone = "good" | "warn" | "bad" | "off";
+type Health = { state: "healthy" | "weak" | "unstable" | "offline" | "outage" | "paused" | "no_package"; tone: Tone; title: string; detail: string; since: string | null };
 type Detail = {
-  service: Service; online: boolean; sessions: Session[]; history: Period[]; packages: Pkg[]; ways: Ways;
+  service: Service; online: boolean; sessions: Session[]; history: Period[]; packages: Pkg[]; ways: Ways; health: Health;
   paybill: { number: string; kind: string; account: string } | null;
 };
 type VoucherRow = { code: string; package: string; kind: string; validity_value: number; validity_unit: Pkg["validity_unit"]; valid_until: string | null; used_at: string | null; used_on: string };
 type TicketRow = { id: number; title: string; category: string; status: "open" | "in_progress" | "resolved"; description: string; created_at: string; updated_at: string; resolved_at: string | null; service_id: string | null };
 type Provider = { isp: { name: string; slug: string; support: string }; sms_sign_in: boolean };
 type Tab = "home" | "buy" | "vouchers" | "history" | "support";
-
-/* ---- talking to Syltech ----------------------------------------------------------------------------------- */
-
-const tokenKey = (slug: string) => `syltech:account:${slug}`;
-const readToken = (slug: string) => { try { return localStorage.getItem(tokenKey(slug)) ?? ""; } catch { return ""; } };
-const saveToken = (slug: string, t: string) => { try { if (t) localStorage.setItem(tokenKey(slug), t); else localStorage.removeItem(tokenKey(slug)); } catch { /* private mode */ } };
-
-class SignedOut extends Error {}
-
-async function call<T>(path: string, opts: { body?: unknown; token?: string } = {}): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
-  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
-  const res = await fetch(`/api/v1/customer${path}`, { method: opts.body !== undefined ? "POST" : "GET", headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
-  if (res.status === 401) throw new SignedOut("Please sign in again.");
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(json?.error?.message ?? "Something went wrong. Try again."), { code: json?.error?.code as string | undefined });
-  return json as T;
-}
 
 /* ---- the page ---------------------------------------------------------------------------------------------- */
 
@@ -60,7 +44,8 @@ export default function AccountPage({ params }: { params: Promise<{ slug: string
   const signOut = () => { saveToken(slug, ""); setToken(""); };
   return (
     <main className="portal min-h-dvh bg-page text-ink">
-      <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pb-8 pt-6">
+      <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pb-8 pt-4">
+        <Link href="/account" className="mb-3 inline-flex items-center gap-1 self-start text-sm text-ink-2 hover:text-ink"><ChevronLeft size={16} aria-hidden />All my providers</Link>
         {token === null ? <Skeleton /> : token ? <Dashboard token={token} onSignOut={signOut} /> : <SignIn slug={slug} onSignedIn={signIn} />}
         <p className="mt-auto pt-10 text-center text-xs text-muted">
           Powered by Syltech · <a href="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy</a>
@@ -231,14 +216,22 @@ function Dashboard({ token, onSignOut }: { token: string; onSignOut: () => void 
   const [sid, setSid] = useState("");
   const [detail, setDetail] = useState<Detail | null>(null);
   const [tab, setTab] = useState<Tab>("home");
+  const [cat, setCat] = useState("");  // Support opened from the health card: what's wrong, picked already
   const [flash, setFlash] = useState("");
+  useEffect(() => {  // /account/<slug>?tab=buy&service=<id>, from "All my providers"
+    const q = new URLSearchParams(window.location.search);
+    const t = q.get("tab");
+    if (t && TABS.some((x) => x.id === t)) setTab(t as Tab);
+    if (q.get("service")) setSid(q.get("service")!);
+  }, []);
+  const report = (category: string) => { setCat(category); setTab("support"); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const [err, setErr] = useState("");
 
   const guard = useCallback((e: unknown) => { if (e instanceof SignedOut) onSignOut(); else setErr((e as Error).message); }, [onSignOut]);
   const loadAccount = useCallback(() => call<Account>("/me/account", { token }).then((a) => {
     rememberProvider(a.isp);
     setAcct(a);
-    setSid((cur) => cur || a.services[0]?.id || "");
+    setSid((cur) => (a.services.some((x) => x.id === cur) ? cur : a.services[0]?.id || ""));  // a stale link: their first
   }).catch(guard), [token, guard]);
   const loadDetail = useCallback(() => sid ? call<Detail>(`/me/services/${sid}`, { token }).then(setDetail).catch(guard) : Promise.resolve(), [sid, token, guard]);
 
@@ -276,7 +269,7 @@ function Dashboard({ token, onSignOut }: { token: string; onSignOut: () => void 
 
       <div role="tablist" aria-label="Account" className="mb-4 grid grid-cols-5 rounded-xl border border-line-strong bg-surface p-1">
         {TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
+          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => { setTab(t.id); setCat(""); }}
             className={cx("flex h-14 flex-col items-center justify-center gap-1 rounded-lg text-xs transition-colors",
               tab === t.id ? "bg-teal font-medium text-teal-ink" : "text-ink-2 hover:text-ink")}>
             {t.icon}{t.label}
@@ -292,11 +285,11 @@ function Dashboard({ token, onSignOut }: { token: string; onSignOut: () => void 
 
       {!detail ? <Skeleton /> : (
         <div key={`${svc.id}-${tab}`} className="portal-rise">
-          {tab === "home" && <Overview svc={detail.service} detail={detail} onBuy={() => setTab("buy")} />}
+          {tab === "home" && <Overview svc={detail.service} detail={detail} isp={acct.isp} onBuy={() => setTab("buy")} onReport={report} />}
           {tab === "buy" && <Buy svc={detail.service} detail={detail} token={token} onDone={done} onGuard={guard} />}
           {tab === "vouchers" && <Vouchers svc={detail.service} token={token} onDone={done} onGuard={guard} />}
           {tab === "history" && <History periods={detail.history} />}
-          {tab === "support" && <Support acct={acct} svc={detail.service} token={token} onGuard={guard} />}
+          {tab === "support" && <Support acct={acct} svc={detail.service} token={token} onGuard={guard} initialCat={cat} />}
         </div>
       )}
     </>
@@ -316,7 +309,7 @@ const STATE_WORDS: Record<State, [string, string]> = {
   never: ["No package yet", "bg-led-off"], disabled: ["Switched off", "bg-led-off"],
 };
 
-function Overview({ svc, detail, onBuy }: { svc: Service; detail: Detail; onBuy: () => void }) {
+function Overview({ svc, detail, isp, onBuy, onReport }: { svc: Service; detail: Detail; isp: Account["isp"]; onBuy: () => void; onReport: (category: string) => void }) {
   const now = useNow();
   const p = svc.package;
   const end = svc.expires_at ? new Date(svc.expires_at).getTime() : null;
@@ -365,6 +358,8 @@ function Overview({ svc, detail, onBuy }: { svc: Service; detail: Detail; onBuy:
         )}
       </section>
 
+      {detail.health.state !== "no_package" && <HealthCard svc={svc} health={detail.health} isp={isp} onReport={onReport} />}
+
       <Usage svc={svc} detail={detail} />
 
       {svc.kind === "hotspot" && svc.username && (
@@ -377,6 +372,55 @@ function Overview({ svc, detail, onBuy }: { svc: Service; detail: Detail; onBuy:
         </section>
       )}
     </div>
+  );
+}
+
+const TONE: Record<Tone, string> = { good: "bg-led-green", warn: "bg-led-amber", bad: "bg-led-red", off: "bg-led-off" };
+const HEALTH_WORD: Record<Health["state"], string> = {
+  healthy: "Healthy", weak: "Unstable", unstable: "Unstable", offline: "Offline", outage: "Outage", paused: "Switched off", no_package: "No package",
+};
+const REPORT_AS: Record<Health["state"], string> = {
+  healthy: "", weak: "device", unstable: "slow", offline: "no_internet", outage: "no_internet", paused: "payment", no_package: "payment",
+};
+
+/** "Is my internet OK?": one verdict from what Syltech watches (the provider's equipment, outages, reconnects,
+ * signal), with the two ways to get help right there when it isn't. */
+function HealthCard({ svc, health, isp, onReport }: { svc: Service; health: Health; isp: Account["isp"]; onReport: (category: string) => void }) {
+  const ok = health.tone === "good";
+  const since = health.since ? new Date(health.since).toLocaleString("en-KE", { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  return (
+    <section aria-live="polite" className={cx("rounded-2xl border bg-surface px-5 py-5", health.tone === "bad" ? "border-led-red/50" : health.tone === "warn" ? "border-led-amber/50" : "border-line-strong")}>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm text-muted">{svc.kind === "pppoe" ? "Your connection" : "Wi-Fi status"}</h2>
+        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-ink">
+          <span className="relative flex size-2.5">
+            {health.tone === "bad" && <span className="absolute inset-0 animate-ping rounded-full bg-led-red opacity-60" />}
+            <span className={cx("relative size-2.5 rounded-full", TONE[health.tone])} />
+          </span>
+          {HEALTH_WORD[health.state]}
+        </span>
+      </div>
+      <p className="mt-1 text-lg font-semibold text-ink">{health.title}</p>
+      <p className="mt-0.5 text-sm text-ink-2">{health.detail}{since ? ` Since ${since}.` : ""}</p>
+      {ok ? (
+        <p className="mt-3 text-sm text-ink-2">
+          Something not right?{" "}
+          {isp.support && <><a href={`tel:${isp.support}`} className="text-ink underline underline-offset-4">Call {localPhone(isp.support)}</a> or </>}
+          <button onClick={() => onReport("")} className="text-ink underline underline-offset-4">report a problem</button>
+        </p>
+      ) : (
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {isp.support ? (
+            <a href={`tel:${isp.support}`} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line-strong text-sm font-medium text-ink hover:border-ink/40">
+              <Phone size={15} aria-hidden />Call {isp.name.split(" ")[0]}
+            </a>
+          ) : <span />}
+          <button onClick={() => onReport(REPORT_AS[health.state])} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal text-sm font-semibold text-teal-ink">
+            <MessageSquare size={15} aria-hidden />Report it
+          </button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -668,9 +712,11 @@ const CATEGORIES = [
 ] as const;
 const TICKET_STATE = { open: ["Received", "bg-led-amber"], in_progress: ["Being worked on", "bg-teal"], resolved: ["Fixed", "bg-led-green"] } as const;
 
-function Support({ acct, svc, token, onGuard }: { acct: Account; svc: Service; token: string; onGuard: (e: unknown) => void }) {
+function Support({ acct, svc, token, onGuard, initialCat = "" }: { acct: Account; svc: Service; token: string; onGuard: (e: unknown) => void; initialCat?: string }) {
   const [list, setList] = useState<TicketRow[] | null>(null);
-  const [cat, setCat] = useState<string>("");
+  const [cat, setCat] = useState<string>(initialCat);
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (initialCat) box.current?.focus({ preventScroll: true }); }, [initialCat]);
   const [text, setText] = useState("");
   const [contact, setContact] = useState("");
   const [busy, setBusy] = useState(false);
@@ -716,7 +762,7 @@ function Support({ acct, svc, token, onGuard }: { acct: Account; svc: Service; t
           </div>
           <label className="mt-4 flex flex-col gap-1.5">
             <span className="text-sm text-ink-2">What&rsquo;s happening?</span>
-            <textarea rows={4} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. The red light on my router has been on since this morning."
+            <textarea ref={box} rows={4} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. The red light on my router has been on since this morning."
               className="w-full rounded-xl border border-line-strong bg-page px-4 py-3 text-ink placeholder:text-muted/60 focus:border-ink focus:outline-none" />
           </label>
           <label className="mt-3 flex flex-col gap-1.5">
