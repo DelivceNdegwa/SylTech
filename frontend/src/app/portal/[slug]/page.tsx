@@ -87,7 +87,7 @@ function Portal({ slug }: { slug: string }) {
           <span className="flex size-10 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-lg font-semibold text-ink">{data?.isp.name ?? " "}</h1>
-            <p className="text-sm text-muted">Wi-Fi · <a href={`/account/${slug}`} className="underline underline-offset-2 hover:text-ink">My account</a></p>
+            <p className="text-sm text-muted">Wi-Fi · <a href={`/account?from=${slug}`} className="underline underline-offset-2 hover:text-ink">My account</a></p>
           </div>
           {data?.isp.support && (
             <a href={`tel:${data.isp.support}`} className="flex shrink-0 flex-col items-end rounded-lg px-2 py-1 text-right hover:bg-surface">
@@ -105,7 +105,7 @@ function Portal({ slug }: { slug: string }) {
           <>
             {mac && online.via === "paid" && <Steps at={3} />}
             <Online status={online.s} via={online.via} canContinue={!!loginUrl} onContinue={goOnline} />
-            <p className="mt-3 text-center text-sm text-ink-2">See your time left, history and vouchers any time in <a href={`/account/${slug}`} className="text-ink underline underline-offset-4">My account</a>.</p>
+            <p className="mt-3 text-center text-sm text-ink-2">See your time left, history and vouchers any time in <a href={`/account?from=${slug}`} className="text-ink underline underline-offset-4">My account</a>.</p>
           </>
         ) : (
           <>

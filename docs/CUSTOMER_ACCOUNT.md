@@ -1,41 +1,38 @@
-# Customer account (`/account/<isp-slug>`)
+# Customer account (`/account`)
 
-A customer's own page at their provider: what they have, what's happening right now, and what they can do about it.
-Linked as **My account** from the hotspot page header, the "you're online" screen, and the provider search on the
-Syltech website. It is public (its own sign-in), so it also works inside the hotspot's walled garden.
+The customer's own dashboard: one sign-in, every provider they use, every service in one place. Linked as
+**Sign in → Internet customer** on the Syltech website, **My account** on a provider's Wi-Fi page and "you're
+online" screen (`/account?from=<slug>`, which fills in the Wi-Fi code that phone used), and from the find page.
+The old per-provider address `/account/<slug>` redirects here. It is public (its own sign-in), so it also works
+inside the hotspot's walled garden.
 
-## All my providers (`/account`)
+## One dashboard
 
-**Sign in → Internet customer** on the website. The customer signs in without saying who their provider is:
+- Each provider the customer has is listed with **Network up / Outage near you** (their own router(s) there, else
+  the provider's routers as a whole), and each service with its package and time left, or **No active package**
+  and **Buy**. Picking a service opens it underneath with the tabs (Home, Buy, Vouchers, History, Support).
+- **Add another provider**: sign in with the details from another provider; it joins the same dashboard.
+- **Sign out** signs out of everything on this phone. Providers stay listed as "used on this phone before".
+- A provider whose session ended (new password, new Wi-Fi code) shows **Signed out** with **Sign in** / **Remove**.
 
-- **Username or Wi-Fi code** (`POST /sign-in`): Syltech looks the login up at every provider. A home (PPPoE)
-  username always needs its password, even if the same text is a Wi-Fi code at another provider, so a username
-  alone never opens a stranger's account (a Wi-Fi customer then types their code again as the password).
-- **SMS code** (`POST /sms-code`, `/sms-code/verify`): sent through one of the phone's providers that has SMS on;
-  signs in to every provider with that phone. The reply is the same for every number.
-
-The answer is one session per provider; the phone keeps them all and the list of providers (also after signing
-out, with "Sign in" and "Remove"). For each one the page shows (`POST /accounts`, refreshed every minute):
-
-- **Network up / Outage near you**: the customer's own router(s) at that provider (offline or refusing Syltech =
-  outage), else the provider's routers as a whole.
-- **Each service**: package and time left, or **No active package** with **Buy a package** (opens that provider's
-  Buy tab for that service), or switched off. Plus the provider's support number.
-
-The first sign-in goes straight to that provider's account; "All my providers" leads back.
+Underneath, the API keeps one session per provider (each provider's data stays its own); the page holds them
+together in the phone's storage (`frontend/src/lib/customer.ts`) and asks `POST /accounts` for all of them at once.
 
 ## Signing in
 
+Nobody picks a provider: Syltech looks the login up at every provider.
+
 | Way | Who | How |
 | --- | --- | --- |
-| Username + password | Home (PPPoE) | The PPPoE login. The page asks for the password only when the username is a PPPoE one. |
-| Wi-Fi login code | Hotspot | The code alone: it is the username and the password. Filled in on phones that used the hotspot page. |
-| SMS code | Anyone with a phone on their account | Offered only when the ISP has SMS on and ready. 6 digits, 10 minutes, 5 tries. The reply is the same whether the number is a customer's or not. |
+| Username + password | Home (PPPoE) | Only the provider(s) where that username has that password. The password box appears when the username is a home one. |
+| Wi-Fi login code | Hotspot | The code alone: it is the username and the password. Filled in when they come from a provider's Wi-Fi page. |
+| SMS code | Anyone with a phone on their account | Sent through one of the phone's providers that has SMS on; signs in to every provider with that phone. 6 digits, 10 minutes, 5 tries. Same reply for every number. |
 
-One sign-in shows all of that customer's services: the services grouped under one customer account, or everything on
-the phone for SMS sign-in. The session is a signed token kept on the phone for 30 days. A new PPPoE password or a new
-hotspot login code ends sessions made with the old one. Sign-ins are rate limited per network address and per
-username or phone.
+A home username always needs its password, even when the same text is a Wi-Fi code at another provider, so a
+username alone never opens a stranger's Wi-Fi account (a Wi-Fi customer then types their code again as the
+password). One sign-in covers the whole customer at each provider (services grouped under one account there). Each
+session is a signed token kept on the phone for 30 days; a new PPPoE password or a new Wi-Fi code ends sessions made
+with the old one. Sign-ins are rate limited per network address and per username or phone.
 
 ## What it shows
 
@@ -63,5 +60,6 @@ username or phone.
 `/api/v1/customer`: `POST /sign-in`, `POST /sms-code`, `POST /sms-code/verify`, `POST /accounts` (any provider), `GET /{slug}`, `POST /{slug}/sign-in`, `POST /{slug}/sms-code`, `POST /{slug}/sms-code/verify`,
 then with `Authorization: Bearer <token>`: `GET /me/account`, `GET /me/services/{id}`, `POST /me/services/{id}/buy`,
 `GET /me/payments/{id}`, `GET /me/vouchers`, `POST /me/services/{id}/voucher`, `GET|POST /me/tickets`.
-Code: `backend/apps/subscribers/customer_api.py`, pages: `frontend/src/app/account/page.tsx` (all providers) and
-`frontend/src/app/account/[slug]/page.tsx` (one provider); shared `frontend/src/lib/customer.ts`.
+Code: `backend/apps/subscribers/customer_api.py`; page `frontend/src/app/account/page.tsx`, one service's tabs
+`frontend/src/components/customer/service-panel.tsx`, sessions on the phone `frontend/src/lib/customer.ts`.
+The `/{slug}/...` sign-in routes still work (one provider) but the page no longer uses them.

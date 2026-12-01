@@ -1,199 +1,261 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Check, Home, Phone, Plus, Wifi } from "lucide-react";
+import { Check, Home, LogOut, Plus, Wifi } from "lucide-react";
 
+import { ServicePanel, Skeleton, type Tab } from "@/components/customer/service-panel";
 import { cx } from "@/components/ui";
-import { call, forgetProvider, keep, providers, readToken, type ProviderRef, type Signed } from "@/lib/customer";
-import { localPhone, span } from "@/lib/portal";
+import { call, forgetProvider, keep, providers, readToken, saveToken, type ProviderRef, type Signed } from "@/lib/customer";
+import { remembered, span } from "@/lib/portal";
 
-/* "My internet account": every provider this phone has signed in to, whether their network is up and whether the
-   customer has internet with them, and signing in without first saying who the provider is. */
+/* The customer's dashboard: one sign-in, every provider they use, every service in one place. Signing in never
+   asks who the provider is: Syltech finds it. Underneath, the API keeps one session per provider (each provider's
+   data stays its own); this page holds them together. */
 
 type State = "active" | "expiring" | "expired" | "never" | "disabled";
+type Svc = { id: string; kind: "pppoe" | "hotspot"; username: string; mac: string; package: string; state: State; expires_at: string | null };
 type Row = {
   ok: boolean;
   isp?: ProviderRef & { support: string };
   name?: string;
   network?: { state: "online" | "outage" | "unknown"; since: string | null };
-  services?: { id: string; kind: "pppoe" | "hotspot"; username: string; mac: string; package: string; state: State; expires_at: string | null }[];
+  services?: Svc[];
 };
+type Pick = { slug: string; id: string; tab: Tab; n: number };
 
 const input = "h-12 w-full rounded-xl border border-line-strong bg-page px-4 text-lg text-ink placeholder:text-muted/60 focus:border-ink focus:outline-none";
 const primary = "h-12 w-full rounded-xl bg-teal font-semibold text-teal-ink transition-opacity disabled:opacity-40";
+const live = (s: Svc) => s.state === "active" || s.state === "expiring";
 
-export default function MyProvidersPage() {
-  const router = useRouter();
-  const [list, setList] = useState<ProviderRef[] | null>(null);  // null = not read yet
+export default function MyInternetPage() {
+  const [list, setList] = useState<ProviderRef[] | null>(null);
   const [rows, setRows] = useState<Record<string, Row>>({});
   const [loaded, setLoaded] = useState(false);
+  const [pick, setPick] = useState<Pick | null>(null);
   const [adding, setAdding] = useState(false);
   const [flash, setFlash] = useState("");
+  const [from, setFrom] = useState("");  // came from a provider's Wi-Fi page: their code is ready to sign in
+  const panel = useRef<HTMLDivElement>(null);
+  const addBox = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     const mine = providers();
-    setList(mine);
     const signed = mine.filter((p) => readToken(p.slug));
-    if (!signed.length) { setRows({}); setLoaded(true); return; }
-    try {
-      const res = await call<Row[]>("/accounts", { body: { tokens: signed.map((p) => readToken(p.slug)) } });
-      setRows(Object.fromEntries(signed.map((p, i) => [p.slug, res[i]])));
-    } catch { /* keep what we had; the cards still link through */ }
+    let next: Record<string, Row> = {};
+    if (signed.length) {
+      try {
+        const res = await call<Row[]>("/accounts", { body: { tokens: signed.map((p) => readToken(p.slug)) } });
+        next = Object.fromEntries(signed.map((p, i) => [p.slug, res[i]]));
+        signed.forEach((p, i) => { if (!res[i]?.ok) saveToken(p.slug, ""); });  // that session ended
+      } catch { setLoaded(true); return; }  // offline for a moment: keep what's on screen
+    }
+    setList(mine);
+    setRows(next);
     setLoaded(true);
   }, []);
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => {  // is the network up: look again while the page is open
+
+  useEffect(() => { setFrom(new URLSearchParams(window.location.search).get("from") ?? ""); void load(); }, [load]);
+  useEffect(() => {  // is the network up, how much time is left: look again while the page is open
     const t = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 60000);
     return () => clearInterval(t);
   }, [load]);
   useEffect(() => { if (!flash) return; const t = setTimeout(() => setFlash(""), 6000); return () => clearTimeout(t); }, [flash]);
 
+  const signed = (list ?? []).filter((p) => rows[p.slug]?.ok);
+  const signedOut = (list ?? []).filter((p) => !rows[p.slug]?.ok);
+
+  // Which service the panel shows: keep the one picked, else the provider they came from, else one that's on
+  useEffect(() => {
+    if (!loaded) return;
+    const all = signed.flatMap((p) => rows[p.slug].services!.map((s) => ({ slug: p.slug, s })));
+    if (!all.length) { setPick(null); return; }
+    setPick((cur) => {
+      if (cur && all.some((x) => x.slug === cur.slug && x.s.id === cur.id)) return cur;
+      const best = all.find((x) => x.slug === from) ?? all.find((x) => live(x.s)) ?? all[0];
+      return { slug: best.slug, id: best.s.id, tab: "home", n: 0 };
+    });
+  }, [loaded, rows, from]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function choose(slug: string, id: string, tab: Tab = "home") {
+    setPick((cur) => ({ slug, id, tab, n: (cur?.n ?? 0) + 1 }));
+    setTimeout(() => panel.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  }
+
   function signedIn(accounts: Signed[]) {
-    const first = !providers().length;
     keep(accounts);
-    if (first && accounts.length === 1) { router.push(`/account/${accounts[0].isp.slug}`); return; }
     setAdding(false);
-    setFlash(`Signed in to ${accounts.map((a) => a.isp.name).join(" and ")}.`);
+    if (signed.length) setFlash(`Added ${accounts.map((a) => a.isp.name).join(" and ")}.`);
     window.scrollTo({ top: 0, behavior: "smooth" });
     void load();
   }
 
-  const empty = list !== null && list.length === 0;
-  return (
-    <main className="portal min-h-dvh bg-page text-ink">
-      <div className="mx-auto flex min-h-dvh max-w-lg flex-col px-4 pb-8 pt-6">
-        <header className="mb-6 flex items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
-          <div>
-            <h1 className="text-lg font-semibold text-ink">My internet account</h1>
-            <p className="text-sm text-muted">Every provider you use, in one place</p>
-          </div>
-        </header>
+  function signOutAll() {
+    (list ?? []).forEach((p) => saveToken(p.slug, ""));
+    setPick(null);
+    void load();
+  }
 
-        {flash && (
-          <p className="portal-rise mb-4 flex items-center gap-2.5 rounded-xl border border-led-green/40 bg-surface px-4 py-3 text-sm text-ink" role="status">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-led-green text-teal-ink"><Check size={14} strokeWidth={3} className="portal-pop" /></span>{flash}
+  function addAnother() {
+    setAdding(true);
+    setTimeout(() => addBox.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+  }
+
+  if (!loaded || list === null) return <Shell><Skeleton /></Shell>;
+
+  if (!signed.length) {
+    return (
+      <Shell>
+        <Brand />
+        <SignInCard title="Sign in to your internet account"
+          lead="One account for every provider you use: see your packages, renew, check your connection and get help. Use the username and password your provider gave you, your Wi-Fi login code, or a code by SMS."
+          prefill={from ? remembered(from) : ""} onSignedIn={signedIn} />
+        {signedOut.length > 0 && (
+          <p className="mt-4 text-center text-sm text-ink-2">
+            Used on this phone before: {signedOut.map((p) => p.name).join(", ")}.
           </p>
         )}
-
-        {list === null ? <Skeleton /> : empty ? (
-          <SignInCard title="Sign in" lead="Use the username and password from your provider, the Wi-Fi login code from your payment SMS, or a code we text you. We find your provider." onSignedIn={signedIn} />
-        ) : (
-          <>
-            <h2 className="mb-2 text-sm font-medium text-ink-2">Your providers</h2>
-            <ul className="flex flex-col gap-3">
-              {list.map((p) => (
-                <ProviderCard key={p.slug} p={p} row={rows[p.slug]} loaded={loaded}
-                  onRemove={() => { forgetProvider(p.slug); void load(); }} />
-              ))}
-            </ul>
-            {adding ? (
-              <div className="mt-4"><SignInCard title="Add another provider" lead="Sign in with your details there. We find the provider." onSignedIn={signedIn} onCancel={() => setAdding(false)} /></div>
-            ) : (
-              <button onClick={() => setAdding(true)} className="mt-4 inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong text-sm font-medium text-ink-2 hover:border-ink/40 hover:text-ink">
-                <Plus size={16} aria-hidden />Add another provider
-              </button>
-            )}
-          </>
-        )}
-
-        <p className="mt-6 text-center text-sm text-ink-2">
+        <p className="mt-4 text-center text-sm text-ink-2">
           Looking for internet? <Link href="/find" className="text-ink underline underline-offset-4">Find a provider near you</Link>
         </p>
+      </Shell>
+    );
+  }
+
+  const name = signed.map((p) => rows[p.slug].name).find(Boolean) ?? "";
+  const current = pick ? rows[pick.slug] : null;
+  return (
+    <Shell>
+      <header className="mb-5 flex items-center gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-lg font-semibold text-ink">Hi {name ? name.split(" ")[0] : "there"}</h1>
+          <p className="text-sm text-muted">My internet</p>
+        </div>
+        <button onClick={signOutAll} aria-label="Sign out" title="Sign out" className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-2 hover:bg-surface hover:text-ink"><LogOut size={17} /></button>
+      </header>
+
+      {flash && (
+        <p className="portal-rise mb-4 flex items-center gap-2.5 rounded-xl border border-led-green/40 bg-surface px-4 py-3 text-sm text-ink" role="status">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-led-green text-teal-ink"><Check size={14} strokeWidth={3} className="portal-pop" /></span>{flash}
+        </p>
+      )}
+
+      <section aria-label="Your providers" className="flex flex-col gap-3">
+        {signed.map((p) => (
+          <ProviderCard key={p.slug} row={rows[p.slug]} pick={pick?.slug === p.slug ? pick.id : ""}
+            onChoose={(id, tab) => choose(p.slug, id, tab)} />
+        ))}
+        {signedOut.map((p) => (
+          <div key={p.slug} className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-line-strong px-5 py-3.5">
+            <div className="min-w-0">
+              <p className="truncate font-medium text-ink">{p.name}</p>
+              <p className="text-sm text-muted">Signed out</p>
+            </div>
+            <div className="flex shrink-0 items-center gap-3 text-sm">
+              <button onClick={() => { forgetProvider(p.slug); void load(); }} className="text-muted hover:text-ink">Remove</button>
+              <button onClick={addAnother} className="font-medium text-ink underline underline-offset-4">Sign in</button>
+            </div>
+          </div>
+        ))}
+        {adding ? (
+          <div ref={addBox}><SignInCard title="Add another provider" lead="Sign in with the details from that provider. We find them for you." onSignedIn={signedIn} onCancel={() => setAdding(false)} /></div>
+        ) : (
+          <button onClick={addAnother} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong text-sm font-medium text-ink-2 hover:border-ink/40 hover:text-ink">
+            <Plus size={16} aria-hidden />Add another provider
+          </button>
+        )}
+      </section>
+
+      <div ref={panel} className="mt-6 scroll-mt-4 border-t border-line pt-6">
+        {pick && current?.ok && (
+          <ServicePanel key={`${pick.slug}:${pick.id}:${pick.n}`} token={readToken(pick.slug)} serviceId={pick.id} initialTab={pick.tab}
+            onSignedOut={() => { saveToken(pick.slug, ""); void load(); }} onChanged={() => void load()} />
+        )}
+      </div>
+    </Shell>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <main className="portal min-h-dvh bg-page text-ink">
+      <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pb-8 pt-6">
+        {children}
         <p className="mt-auto pt-10 text-center text-xs text-muted">
-          Run an internet business? <Link href="/login" className="underline underline-offset-2 hover:text-ink">ISP sign in</Link>
+          Powered by Syltech · <a href="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy</a> · Run an internet business? <Link href="/login" className="underline underline-offset-2 hover:text-ink">ISP sign in</Link>
         </p>
       </div>
     </main>
   );
 }
 
-function Skeleton() {
-  return <div className="flex flex-col gap-3" aria-busy="true">{[0, 1].map((i) => <div key={i} className="h-32 animate-pulse rounded-2xl bg-surface" />)}</div>;
+function Brand() {
+  return (
+    <header className="mb-6 flex items-center gap-3">
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
+      <div>
+        <h1 className="text-lg font-semibold text-ink">My internet</h1>
+        <p className="text-sm text-muted">Every provider you use, in one place</p>
+      </div>
+    </header>
+  );
 }
 
-/* ---- one provider ------------------------------------------------------------------------------------------- */
+/* ---- one provider: network state and each service, pick one to see it below ---------------------------------- */
 
-const NETWORK = {
-  online: ["Network up", "bg-led-green"],
-  outage: ["Outage near you", "bg-led-red"],
-  unknown: ["", ""],
-} as const;
+const NETWORK = { online: ["Network up", "bg-led-green"], outage: ["Outage near you", "bg-led-red"], unknown: ["", ""] } as const;
 
-function ProviderCard({ p, row, loaded, onRemove }: { p: ProviderRef; row?: Row; loaded: boolean; onRemove: () => void }) {
+function ProviderCard({ row, pick, onChoose }: { row: Row; pick: string; onChoose: (id: string, tab?: Tab) => void }) {
   const [now] = useState(() => Date.now());
-  const signedOut = loaded && (!row || !row.ok);
-  const net = row?.network ? NETWORK[row.network.state] : null;
-  const href = `/account/${p.slug}`;
+  const net = row.network ? NETWORK[row.network.state] : null;
   return (
-    <li className="portal-rise rounded-2xl border border-line-strong bg-surface px-5 py-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <Link href={href} className="block truncate text-lg font-semibold text-ink hover:underline hover:underline-offset-4">{row?.isp?.name ?? p.name}</Link>
-          {row?.name && <p className="text-sm text-muted">{row.name}</p>}
-        </div>
+    <div className="portal-rise rounded-2xl border border-line-strong bg-surface px-4 py-3.5">
+      <div className="flex items-center justify-between gap-3 px-1">
+        <p className="truncate font-semibold text-ink">{row.isp!.name}</p>
         {net && net[0] && (
-          <span className="inline-flex shrink-0 items-center gap-1.5 pt-1 text-sm text-ink-2">
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-sm text-ink-2">
             <span className="relative flex size-2.5">
-              {row?.network?.state === "outage" && <span className="absolute inset-0 animate-ping rounded-full bg-led-red opacity-60" />}
+              {row.network!.state === "outage" && <span className="absolute inset-0 animate-ping rounded-full bg-led-red opacity-60" />}
               <span className={cx("relative size-2.5 rounded-full", net[1])} />
             </span>
             {net[0]}
           </span>
         )}
       </div>
-
-      {!loaded ? <div className="mt-3 h-10 animate-pulse rounded-xl bg-page" /> : signedOut ? (
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <p className="text-sm text-ink-2">Signed out</p>
-          <div className="flex items-center gap-3">
-            <button onClick={onRemove} className="text-sm text-muted hover:text-ink">Remove</button>
-            <Link href={href} className="inline-flex h-9 items-center rounded-lg bg-teal px-3.5 text-sm font-semibold text-teal-ink">Sign in</Link>
-          </div>
-        </div>
-      ) : (
-        <ul className="mt-3 flex flex-col divide-y divide-line border-t border-line">
-          {row!.services!.map((s) => {
-            const live = s.state === "active" || s.state === "expiring";
-            const left = live && s.expires_at ? new Date(s.expires_at).getTime() - now : 0;
-            return (
-              <li key={s.id} className="flex items-center gap-3 py-3">
+      <ul className="mt-2 flex flex-col gap-1.5">
+        {row.services!.map((s) => {
+          const on = live(s);
+          const left = on && s.expires_at ? new Date(s.expires_at).getTime() - now : 0;
+          const chosen = pick === s.id;
+          return (
+            <li key={s.id} className="flex items-center gap-2">
+              <button onClick={() => onChoose(s.id)} aria-pressed={chosen}
+                className={cx("flex min-w-0 flex-1 items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-colors",
+                  chosen ? "border-ink bg-surface-2" : "border-transparent hover:bg-page")}>
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-page text-ink-2">{s.kind === "pppoe" ? <Home size={16} /> : <Wifi size={16} />}</span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-ink">{s.kind === "pppoe" ? "Home internet" : "Wi-Fi"} <span className="font-mono text-xs font-normal text-muted">{s.username || s.mac}</span></p>
-                  <p className="inline-flex items-center gap-1.5 text-sm text-ink-2">
-                    <span className={cx("size-2 rounded-full", live ? (s.state === "expiring" ? "bg-led-amber" : "bg-led-green") : s.state === "disabled" ? "bg-led-off" : "bg-led-red")} />
-                    {live ? `${s.package} · ${span(left)} left` : s.state === "disabled" ? "Switched off by the provider" : "No active package"}
-                  </p>
-                </div>
-                {live ? (
-                  <Link href={`${href}?service=${s.id}`} aria-label="Open" className="flex size-9 shrink-0 items-center justify-center rounded-lg text-ink-2 hover:bg-page hover:text-ink"><ArrowRight size={17} /></Link>
-                ) : s.state !== "disabled" ? (
-                  <Link href={`${href}?tab=buy&service=${s.id}`} className="inline-flex h-9 shrink-0 items-center rounded-lg bg-teal px-3.5 text-sm font-semibold text-teal-ink">Buy a package</Link>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {!signedOut && (
-        <div className="mt-1 flex items-center justify-between gap-3 border-t border-line pt-3 text-sm">
-          {row?.isp?.support ? (
-            <a href={`tel:${row.isp.support}`} className="inline-flex items-center gap-1.5 text-ink-2 hover:text-ink"><Phone size={14} aria-hidden /><span className="font-mono">{localPhone(row.isp.support)}</span></a>
-          ) : <span />}
-          <Link href={href} className="inline-flex items-center gap-1 font-medium text-ink hover:underline hover:underline-offset-4">Open account <ArrowRight size={15} aria-hidden /></Link>
-        </div>
-      )}
-    </li>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-ink">{s.kind === "pppoe" ? "Home internet" : "Wi-Fi"} <span className="font-mono text-xs font-normal text-muted">{s.username || s.mac}</span></span>
+                  <span className="inline-flex items-center gap-1.5 text-sm text-ink-2">
+                    <span className={cx("size-2 rounded-full", on ? (s.state === "expiring" ? "bg-led-amber" : "bg-led-green") : s.state === "disabled" ? "bg-led-off" : "bg-led-red")} />
+                    {on ? `${s.package} · ${span(left)} left` : s.state === "disabled" ? "Switched off by the provider" : "No active package"}
+                  </span>
+                </span>
+              </button>
+              {!on && s.state !== "disabled" && (
+                <button onClick={() => onChoose(s.id, "buy")} className="inline-flex h-9 shrink-0 items-center rounded-lg bg-teal px-3.5 text-sm font-semibold text-teal-ink">Buy</button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
-/* ---- signing in without naming the provider ------------------------------------------------------------------ */
+/* ---- signing in: no provider to pick ----------------------------------------------------------------------------- */
 
-function SignInCard({ title, lead, onSignedIn, onCancel }: { title: string; lead: string; onSignedIn: (a: Signed[]) => void; onCancel?: () => void }) {
+function SignInCard({ title, lead, prefill = "", onSignedIn, onCancel }: { title: string; lead: string; prefill?: string; onSignedIn: (a: Signed[]) => void; onCancel?: () => void }) {
   const [way, setWay] = useState<"login" | "sms">("login");
   return (
     <section className="portal-rise rounded-2xl border border-line-strong bg-surface px-5 py-6">
@@ -208,18 +270,19 @@ function SignInCard({ title, lead, onSignedIn, onCancel }: { title: string; lead
             className={cx("h-10 rounded-lg text-sm", way === v ? "bg-teal font-medium text-teal-ink" : "text-ink-2 hover:text-ink")}>{label}</button>
         ))}
       </div>
-      <div className="mt-5">{way === "login" ? <ByLogin onSignedIn={onSignedIn} /> : <BySms onSignedIn={onSignedIn} />}</div>
+      <div className="mt-5">{way === "login" ? <ByLogin prefill={prefill} onSignedIn={onSignedIn} /> : <BySms onSignedIn={onSignedIn} />}</div>
     </section>
   );
 }
 
-function ByLogin({ onSignedIn }: { onSignedIn: (a: Signed[]) => void }) {
-  const [username, setUsername] = useState("");
+function ByLogin({ prefill, onSignedIn }: { prefill: string; onSignedIn: (a: Signed[]) => void }) {
+  const [username, setUsername] = useState(prefill);
   const [password, setPassword] = useState("");
   const [needsPassword, setNeedsPassword] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const pw = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (prefill) setUsername(prefill); }, [prefill]);
   async function go(e: FormEvent) {
     e.preventDefault();
     setErr("");
@@ -285,16 +348,17 @@ function BySms({ onSignedIn }: { onSignedIn: (a: Signed[]) => void }) {
     );
   }
   return (
-    <form onSubmit={verify} className="flex flex-col gap-4" noValidate>
-      <label className="flex flex-col gap-1.5">
-        <span className="text-sm text-ink-2">Code sent to {phone}</span>
-        <input className={cx(input, "text-center font-mono tracking-[0.4em]")} inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code}
-          onChange={(e) => { setCode(e.target.value.replace(/\D/g, "")); setErr(""); }} />
-        <span className="text-xs text-muted">No text in a minute? Your provider may not send SMS: sign in with your username or Wi-Fi code instead.</span>
-      </label>
+    <form onSubmit={verify} className="portal-rise flex flex-col gap-4" noValidate>
+      <p className="text-sm text-ink-2">If <span className="font-mono text-ink">{phone}</span> is on an account, a 6-digit code is on its way. It works for 10 minutes.</p>
+      <input className={cx(input, "text-center font-mono text-2xl tracking-[0.4em]")} inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+        placeholder="••••••" value={code} onChange={(e) => { setCode(e.target.value.replace(/\D/g, "")); setErr(""); }} aria-label="Code from the SMS" />
+      <p className="text-xs text-muted">No text in a minute? Your provider may not send SMS: use your username or Wi-Fi code instead.</p>
       {err && <p role="alert" className="text-sm text-danger-ink">{err}</p>}
       <button type="submit" className={primary} disabled={busy || code.length !== 6}>{busy ? "Checking…" : "Sign in"}</button>
-      <button type="button" onClick={() => { setSent(false); setCode(""); }} className="text-sm text-ink-2 underline underline-offset-4">Use another number</button>
+      <div className="flex justify-between text-sm">
+        <button type="button" onClick={() => { setSent(false); setCode(""); }} className="text-ink-2 underline underline-offset-4">Change number</button>
+        <button type="button" onClick={() => send()} disabled={busy} className="text-ink-2 underline underline-offset-4">Send again</button>
+      </div>
     </form>
   );
 }
