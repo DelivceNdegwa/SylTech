@@ -17,6 +17,11 @@ NAIROBI = ZoneInfo("Africa/Nairobi")
 GRACE = timedelta(hours=24)  # retired keys stay readable this long (in-flight work), then destroyed
 
 
+def customer_sms_sign_in() -> bool:
+    """Whether customers may sign in with an SMS code (platform switch, off by default)."""
+    return bool(SecuritySettings.objects.filter(pk=1).values_list("customer_sms_sign_in", flat=True).first())
+
+
 def settings_row() -> SecuritySettings:
     row, created = SecuritySettings.objects.get_or_create(pk=1)
     if created or (row.rotation_period != SecuritySettings.Period.OFF and row.next_rotation_at is None):

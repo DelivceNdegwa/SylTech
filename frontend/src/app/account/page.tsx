@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { Check, Home, LogOut, Plus, Wifi } from "lucide-react";
 
 import { ServicePanel, Skeleton, type Tab } from "@/components/customer/service-panel";
+import { CustomerThemePicker } from "@/components/theme-toggle";
 import { cx } from "@/components/ui";
 import { call, forgetProvider, keep, providers, readToken, saveToken, type ProviderRef, type Signed } from "@/lib/customer";
 import { remembered, span } from "@/lib/portal";
@@ -36,6 +37,8 @@ export default function MyInternetPage() {
   const [adding, setAdding] = useState(false);
   const [flash, setFlash] = useState("");
   const [from, setFrom] = useState("");  // came from a provider's Wi-Fi page: their code is ready to sign in
+  const [sms, setSms] = useState(false);  // SMS-code sign-in: only when Syltech has switched it on
+  useEffect(() => { call<{ sms: boolean }>("/sign-in-ways").then((w) => setSms(w.sms)).catch(() => setSms(false)); }, []);
   const panel = useRef<HTMLDivElement>(null);
   const addBox = useRef<HTMLDivElement>(null);
 
@@ -108,8 +111,8 @@ export default function MyInternetPage() {
       <Shell>
         <Brand />
         <SignInCard title="Sign in to your internet account"
-          lead="One account for every provider you use: see your packages, renew, check your connection and get help. Use the username and password your provider gave you, your Wi-Fi login code, or a code by SMS."
-          prefill={from ? remembered(from) : ""} onSignedIn={signedIn} />
+          lead={`One account for every provider you use: see your packages, renew, check your connection and get help. Use the username and password your provider gave you${sms ? ", your Wi-Fi login code, or a code by SMS" : " or your Wi-Fi login code"}.`}
+          prefill={from ? remembered(from) : ""} sms={sms} onSignedIn={signedIn} />
         {signedOut.length > 0 && (
           <p className="mt-4 text-center text-sm text-ink-2">
             Used on this phone before: {signedOut.map((p) => p.name).join(", ")}.
@@ -159,7 +162,7 @@ export default function MyInternetPage() {
           </div>
         ))}
         {adding ? (
-          <div ref={addBox}><SignInCard title="Add another provider" lead="Sign in with the details from that provider. We find them for you." onSignedIn={signedIn} onCancel={() => setAdding(false)} /></div>
+          <div ref={addBox}><SignInCard title="Add another provider" lead="Sign in with the details from that provider. We find them for you." sms={sms} onSignedIn={signedIn} onCancel={() => setAdding(false)} /></div>
         ) : (
           <button onClick={addAnother} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong text-sm font-medium text-ink-2 hover:border-ink/40 hover:text-ink">
             <Plus size={16} aria-hidden />Add another provider
@@ -180,7 +183,8 @@ export default function MyInternetPage() {
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <main className="portal min-h-dvh bg-page text-ink">
-      <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pb-8 pt-6">
+      <div className="mx-auto flex min-h-dvh max-w-2xl flex-col px-4 pb-8 pt-4">
+        <div className="mb-3 flex justify-end"><CustomerThemePicker /></div>
         {children}
         <p className="mt-auto pt-10 text-center text-xs text-muted">
           Powered by Syltech · <a href="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy</a> · Run an internet business? <Link href="/login" className="underline underline-offset-2 hover:text-ink">ISP sign in</Link>
@@ -255,8 +259,9 @@ function ProviderCard({ row, pick, onChoose }: { row: Row; pick: string; onChoos
 
 /* ---- signing in: no provider to pick ----------------------------------------------------------------------------- */
 
-function SignInCard({ title, lead, prefill = "", onSignedIn, onCancel }: { title: string; lead: string; prefill?: string; onSignedIn: (a: Signed[]) => void; onCancel?: () => void }) {
-  const [way, setWay] = useState<"login" | "sms">("login");
+function SignInCard({ title, lead, prefill = "", sms, onSignedIn, onCancel }: { title: string; lead: string; prefill?: string; sms: boolean; onSignedIn: (a: Signed[]) => void; onCancel?: () => void }) {
+  const [picked, setWay] = useState<"login" | "sms">("login");
+  const way = sms ? picked : "login";
   return (
     <section className="portal-rise rounded-2xl border border-line-strong bg-surface px-5 py-6">
       <div className="flex items-start justify-between gap-3">
@@ -264,12 +269,14 @@ function SignInCard({ title, lead, prefill = "", onSignedIn, onCancel }: { title
         {onCancel && <button onClick={onCancel} className="text-sm text-muted hover:text-ink">Cancel</button>}
       </div>
       <p className="mt-1 text-sm text-ink-2">{lead}</p>
-      <div role="tablist" className="mt-5 grid grid-cols-2 rounded-xl border border-line-strong bg-page p-1">
-        {([["login", "Username"], ["sms", "SMS code"]] as const).map(([v, label]) => (
-          <button key={v} role="tab" aria-selected={way === v} onClick={() => setWay(v)}
-            className={cx("h-10 rounded-lg text-sm", way === v ? "bg-teal font-medium text-teal-ink" : "text-ink-2 hover:text-ink")}>{label}</button>
-        ))}
-      </div>
+      {sms && (
+        <div role="tablist" className="mt-5 grid grid-cols-2 rounded-xl border border-line-strong bg-page p-1">
+          {([["login", "Username"], ["sms", "SMS code"]] as const).map(([v, label]) => (
+            <button key={v} role="tab" aria-selected={way === v} onClick={() => setWay(v)}
+              className={cx("h-10 rounded-lg text-sm", way === v ? "bg-teal font-medium text-teal-ink" : "text-ink-2 hover:text-ink")}>{label}</button>
+          ))}
+        </div>
+      )}
       <div className="mt-5">{way === "login" ? <ByLogin prefill={prefill} onSignedIn={onSignedIn} /> : <BySms onSignedIn={onSignedIn} />}</div>
     </section>
   );

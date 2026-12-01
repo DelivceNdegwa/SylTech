@@ -18,6 +18,10 @@ inside the hotspot's walled garden.
 Underneath, the API keeps one session per provider (each provider's data stays its own); the page holds them
 together in the phone's storage (`frontend/src/lib/customer.ts`) and asks `POST /accounts` for all of them at once.
 
+## Look
+
+A **Light / Dark** switch sits at the top of the account and the Wi-Fi page; the choice is kept on the phone.
+
 ## Signing in
 
 Nobody picks a provider: Syltech looks the login up at every provider.
@@ -26,7 +30,7 @@ Nobody picks a provider: Syltech looks the login up at every provider.
 | --- | --- | --- |
 | Username + password | Home (PPPoE) | Only the provider(s) where that username has that password. The password box appears when the username is a home one. |
 | Wi-Fi login code | Hotspot | The code alone: it is the username and the password. Filled in when they come from a provider's Wi-Fi page. |
-| SMS code | Anyone with a phone on their account | Sent through one of the phone's providers that has SMS on; signs in to every provider with that phone. 6 digits, 10 minutes, 5 tries. Same reply for every number. |
+| SMS code | Anyone with a phone on their account | **Off by default**: offered only when Syltech turns on Platform → Settings → Security → *Customers can sign in with an SMS code* (every SMS route answers `sms_off` otherwise; the page asks `GET /sign-in-ways`). Sent through one of the phone's providers that has SMS on; signs in to every provider with that phone. 6 digits, 10 minutes, 5 tries. Same reply for every number. |
 
 A home username always needs its password, even when the same text is a Wi-Fi code at another provider, so a
 username alone never opens a stranger's Wi-Fi account (a Wi-Fi customer then types their code again as the

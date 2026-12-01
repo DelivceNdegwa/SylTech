@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Gauge, LayoutGrid, LogIn, Phone, RefreshCw, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
+import { CustomerThemePicker } from "@/components/theme-toggle";
 import { cx } from "@/components/ui";
 import { dataSize, duration, kes, localPhone, mbps, remember, remembered, until } from "@/lib/portal";
 
@@ -82,7 +83,8 @@ function Portal({ slug }: { slug: string }) {
 
   return (
     <main className="portal min-h-dvh bg-page text-ink">
-      <div className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-8 pt-6">
+      <div className="mx-auto flex min-h-dvh max-w-md flex-col px-4 pb-8 pt-4">
+        <div className="mb-3 flex justify-end"><CustomerThemePicker /></div>
         <header className="mb-6 flex items-center gap-3">
           <span className="flex size-10 items-center justify-center rounded-xl bg-teal text-teal-ink"><Wifi size={20} /></span>
           <div className="min-w-0 flex-1">

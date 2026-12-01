@@ -52,6 +52,9 @@ class SecuritySettings(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     rotation_period = models.CharField(max_length=8, choices=Period.choices, default=Period.MONTHLY)
     rotation_time = models.TimeField(default=time(3, 0), help_text="Local time (Africa/Nairobi).")
+    # Customers signing in to their account (/account) with a code texted to their phone. Off until Syltech turns it
+    # on: each code is an SMS the ISP pays for, and a texted code is only as safe as the SIM.
+    customer_sms_sign_in = models.BooleanField(default=False)
     last_rotation_at = models.DateTimeField(null=True, blank=True)
     next_rotation_at = models.DateTimeField(null=True, blank=True)
 

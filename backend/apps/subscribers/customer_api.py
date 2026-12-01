@@ -154,6 +154,17 @@ def _accounts(subs: list[Subscriber]) -> dict:
                          for isp, got in by_isp.values()]}
 
 
+SMS_OFF = "Signing in with an SMS code isn't available. Use your username or Wi-Fi login code."
+
+
+def _sms_allowed() -> None:
+    """The platform switch (Platform → Settings → Security), off by default."""
+    from apps.security.services import customer_sms_sign_in
+
+    if not customer_sms_sign_in():
+        raise ApiError(SMS_OFF, code="sms_off")
+
+
 def _check_otp(key: str, code: str) -> None:
     st = cache.get(key)
     if not st:
@@ -176,6 +187,14 @@ def _new_otp(key: str) -> str:
 
 
 # ---- signing in without naming the provider (/account) ---------------------------------------------------------
+
+@router.get("/sign-in-ways", auth=None)
+def sign_in_ways(request):
+    """Which ways the sign-in page offers (SMS codes only when Syltech has switched them on)."""
+    from apps.security.services import customer_sms_sign_in
+
+    return {"sms": customer_sms_sign_in()}
+
 
 @router.post("/sign-in", auth=None)
 def sign_in_anywhere(request, data: SignInIn):
@@ -206,6 +225,7 @@ def send_code_anywhere(request, data: PhoneIn):
     """A sign-in code to the phone, sent by one of its providers that has SMS. Same answer for every number."""
     from apps.sms import services as sms
 
+    _sms_allowed()
     check_rate_limit("cust-otp-ip", client_ip(request), limit=6, window_seconds=900)
     phone = _phone(data.phone)
     check_rate_limit("cust-otp-phone", f"any:{phone}", limit=3, window_seconds=900)
@@ -222,6 +242,7 @@ def send_code_anywhere(request, data: PhoneIn):
 
 @router.post("/sms-code/verify", auth=None)
 def verify_code_anywhere(request, data: CodeIn):
+    _sms_allowed()
     check_rate_limit("cust-otp-verify-ip", client_ip(request), limit=20, window_seconds=900)
     phone = _phone(data.phone)
     _check_otp(_otp_key("any", phone), data.code)
@@ -335,8 +356,10 @@ def provider(request, slug: str):
     from apps.sms import services as sms
 
     isp = _isp(slug)
+    from apps.security.services import customer_sms_sign_in
+
     return {"isp": {"name": isp.name, "slug": isp.slug, "support": isp.phone},
-            "sms_sign_in": bool((isp.addons or {}).get("sms")) and sms.can_send(isp)}
+            "sms_sign_in": customer_sms_sign_in() and bool((isp.addons or {}).get("sms")) and sms.can_send(isp)}
 
 
 @router.post("/{slug}/sign-in", auth=None)
@@ -363,6 +386,7 @@ def send_code(request, slug: str, data: PhoneIn):
     customer's, so the page can't be used to find out who buys from whom."""
     from apps.sms import services as sms
 
+    _sms_allowed()
     check_rate_limit("cust-otp-ip", client_ip(request), limit=6, window_seconds=900)
     isp = _isp(slug)
     phone = _phone(data.phone)
@@ -379,6 +403,7 @@ def send_code(request, slug: str, data: PhoneIn):
 
 @router.post("/{slug}/sms-code/verify", auth=None)
 def verify_code(request, slug: str, data: CodeIn):
+    _sms_allowed()
     check_rate_limit("cust-otp-verify-ip", client_ip(request), limit=20, window_seconds=900)
     isp = _isp(slug)
     phone = _phone(data.phone)

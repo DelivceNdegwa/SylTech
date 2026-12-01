@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { CalendarClock, KeyRound, RotateCw, ShieldCheck, Timer } from "lucide-react";
 
-import { Alert, Button, cx, SectionIntro, Segmented, Spinner, TextField } from "@/components/ui";
+import { Alert, Button, cx, SectionIntro, Segmented, Spinner, TextField, Toggle } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { timeAgo, usePoll } from "@/lib/routers";
 
@@ -35,6 +35,7 @@ export default function PlatformSecurityPage() {
       <Schedule key={data.rotation_period + data.rotation_time} data={data} onSaved={setData} />
       <RotateNow onQueued={() => { setFast(true); setTimeout(() => { setFast(false); refresh(); }, 20000); }} />
       <History data={data} />
+      <CustomerSignIn />
     </div>
   );
 }
@@ -151,6 +152,30 @@ function RotateNow({ onQueued }: { onQueued: () => void }) {
       ) : (
         <Button variant="secondary" onClick={() => setConfirm(true)}><RotateCw size={15} /> Rotate now</Button>
       )}
+    </section>
+  );
+}
+
+/** Platform switch: customers signing in to their account with a code texted to their phone (off by default). */
+function CustomerSignIn() {
+  const { data, error, setData } = usePoll(() => api<{ sms: boolean }>("/platform/security/customer-sign-in"), 60000, [], "customer-sign-in");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  async function change(sms: boolean) {
+    setBusy(true);
+    setErr("");
+    try { setData(await api<{ sms: boolean }>("/platform/security/customer-sign-in", { method: "PUT", body: { sms } })); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech."); }
+    finally { setBusy(false); }
+  }
+  return (
+    <section data-tour="customer-sign-in" className="panel mt-4 flex flex-col gap-3 px-6 py-5">
+      <h2 className="font-medium text-ink">Customer sign-in</h2>
+      {error instanceof ApiError ? <Alert>{error.message}</Alert> : !data ? <Spinner label="Loading" /> : (
+        <Toggle checked={data.sms} disabled={busy} onChange={change} label="Customers can sign in with an SMS code"
+          hint="Off: customers sign in with their username and password or their Wi-Fi login code. On: they can also ask for a 6-digit code by SMS, sent through their provider's SMS account (the provider pays for each text)." />
+      )}
+      {err && <Alert>{err}</Alert>}
     </section>
   );
 }

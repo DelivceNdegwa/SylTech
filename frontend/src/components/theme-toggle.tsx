@@ -39,3 +39,24 @@ export function ThemePicker({ className = "" }: { className?: string }) {
     </div>
   );
 }
+
+/** Customer pages (Wi-Fi page, customer account) have two looks: a soft light and a soft dark. */
+export function CustomerThemePicker({ className = "" }: { className?: string }) {
+  const [theme, set] = useTheme();
+  const dark = theme === "dark" || theme === "dusk";
+  const options = [
+    { value: "linen", on: !dark, label: "Light", icon: Sun },
+    { value: "dusk", on: dark, label: "Dark", icon: Moon },
+  ] as const;
+  return (
+    <div role="radiogroup" aria-label="Theme" className={cx("inline-flex shrink-0 gap-0.5 rounded-full border border-line-strong bg-surface p-0.5", className)}>
+      {options.map(({ value, on, label, icon: Icon }) => (
+        <button key={value} type="button" role="radio" aria-checked={on} onClick={() => set(value)}
+          className={cx("inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors",
+            on ? "bg-ink text-page" : "text-ink-2 hover:text-ink")}>
+          <Icon size={13} aria-hidden />{label}
+        </button>
+      ))}
+    </div>
+  );
+}

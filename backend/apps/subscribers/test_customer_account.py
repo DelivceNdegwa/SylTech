@@ -27,6 +27,14 @@ def _get(client, path, token):
     return client.get(A + path, HTTP_AUTHORIZATION=f"Bearer {token}")
 
 
+def _sms_on(on=True):
+    from apps.security.services import settings_row
+
+    s = settings_row()
+    s.customer_sms_sign_in = on
+    s.save()
+
+
 def _home(isp, r, home, **kw):
     s = Subscriber(isp=isp, kind="pppoe", username="jane.w", full_name="Jane Wanjiku", phone="254712345678",
                    router=r, package=home, expires_at=timezone.now() + timedelta(days=10), **kw)
@@ -63,6 +71,7 @@ def test_sign_in_by_sms_code_covers_every_service_on_the_phone(client, setup, dj
     from apps.sms.tests import celcom
 
     _, isp, r, home, hour = setup
+    _sms_on()
     assert client.get(f"{A}/{isp.slug}").json()["sms_sign_in"] is False
     assert _post(client, f"/{isp.slug}/sms-code", {"phone": "0712345678"}).json()["error"]["code"] == "sms_off"
     isp.addons = {"sms": True}
@@ -195,6 +204,7 @@ def test_sms_sign_in_anywhere_covers_every_provider(client, setup, free_tier):  
 
     _, isp, r, home, hour = setup
     other, _ = _second_isp(free_tier)
+    _sms_on()
     assert _post(client, "/sms-code", {"phone": "0712345678"}).json()["sent"] is True  # nobody has SMS: no text
     assert not Message.objects.exists()
     _home(isp, r, home)
@@ -241,3 +251,27 @@ def test_accounts_overview_and_connection_health(client, setup):  # noqa: F811
     Subscriber.objects.filter(pk=jane.pk).update(expires_at=now - timedelta(hours=1))
     assert _post(client, "/accounts", {"tokens": [tok]}).json()[0]["services"][0]["state"] == "expired"
     assert _get(client, f"/me/services/{jane.pk}", tok).json()["health"]["state"] == "no_package"
+
+
+def test_sms_sign_in_is_off_until_the_platform_turns_it_on(client, setup):  # noqa: F811
+    from apps.sms import services as sms
+    from apps.sms.models import Message
+    from apps.sms.tests import celcom
+
+    _, isp, r, home, hour = setup
+    isp.addons = {"sms": True}
+    isp.save()
+    sms.save_config(isp, provider=celcom(status="verified"), secrets={"api_key": "K" * 12, "partner_id": "P"},
+                    sender_id="KAHAWA", enabled=True, system_alerts=False, alert_phone="")
+    _home(isp, r, home)
+    # off by default: not offered, and every SMS route refuses
+    assert client.get(f"{A}/sign-in-ways").json() == {"sms": False}
+    assert client.get(f"{A}/{isp.slug}").json()["sms_sign_in"] is False
+    for path in ("/sms-code", f"/{isp.slug}/sms-code"):
+        assert _post(client, path, {"phone": "0712345678"}).json()["error"]["code"] == "sms_off"
+    for path in ("/sms-code/verify", f"/{isp.slug}/sms-code/verify"):
+        assert _post(client, path, {"phone": "0712345678", "code": "123456"}).json()["error"]["code"] == "sms_off"
+    assert not Message.objects.exists()
+    _sms_on()
+    assert client.get(f"{A}/sign-in-ways").json() == {"sms": True}
+    assert client.get(f"{A}/{isp.slug}").json()["sms_sign_in"] is True

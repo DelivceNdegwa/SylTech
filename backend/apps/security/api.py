@@ -74,6 +74,27 @@ def put_security(request, data: SecurityIn):
     return _out()
 
 
+class CustomerSignInIO(Schema):
+    sms: bool
+
+
+@router.get("/customer-sign-in", response=CustomerSignInIO)
+def get_customer_sign_in(request):
+    return {"sms": services.customer_sms_sign_in()}
+
+
+@router.put("/customer-sign-in", response=CustomerSignInIO)
+def put_customer_sign_in(request, data: CustomerSignInIO):
+    """Platform switch: may customers sign in to their account with a code sent by SMS?"""
+    s = services.settings_row()
+    if s.customer_sms_sign_in != data.sms:
+        s.customer_sms_sign_in = data.sms
+        s.updated_by = request.auth
+        s.save(update_fields=["customer_sms_sign_in", "updated_by", "updated_at"])
+        audit.record("security.customer_sms_sign_in_changed", request=request, payload={"on": data.sms})
+    return {"sms": s.customer_sms_sign_in}
+
+
 class Queued(Schema):
     queued: bool = True
 
