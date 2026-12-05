@@ -73,8 +73,8 @@ def ingest(router, readings: dict, now=None) -> dict:
         if hot_users:  # signed in with their login code, maybe from another device
             q |= Q(kind=Subscriber.Kind.HOTSPOT, username__in=hot_users)
         for s in (Subscriber.objects.filter(q, isp_id=router.isp_id).select_related("package__bandwidth")
-                  .only("id", "kind", "full_name", "username", "mac_address", "phone", "expires_at", "is_disabled",
-                        "package__id", "package__name", "package__bandwidth__download_kbps")):
+                  .only("id", "isp_id", "kind", "full_name", "username", "mac_address", "phone", "expires_at",
+                        "is_disabled", "package__id", "package__name", "package__bandwidth__download_kbps")):
             if s.kind == "pppoe":
                 subs[("pppoe", s.username)] = s
             else:
@@ -95,6 +95,12 @@ def ingest(router, readings: dict, now=None) -> dict:
         sub = ((subs.get(("hotspot-user", s.get("user"))) if kind == "hotspot" else None)
                or subs.get((kind, login)))
         mac = s.get("mac", "")
+        if kind == "hotspot" and sub is not None and not sub.mac_address and mac and sub.username == s.get("user"):
+            # signed in by name on a phone Syltech hasn't linked yet (e.g. on the router's own page): link it, so
+            # rejoining the Wi-Fi later signs this phone straight back in
+            from apps.subscribers.services import link_device
+
+            link_device(sub, mac)
         radio = readings["radios"].get(mac, {})
         host = readings["leases"].get(mac, "")
         queue = readings["queues"].get(s.get("name") or s.get("user") or login)

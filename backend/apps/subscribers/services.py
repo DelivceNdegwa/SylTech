@@ -241,3 +241,29 @@ def redeem(*, isp, code: str, subscriber: Subscriber, user=None, request=None):
         v.status, v.used_by, v.used_at = Voucher.Status.USED, subscriber, timezone.now()
         v.save(update_fields=["status", "used_by", "used_at", "updated_at"])
     return period
+
+
+def link_device(sub: Subscriber, mac: str) -> None:
+    """A customer staff added without their device's MAC: the first device they sign in on becomes theirs, so the
+    Wi-Fi knows it next time (welcome back, buying from it). The device moves over from an older account only when
+    that account's package isn't running (e.g. the phone once bought an hour on its own); never from a live one."""
+    from .models import normalize_mac
+
+    m = normalize_mac(mac)
+    if sub.mac_address or not m:
+        return
+    holder = (Subscriber.objects.filter(isp_id=sub.isp_id, kind=Subscriber.Kind.HOTSPOT, mac_address=m)
+              .exclude(pk=sub.pk).first())
+    if holder is not None and holder.online_allowed:
+        return
+    try:
+        with transaction.atomic():
+            if holder is not None:
+                Subscriber.objects.filter(pk=holder.pk, mac_address=m).update(mac_address="")
+                audit.record("subscriber.device_moved", isp=sub.isp, target=holder,
+                             payload={"mac": m, "to": str(sub.pk)})
+            if Subscriber.objects.filter(pk=sub.pk, mac_address="").update(mac_address=m):
+                sub.mac_address = m
+                audit.record("subscriber.device_linked", isp=sub.isp, target=sub, payload={"mac": m})
+    except IntegrityError:  # the same device signing in to two names at once
+        pass

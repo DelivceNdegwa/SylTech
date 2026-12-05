@@ -21,7 +21,6 @@ from ninja import Field, Schema
 from ninja import Router as NinjaRouter
 from pydantic import field_validator
 
-from apps.audit import services as audit
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit, client_ip
 from apps.packages.models import Package
@@ -408,30 +407,6 @@ class LoginIn(Schema):
     mac: str = Field(default="", max_length=20)  # this device, as the router sent it
 
 
-def link_device(sub: Subscriber, mac: str) -> None:
-    """A customer staff added without their device's MAC: the first device they sign in on becomes theirs, so the
-    Wi-Fi knows it next time (welcome back, buying from it). The device moves over from an older account only when
-    that account's package isn't running (e.g. the phone once bought an hour on its own); never from a live one."""
-    m = normalize_mac(mac)
-    if sub.mac_address or not m:
-        return
-    holder = (Subscriber.objects.filter(isp_id=sub.isp_id, kind=Subscriber.Kind.HOTSPOT, mac_address=m)
-              .exclude(pk=sub.pk).first())
-    if holder is not None and holder.online_allowed:
-        return
-    try:
-        with transaction.atomic():
-            if holder is not None:
-                Subscriber.objects.filter(pk=holder.pk, mac_address=m).update(mac_address="")
-                audit.record("subscriber.device_moved", isp=sub.isp, target=holder,
-                             payload={"mac": m, "to": str(sub.pk)})
-            if Subscriber.objects.filter(pk=sub.pk, mac_address="").update(mac_address=m):
-                sub.mac_address = m
-                audit.record("subscriber.device_linked", isp=sub.isp, target=sub, payload={"mac": m})
-    except IntegrityError:  # the same device signing in to two names at once
-        pass
-
-
 @router.post("/{slug}/login", response=StatusOut, auth=None)
 def login(request, slug: str, data: LoginIn):
     """Sign in with a username (a name staff gave, or the code from buying; the password is the same) on another
@@ -445,7 +420,7 @@ def login(request, slug: str, data: LoginIn):
         _cannot("We don't know that username. Check it with your provider, or against your SMS or receipt.",
                 "login_unknown", "username")
     if not sub.is_disabled:
-        link_device(sub, data.mac)
+        services.link_device(sub, data.mac)
     return _usable(sub, "username")
 
 

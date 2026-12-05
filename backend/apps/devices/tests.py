@@ -168,3 +168,17 @@ def test_collector_skips_a_busy_router_and_demo_routers_need_no_device(net):
         session.assert_not_called()
     d = Router.objects.create(isp=isp, name="Demo", site="X", mode="both", status="online", connection="demo")
     assert tasks.collect_router(str(d.pk)) == "demo"
+
+
+def test_a_hotspot_session_counts_for_its_login_and_links_an_unlinked_phone(net):
+    _, isp, r, _, _ = net
+    old = Subscriber.objects.create(isp=isp, kind="hotspot", mac_address="66:4C:FE:00:00:01")  # bought before, ended
+    mwas = Subscriber.objects.create(isp=isp, kind="hotspot", username="Mwas", expires_at=timezone.now() + timedelta(hours=1))
+    rd = {"ppp": [], "hotspot": [{"user": "Mwas", "mac": "66:4C:FE:00:00:01", "ip": "10.5.50.9", "uptime": 60, "idle": 0}],
+          "radios": {}, "leases": {}, "queues": {}}
+    live.ingest(r, rd)
+    rows = cache.get(live.state_key(r.pk))["rows"]
+    assert rows[0]["sub"] == str(mwas.pk)  # the router's login wins over the phone's older account
+    mwas.refresh_from_db()
+    old.refresh_from_db()
+    assert mwas.mac_address == "66:4C:FE:00:00:01" and old.mac_address == ""  # rejoining now signs it back in
