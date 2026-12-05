@@ -146,6 +146,14 @@ def test_staff_add_a_named_customer_and_their_first_sign_in_links_the_device(cli
     _post(client, isp, "login", {"username": "Tester", "mac": "a4:5e:60:00:00:43"})
     sub.refresh_from_db()
     assert sub.mac_address == "A4:5E:60:00:00:42"
+    # an older account of this phone whose package ended gives the device up; a live one keeps it
+    old = Subscriber.objects.create(isp=isp, kind="hotspot", mac_address="A4:5E:60:00:00:50")
+    fresh = Subscriber.objects.get(username="other")
+    _post(client, isp, "login", {"username": "other", "mac": "a4:5e:60:00:00:50"})
+    old.refresh_from_db()
+    fresh.refresh_from_db()
+    assert old.mac_address == "" and fresh.mac_address == "A4:5E:60:00:00:50"
+    Subscriber.objects.filter(pk=fresh.pk).update(mac_address="")
     other = Subscriber.objects.get(username="other")
     _post(client, isp, "login", {"username": "other", "mac": "a4:5e:60:00:00:42"})
     other.refresh_from_db()

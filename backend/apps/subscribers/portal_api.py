@@ -410,14 +410,21 @@ class LoginIn(Schema):
 
 def link_device(sub: Subscriber, mac: str) -> None:
     """A customer staff added without their device's MAC: the first device they sign in on becomes theirs, so the
-    Wi-Fi knows it next time (welcome back, buying from it). Never takes a MAC another customer already has."""
+    Wi-Fi knows it next time (welcome back, buying from it). The device moves over from an older account only when
+    that account's package isn't running (e.g. the phone once bought an hour on its own); never from a live one."""
     m = normalize_mac(mac)
     if sub.mac_address or not m:
         return
-    if Subscriber.objects.filter(isp_id=sub.isp_id, kind=Subscriber.Kind.HOTSPOT, mac_address=m).exists():
+    holder = (Subscriber.objects.filter(isp_id=sub.isp_id, kind=Subscriber.Kind.HOTSPOT, mac_address=m)
+              .exclude(pk=sub.pk).first())
+    if holder is not None and holder.online_allowed:
         return
     try:
         with transaction.atomic():
+            if holder is not None:
+                Subscriber.objects.filter(pk=holder.pk, mac_address=m).update(mac_address="")
+                audit.record("subscriber.device_moved", isp=sub.isp, target=holder,
+                             payload={"mac": m, "to": str(sub.pk)})
             if Subscriber.objects.filter(pk=sub.pk, mac_address="").update(mac_address=m):
                 sub.mac_address = m
                 audit.record("subscriber.device_linked", isp=sub.isp, target=sub, payload={"mac": m})

@@ -90,7 +90,10 @@ def ingest(router, readings: dict, now=None) -> dict:
                 + [("hotspot", h["mac"], h) for h in readings["hotspot"]])
     new_mem = {"up": {}, "rc": {}, "weak": {}, "over": {}, "nolimit": {}}
     for kind, login, s in sessions:
-        sub = subs.get((kind, login)) or (subs.get(("hotspot-user", s.get("user"))) if kind == "hotspot" else None)
+        # Hotspot: the login the router signed the session in with wins over the device's MAC (the phone may be
+        # remembered under an older account of the same person).
+        sub = ((subs.get(("hotspot-user", s.get("user"))) if kind == "hotspot" else None)
+               or subs.get((kind, login)))
         mac = s.get("mac", "")
         radio = readings["radios"].get(mac, {})
         host = readings["leases"].get(mac, "")
