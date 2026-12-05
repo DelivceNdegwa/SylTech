@@ -10,7 +10,7 @@ import { CustomerLocation } from "@/components/customer-location";
 import { Alert, Button, cx, Led, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError, money } from "@/lib/api";
 import { type PackageList, validity } from "@/lib/packages";
-import { forget, usePoll } from "@/lib/routers";
+import { forget, type RouterPage, usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
 import { displayName, fmtDate, login, phoneLocal, relative, SOURCE_LABEL, STATE_LABEL, STATE_LED, type SubscriberDetail } from "@/lib/subscribers";
 
@@ -425,6 +425,9 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(s.full_name);
   const [username, setUsername] = useState(s.username);
+  const [routerId, setRouterId] = useState(s.router?.id ?? "");
+  const { data: routers } = usePoll(() => api<RouterPage>("/routers?page_size=100"), 120000, [], "routers");
+  const eligible = (routers?.items ?? []).filter((x) => x.mode === "both" || x.mode === s.kind || x.id === s.router?.id);
   const [phone, setPhone] = useState(s.phone ? phoneLocal(s.phone) : "");
   const [location, setLocation] = useState(s.location);
   const [mac, setMac] = useState(s.mac_address);
@@ -435,7 +438,8 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
     setBusy(true);
     setErrors({});
     try {
-      onChange(await api<SubscriberDetail>(`/subscribers/${s.id}`, { method: "PATCH", body: { full_name: name, phone, location, mac_address: mac, ...(username !== s.username ? { username } : {}) } }));
+      onChange(await api<SubscriberDetail>(`/subscribers/${s.id}`, { method: "PATCH", body: { full_name: name, phone, location, mac_address: mac, ...(username !== s.username ? { username } : {}),
+        ...(routerId !== (s.router?.id ?? "") ? { router_id: routerId || null } : {}) } }));
       setEditing(false);
     } catch (e) {
       if (e instanceof ApiError) setErrors({ ...e.fieldErrors(), form: e.message });
@@ -454,6 +458,11 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
         <div className="mt-3 flex flex-col gap-3">
           <TextField label="Name (username)" value={username} spellCheck={false} autoCapitalize="none" onChange={(e) => setUsername(e.target.value.replace(/\s+/g, "."))} error={errors.username}
             hint={username !== s.username ? "Their router login changes too: tell them the new one." : undefined} />
+          <SelectField label="Router" value={routerId} onChange={(e) => setRouterId(e.target.value)} error={errors.router_id}
+            hint={routerId !== (s.router?.id ?? "") ? "Syltech moves their login to the new router and removes it from the old one." : undefined}>
+            {s.kind === "hotspot" ? <option value="">All my hotspot routers</option> : !routerId && <option value="" disabled>Choose a router</option>}
+            {eligible.map((x) => <option key={x.id} value={x.id}>{x.name}{x.site ? ` · ${x.site}` : ""}</option>)}
+          </SelectField>
           <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)} error={errors.full_name} />
           <TextField label="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} error={errors.phone} />
           {s.kind === "pppoe" && <TextField label="Location" value={location} onChange={(e) => setLocation(e.target.value)} error={errors.location} />}
