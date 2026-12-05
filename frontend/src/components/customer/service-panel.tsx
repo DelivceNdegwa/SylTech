@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, Clock, Gauge, History as HistoryIcon, Home, LifeBuoy, MessageSquare, Phone, ShoppingBag, Smartphone, Ticket, Users, X } from "lucide-react";
+import { Check, Clock, Gauge, History as HistoryIcon, Home, LifeBuoy, MessageSquare, Phone, ShoppingBag, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
-import { WifiSteps } from "@/components/customer/wifi-steps";
+import { hotspotSignIn, WifiSteps } from "@/components/customer/wifi-steps";
 import { cx } from "@/components/ui";
 import { call, SignedOut } from "@/lib/customer";
 import { bytes, dataSize, duration, kes, localPhone, mbps, span, until } from "@/lib/portal";
@@ -246,6 +246,15 @@ function HealthCard({ svc, health, isp, onReport }: { svc: Service; health: Heal
           <button onClick={() => onReport("")} className="text-ink underline underline-offset-4">report a problem</button>
         </p>
       ) : (
+        <>
+        {svc.kind === "hotspot" && svc.username && (health.state === "offline" || health.state === "weak") && (
+          <a href={hotspotSignIn(isp.slug, svc.username)} className={cx(primary, "mt-4 flex items-center justify-center gap-2")}>
+            <Wifi size={17} aria-hidden /> Connect this phone
+          </a>
+        )}
+        {svc.kind === "hotspot" && svc.username && health.state === "offline" && (
+          <p className="mt-1.5 text-center text-xs text-muted">On {isp.wifi || isp.name}&rsquo;s Wi-Fi with mobile data off: one tap signs you in as {svc.username}.</p>
+        )}
         <div className="mt-4 grid grid-cols-2 gap-2">
           {isp.support ? (
             <a href={`tel:${isp.support}`} className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-line-strong text-sm font-medium text-ink hover:border-ink/40">
@@ -256,6 +265,7 @@ function HealthCard({ svc, health, isp, onReport }: { svc: Service; health: Heal
             <MessageSquare size={15} aria-hidden />Report it
           </button>
         </div>
+        </>
       )}
     </section>
   );

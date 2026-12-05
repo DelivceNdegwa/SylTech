@@ -26,8 +26,8 @@ def collect_all() -> int:
     return len(ids)
 
 
-@shared_task(name="apps.devices.collect_router", soft_time_limit=40, time_limit=50)
-def collect_router(router_id: str) -> str:
+@shared_task(bind=True, name="apps.devices.collect_router", soft_time_limit=40, time_limit=50, max_retries=4)
+def collect_router(self, router_id: str) -> str:
     router = Router.objects.filter(pk=router_id, enabled=True).only(
         "id", "isp_id", "name", "site", "status", "connection", "host", "vpn_ip", "api_port", "api_username",
         "api_password_enc").first()
@@ -40,7 +40,11 @@ def collect_router(router_id: str) -> str:
         return "demo"
     with router_lock(router_id, ttl=45) as ok:
         if not ok:
-            return "busy"  # a sync or health check has the router; next minute will do
+            # a sync or health check has the router (they start on the same minute): try again in a few seconds,
+            # or a router that syncs every minute would never be read and everyone on it would look offline
+            if self.request.retries < self.max_retries:
+                raise self.retry(countdown=7)
+            return "busy"
         try:
             with routeros.session(router) as api:
                 readings = read_live(api)

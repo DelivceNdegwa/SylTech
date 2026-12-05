@@ -164,7 +164,10 @@ def test_collector_skips_a_busy_router_and_demo_routers_need_no_device(net):
     with mock.patch("apps.devices.tasks.routeros.session") as session, \
             mock.patch("apps.devices.tasks.router_lock") as lock:
         lock.return_value.__enter__.return_value = False
-        assert tasks.collect_router(str(r.pk)) == "busy"
+        with mock.patch.object(tasks.collect_router, "retry", side_effect=RuntimeError("retry")) as retry:
+            with pytest.raises(RuntimeError):
+                tasks.collect_router(str(r.pk))  # busy: tries again in a few seconds, not next minute
+            assert retry.call_args.kwargs == {"countdown": 7}
         session.assert_not_called()
     d = Router.objects.create(isp=isp, name="Demo", site="X", mode="both", status="online", connection="demo")
     assert tasks.collect_router(str(d.pk)) == "demo"

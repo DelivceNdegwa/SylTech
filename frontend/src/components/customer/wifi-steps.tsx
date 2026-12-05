@@ -11,10 +11,21 @@ import { cx } from "@/components/ui";
 // Every Syltech hotspot answers on this name inside its own Wi-Fi (hotspot dns-name, docs/HOTSPOT_PORTAL.md).
 const HOTSPOT_LOGIN = process.env.NEXT_PUBLIC_HOTSPOT_LOGIN || "http://login.wifi/login";
 
+/** The provider's hotspot sign-in, from inside its Wi-Fi. With a username (it is also the password) the router signs
+ * this phone in straight away; without, it opens the Wi-Fi page. */
+export function hotspotSignIn(slug: string, username?: string): string {
+  if (slug.startsWith("demo-")) return `/dev/hotspot?join=${encodeURIComponent(slug)}`;
+  if (!username) return HOTSPOT_LOGIN;
+  const u = new URL(HOTSPOT_LOGIN);
+  u.searchParams.set("username", username);
+  u.searchParams.set("password", username);
+  return u.toString();
+}
+
 /** Opened from the website rather than the Wi-Fi: how to connect, in order (mobile data off, find the Wi-Fi by its
  * name, connect, sign in), with a tick-off for each step so nobody has to guess what comes next. */
 export function WifiSteps({ slug, name, wifi, username }: { slug: string; name: string; wifi: string; username?: string }) {
-  const href = slug.startsWith("demo-") ? `/dev/hotspot?join=${encodeURIComponent(slug)}` : HOTSPOT_LOGIN;
+  const href = hotspotSignIn(slug, username);
   const [done, setDone] = useState(0);  // how many steps they've ticked
   const steps: { title: React.ReactNode; body: string }[] = [
     { title: "Turn off mobile data", body: "So your phone signs in through the Wi-Fi. Turn it back on once you're online." },
