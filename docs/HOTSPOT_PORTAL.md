@@ -14,6 +14,14 @@ The login code is in the payment SMS (`{{login}}`), works as the paybill account
 (and can replace it) on the customer's page. Customers made before login codes got one when the update ran;
 their router users are renamed on the next sync, and live sessions carry on until they end.
 
+**Customers staff add** (Subscribers → Add a subscriber → Hotspot device) get the **Name** staff type as their
+username, and the same value as their password (e.g. `jane.w`; a name already used at that ISP gets the next number:
+`jane.w1`, `jane.w2`). No MAC address is needed: the first time they sign in
+under **Login** on the Wi-Fi page, the portal sends the device's MAC with the username and Syltech links that device to
+them (only if no other customer of that ISP has it; later sign-ins on other phones don't move it). From then on the
+device is welcomed back by its MAC like any other. Until it's linked, their customer account (`/account`) shows the
+steps to join the Wi-Fi and sign in.
+
 > Status: the portal, payments and router provisioning are built and tested. These router-side steps
 > are written from RouterOS documentation but **not yet tried on a live hotspot** (the lab routers have
 > no hotspot server). Test on one router before rolling out.

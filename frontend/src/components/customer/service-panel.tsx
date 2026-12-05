@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Check, Clock, Gauge, History as HistoryIcon, Home, LifeBuoy, MessageSquare, Phone, ShoppingBag, Smartphone, Ticket, Users, X } from "lucide-react";
 
+import { WifiSteps } from "@/components/customer/wifi-steps";
 import { cx } from "@/components/ui";
 import { call, SignedOut } from "@/lib/customer";
 import { bytes, dataSize, duration, kes, localPhone, mbps, span, until } from "@/lib/portal";
@@ -21,7 +22,7 @@ type Service = {
   id: string; kind: "pppoe" | "hotspot"; username: string; mac: string; name: string; phone: string; location: string;
   package: Pkg | null; expires_at: string | null; state: State; credit: string; last_seen_at: string | null; started_at?: string | null;
 };
-type Account = { isp: { name: string; slug: string; support: string }; name: string; services: Service[] };
+type Account = { isp: { name: string; slug: string; support: string; wifi: string }; name: string; services: Service[] };
 type Session = { device: string; maker: string; mac: string; uptime: number; down_bps: number; plan_kbps: number | null; signal: number | null; down_bytes: number; up_bytes: number };
 type Period = { package: string; price: string; starts_at: string; expires_at: string; source: "manual" | "payment" | "voucher"; receipt: string };
 type Ways = { prompt: boolean; direct: { kind: "paybill" | "till"; number: string } | null };
@@ -152,6 +153,13 @@ function Overview({ svc, detail, isp, onBuy, onReport }: { svc: Service; detail:
   const [word, led] = STATE_WORDS[svc.state];
   return (
     <div className="flex flex-col gap-4">
+      {/* Added by the provider and never signed in on their Wi-Fi: first, how to get this phone on. */}
+      {svc.kind === "hotspot" && !svc.mac && svc.username && (
+        <div>
+          <p className="mb-2 text-sm text-ink-2">Your phone isn&rsquo;t linked to {isp.name}&rsquo;s Wi-Fi yet. Follow these steps once; after that it connects by itself.</p>
+          <WifiSteps slug={isp.slug} name={isp.name} wifi={isp.wifi || isp.name} username={svc.username} />
+        </div>
+      )}
       <section className="rounded-2xl border border-line-strong bg-surface px-5 py-5">
         <div className="flex items-center justify-between gap-3">
           <span className="text-sm text-muted">{svc.kind === "pppoe" ? "Home internet" : "Wi-Fi"} package</span>

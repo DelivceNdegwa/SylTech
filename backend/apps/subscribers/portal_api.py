@@ -21,6 +21,7 @@ from ninja import Field, Schema
 from ninja import Router as NinjaRouter
 from pydantic import field_validator
 
+from apps.audit import services as audit
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit, client_ip
 from apps.packages.models import Package
@@ -404,18 +405,40 @@ def _usable(sub: Subscriber, field: str) -> dict:
 
 class LoginIn(Schema):
     username: str = Field(min_length=3, max_length=64)
+    mac: str = Field(default="", max_length=20)  # this device, as the router sent it
+
+
+def link_device(sub: Subscriber, mac: str) -> None:
+    """A customer staff added without their device's MAC: the first device they sign in on becomes theirs, so the
+    Wi-Fi knows it next time (welcome back, buying from it). Never takes a MAC another customer already has."""
+    m = normalize_mac(mac)
+    if sub.mac_address or not m:
+        return
+    if Subscriber.objects.filter(isp_id=sub.isp_id, kind=Subscriber.Kind.HOTSPOT, mac_address=m).exists():
+        return
+    try:
+        with transaction.atomic():
+            if Subscriber.objects.filter(pk=sub.pk, mac_address="").update(mac_address=m):
+                sub.mac_address = m
+                audit.record("subscriber.device_linked", isp=sub.isp, target=sub, payload={"mac": m})
+    except IntegrityError:  # the same device signing in to two names at once
+        pass
 
 
 @router.post("/{slug}/login", response=StatusOut, auth=None)
 def login(request, slug: str, data: LoginIn):
-    """Sign in with a login code (on another phone, or after the phone changed its address)."""
+    """Sign in with a username (a name staff gave, or the code from buying; the password is the same) on another
+    phone, after the phone changed its address, or the first time after staff added them."""
     check_rate_limit("portal-login-ip", client_ip(request), limit=15, window_seconds=900)
     isp = _isp(slug)
     name = data.username.strip().replace(" ", "")
     sub = (Subscriber.objects.filter(isp=isp, kind=Subscriber.Kind.HOTSPOT, username__iexact=name)
-           .select_related("package").first())
+           .select_related("package", "isp").first())
     if sub is None:
-        _cannot("We don't know that username. Check it against your SMS or receipt.", "login_unknown", "username")
+        _cannot("We don't know that username. Check it with your provider, or against your SMS or receipt.",
+                "login_unknown", "username")
+    if not sub.is_disabled:
+        link_device(sub, data.mac)
     return _usable(sub, "username")
 
 

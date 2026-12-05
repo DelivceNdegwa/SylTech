@@ -40,6 +40,9 @@ function Detail({ id }: { id: string }) {
       </header>
 
       {isNew && s.kind === "pppoe" && <Alert tone="teal">Subscriber added. Share the username and password below with them.</Alert>}
+      {isNew && s.kind === "hotspot" && (
+        <Alert tone="teal">Subscriber added. Tell them to sign in on your Wi-Fi with <span className="font-mono">{s.username}</span> (it&rsquo;s their password too). That first sign-in links their phone.</Alert>
+      )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex flex-col gap-4">
@@ -399,7 +402,7 @@ function HotspotLogin({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: 
         <button onClick={async () => { try { await navigator.clipboard.writeText(s.username); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { /* blocked */ } }}
           className="p-1.5 text-muted hover:text-ink" aria-label="Copy login code">{copied ? <Check size={15} /> : <Copy size={15} />}</button>
       </div>
-      <p className="mt-1 text-xs text-muted">Username and password are both this code. They type it under Login on the Wi-Fi page to use their package on another phone.</p>
+      <p className="mt-1 text-xs text-muted">Username and password are both this. They type it under Login on the Wi-Fi page, or to sign in to their customer account (Sign in → Internet customer on the Syltech website).</p>
       {canEdit && (confirming ? (
         <div className="mt-3 rounded-lg border border-line-strong p-3 text-sm">
           <p className="text-ink-2">Phones signed in with {s.username} drop off and need the new code.</p>
@@ -421,6 +424,7 @@ function HotspotLogin({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: 
 function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boolean; onChange: (d: SubscriberDetail) => void }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(s.full_name);
+  const [username, setUsername] = useState(s.username);
   const [phone, setPhone] = useState(s.phone ? phoneLocal(s.phone) : "");
   const [location, setLocation] = useState(s.location);
   const [mac, setMac] = useState(s.mac_address);
@@ -431,7 +435,7 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
     setBusy(true);
     setErrors({});
     try {
-      onChange(await api<SubscriberDetail>(`/subscribers/${s.id}`, { method: "PATCH", body: { full_name: name, phone, location, mac_address: mac } }));
+      onChange(await api<SubscriberDetail>(`/subscribers/${s.id}`, { method: "PATCH", body: { full_name: name, phone, location, mac_address: mac, ...(username !== s.username ? { username } : {}) } }));
       setEditing(false);
     } catch (e) {
       if (e instanceof ApiError) setErrors({ ...e.fieldErrors(), form: e.message });
@@ -448,16 +452,19 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
       </div>
       {editing ? (
         <div className="mt-3 flex flex-col gap-3">
-          <TextField label="Name" value={name} onChange={(e) => setName(e.target.value)} error={errors.full_name} />
+          <TextField label="Name (username)" value={username} spellCheck={false} autoCapitalize="none" onChange={(e) => setUsername(e.target.value.replace(/\s+/g, "."))} error={errors.username}
+            hint={username !== s.username ? "Their router login changes too: tell them the new one." : undefined} />
+          <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)} error={errors.full_name} />
           <TextField label="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} error={errors.phone} />
           {s.kind === "pppoe" && <TextField label="Location" value={location} onChange={(e) => setLocation(e.target.value)} error={errors.location} />}
-          <TextField label={s.kind === "pppoe" ? "Lock to device (MAC)" : "Device MAC"} value={mac} onChange={(e) => setMac(e.target.value)} error={errors.mac_address} />
+          <TextField label={s.kind === "pppoe" ? "Lock to device (MAC)" : "Device MAC"} value={mac} onChange={(e) => setMac(e.target.value)} error={errors.mac_address}
+            hint={s.kind === "hotspot" ? "Empty: their next sign-in on the Wi-Fi fills it in." : undefined} />
           <div className="flex gap-2"><Button loading={busy} onClick={save}>Save</Button><Button variant="ghost" onClick={() => setEditing(false)}>Cancel</Button></div>
         </div>
       ) : (
         <dl className="mt-3 flex flex-col gap-2 text-sm">
           {[["Phone", s.phone ? phoneLocal(s.phone) : "–"], ["Location", s.location || "–"],
-            [s.kind === "pppoe" ? "Locked to" : "Device", s.mac_address || "Any device"], ["Added", fmtDate(s.created_at)]].map(([k, v]) => (
+            [s.kind === "pppoe" ? "Locked to" : "Device", s.mac_address || (s.kind === "pppoe" ? "Any device" : "Linked at first sign-in")], ["Added", fmtDate(s.created_at)]].map(([k, v]) => (
             <div key={k} className="flex justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="truncate text-right text-ink">{v}</dd></div>
           ))}
         </dl>

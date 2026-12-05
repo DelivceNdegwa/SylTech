@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Crosshair, Wifi } from "lucide-react";
+import { ArrowRight, ChevronDown, Crosshair, LogIn, Wifi } from "lucide-react";
 
 import { Markdown } from "@/components/markdown";
 import { MapLoader } from "@/components/map-loader";
@@ -62,10 +62,13 @@ function Hero({ onFind }: { onFind: () => void }) {
             Good internet starts on your street.
           </h1>
           <p className="mt-4 max-w-xl text-lg text-ink-2">
-            Find a provider whose network reaches you and pay with M-Pesa in seconds. Run the network yourself? Manage every router, package and payment from here.
+            Already connected? Sign in to see your package, renew with M-Pesa and get help. New here? Find a provider whose network reaches you. Run the network yourself? Manage every router, package and payment from here.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <button onClick={onFind} className="inline-flex h-12 items-center gap-2 rounded-xl bg-violet px-5 font-semibold text-white shadow-[0_10px_24px_-10px_rgb(107_76_240/0.7)] transition-colors hover:bg-violet-hover">
+            <Link href="/account" className="inline-flex h-12 items-center gap-2 rounded-xl bg-violet px-5 font-semibold text-white shadow-[0_10px_24px_-10px_rgb(107_76_240/0.7)] transition-colors hover:bg-violet-hover">
+              <LogIn size={18} /> Sign in to my internet
+            </Link>
+            <button onClick={onFind} className="inline-flex h-12 items-center gap-2 rounded-xl border border-ink/15 bg-surface/80 px-5 font-medium text-ink backdrop-blur hover:border-ink/40">
               <Crosshair size={18} /> Find internet near me
             </button>
             <IfSignup>
@@ -313,7 +316,8 @@ function Closing({ onFind }: { onFind: () => void }) {
       <div className="mx-auto flex max-w-6xl flex-col items-start gap-6 px-4 py-16 sm:flex-row sm:items-center sm:justify-between">
         <p className="max-w-xl text-2xl font-semibold leading-snug tracking-[-0.02em] text-page">Looking for internet, or selling it? Both start here.</p>
         <div className="flex flex-wrap gap-3">
-          <button onClick={onFind} className="inline-flex h-12 items-center gap-2 rounded-xl bg-violet px-5 font-semibold text-white hover:bg-violet-hover"><Crosshair size={18} /> Find internet</button>
+          <Link href="/account" className="inline-flex h-12 items-center gap-2 rounded-xl bg-violet px-5 font-semibold text-white hover:bg-violet-hover"><LogIn size={18} /> Sign in</Link>
+          <button onClick={onFind} className="inline-flex h-12 items-center gap-2 rounded-xl border border-page/25 px-5 font-medium text-page hover:border-page/60"><Crosshair size={18} /> Find internet</button>
           <IfSignup><Link href="/signup" className="inline-flex h-12 items-center gap-2 rounded-xl bg-page px-5 font-semibold text-ink">Start as a provider <ArrowRight size={17} /></Link></IfSignup>
         </div>
       </div>

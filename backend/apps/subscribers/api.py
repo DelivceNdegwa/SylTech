@@ -11,7 +11,7 @@ from pydantic import field_validator
 
 from apps.accounts.auth import get_tenant, jwt_auth
 from apps.audit import services as audit
-from apps.core.errors import ApiError, NotFound
+from apps.core.errors import ApiError, Conflict, NotFound
 from apps.core.ratelimit import check_rate_limit
 from apps.geo import places
 from apps.packages.models import Package
@@ -181,12 +181,34 @@ def _state_q(state: str, now) -> Q:
     }[state]
 
 
-def _check_username(v: str | None) -> str:
+def _check_username(v: str | None, isp_id=None, exclude=None) -> str:
+    """A name for the router: letters, numbers and . _ @ - and, within the ISP, not another customer's in any case
+    (the Wi-Fi page and the customer sign-in match it ignoring case)."""
     v = (v or "").strip()
     if not re.match(USERNAME, v):
-        raise ApiError("Usernames use letters, numbers and . _ @ - (3 to 64 characters).",
+        raise ApiError("Names use letters, numbers and . _ @ - with no spaces (3 to 64 characters).",
                        code="validation_error", details={"field": "username"})
+    if isp_id is not None:
+        taken = Subscriber.objects.filter(isp_id=isp_id, username__iexact=v)
+        if exclude is not None:
+            taken = taken.exclude(pk=exclude)
+        if taken.exists():
+            raise Conflict("Another customer already uses this name. Add a number or their surname.",
+                           code="username_taken", details={"field": "username"})
     return v
+
+
+def _free_username(isp_id, name: str) -> str:
+    """The name if no one at this ISP has it (any case), else the first free john1, john2, ..."""
+    base = _check_username(name)
+    taken = {u.lower() for u in Subscriber.objects.filter(isp_id=isp_id, username__istartswith=base)
+             .values_list("username", flat=True)}
+    if base.lower() not in taken:
+        return base
+    n = 1
+    while f"{base}{n}".lower() in taken:
+        n += 1
+    return _check_username(f"{base[:64 - len(str(n))]}{n}")
 
 
 def _get(ctx, sub_id: UUID) -> Subscriber:
@@ -281,14 +303,14 @@ def create_subscriber(request, data: SubscriberIn):
     if data.same_customer_as:
         sub.account = _account_for(_get(ctx, data.same_customer_as))
     password = None
+    if data.kind == Subscriber.Kind.PPPOE and r is None:
+        raise ApiError("Choose the router this customer connects through.", code="validation_error",
+                       details={"field": "router_id"})
+    # The name staff give is their username on the router. Hotspot: the password is the same value, and the
+    # device's MAC is filled in by their first sign-in on the Wi-Fi page.
+    sub.username = _free_username(ctx.isp.pk, data.username)  # taken: john1, john2, ...
     if data.kind == Subscriber.Kind.PPPOE:
-        if r is None:
-            raise ApiError("Choose the router this customer connects through.", code="validation_error",
-                           details={"field": "router_id"})
-        sub.username = _check_username(data.username)
         password = data.password.strip() or services.new_password()
-    elif not sub.mac_address:
-        raise ApiError("Enter the device's MAC address.", code="validation_error", details={"field": "mac_address"})
     package = None
     if data.package_id:
         package = Package.objects.filter(isp=ctx.isp, pk=data.package_id).first()
@@ -343,13 +365,8 @@ def update_subscriber(request, sub_id: UUID, data: SubscriberPatch):
         sub.router = _router(ctx, fields.pop("router_id"), sub.kind)
         if sub.kind == Subscriber.Kind.PPPOE and sub.router is None:
             raise ApiError("A PPPoE customer needs a router.", code="validation_error", details={"field": "router_id"})
-    if "username" in fields and sub.kind == Subscriber.Kind.PPPOE:
-        fields["username"] = _check_username(fields["username"])
-    if sub.kind == Subscriber.Kind.HOTSPOT and "mac_address" in fields and not fields["mac_address"]:
-        raise ApiError("A hotspot customer needs a MAC address.", code="validation_error",
-                       details={"field": "mac_address"})
-    if sub.kind == Subscriber.Kind.HOTSPOT:
-        fields.pop("username", None)
+    if "username" in fields:
+        fields["username"] = _check_username(fields["username"], ctx.isp.pk, exclude=sub.pk)
     for k, v in fields.items():
         setattr(sub, k, (v or "").strip() if isinstance(v, str) or v is None else v)
     services.save(sub, request=request, previous_router_id=previous_router)
@@ -447,7 +464,7 @@ def reveal_password(request, sub_id: UUID, reset: bool = False):
     check_rate_limit("pppoe-pw", str(request.auth.pk), limit=30, window_seconds=600)
     sub = _get(ctx, sub_id)
     if sub.kind != Subscriber.Kind.PPPOE:
-        raise ApiError("Hotspot customers sign in with their login code, which is also the password.",
+        raise ApiError("Hotspot customers sign in with their username, which is also the password.",
                        code="not_pppoe")
     if reset:
         services.save(sub, password=services.new_password(), request=request)

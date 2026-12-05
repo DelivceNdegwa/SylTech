@@ -33,6 +33,7 @@ from apps.core.ratelimit import check_rate_limit, client_ip
 from apps.packages.models import Package
 from apps.payments import services as payments
 from apps.payments.models import MpesaTransaction, normalize_phone
+from apps.routers.models import wifi_name_or_default
 from apps.tenancy.models import ISP
 
 from . import services
@@ -444,7 +445,8 @@ def me(request):
               Subscription.objects.filter(subscriber_id__in=list(s.subs), expires_at__gt=now)
               .values("subscriber_id").annotate(start=Min("starts_at"))}
     names = [x.full_name for x in s.subs.values() if x.full_name]
-    return {"isp": {"name": s.isp.name, "slug": s.isp.slug, "support": s.isp.phone},
+    return {"isp": {"name": s.isp.name, "slug": s.isp.slug, "support": s.isp.phone,
+                    "wifi": wifi_name_or_default(s.isp.wifi_name or s.isp.name)},
             "name": names[0] if names else "",
             "services": [{**_service(x, now), "started_at": starts.get(k)} for k, x in s.subs.items()]}
 

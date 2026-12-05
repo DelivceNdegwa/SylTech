@@ -305,10 +305,10 @@ function ByLogin({ prefill, onSignedIn }: { prefill: string; onSignedIn: (a: Sig
   return (
     <form onSubmit={go} className="flex flex-col gap-4" noValidate>
       <label className="flex flex-col gap-1.5">
-        <span className="text-sm text-ink-2">Username or Wi-Fi login code</span>
+        <span className="text-sm text-ink-2">Username or Wi-Fi code</span>
         <input className={input} autoCapitalize="none" autoComplete="username" spellCheck={false} value={username} placeholder="jane.w or K7Q2MX"
           onChange={(e) => { setUsername(e.target.value); setErr(""); setNeedsPassword(false); setPassword(""); }} />
-        <span className="text-xs text-muted">Wi-Fi customers: the code from your payment SMS is all you need.</span>
+        <span className="text-xs text-muted">Wi-Fi customers: the username your provider gave you, or the code from your payment SMS, is all you need.</span>
       </label>
       {needsPassword && (
         <label className="portal-rise flex flex-col gap-1.5">

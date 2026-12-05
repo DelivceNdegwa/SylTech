@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, use, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Gauge, LayoutGrid, LogIn, Phone, RefreshCw, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
+import { WifiSteps } from "@/components/customer/wifi-steps";
 import { CustomerThemePicker } from "@/components/theme-toggle";
 import { cx } from "@/components/ui";
 import { dataSize, duration, kes, localPhone, mbps, remember, remembered, until } from "@/lib/portal";
@@ -111,7 +112,7 @@ function Portal({ slug }: { slug: string }) {
           </>
         ) : (
           <>
-            {!mac ? <SignInHere slug={slug} name={data.isp.name} wifi={data.isp.wifi_name || data.isp.name} /> : tab === "buy" && <Steps at={step} />}
+            {!mac ? <WifiSteps slug={slug} name={data.isp.name} wifi={data.isp.wifi_name || data.isp.name} /> : tab === "buy" && <Steps at={step} />}
             <div role="tablist" aria-label="Get online" className={cx("mb-4 grid rounded-xl border border-line-strong bg-surface p-1", tabs.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
               {tabs.map((t) => (
                 <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
@@ -352,9 +353,9 @@ function Voucher({ slug, mac, onOnline }: { slug: string; mac: string; onOnline:
 }
 
 /** One code field (login code or M-Pesa receipt) that signs this phone in: the shared shape of Login and Reconnect. */
-function CodeForm({ title, body, label, placeholder, initial = "", min, action, mac, onSubmit }: {
+function CodeForm({ title, body, label, placeholder, initial = "", min, action, mac, onSubmit, names = false }: {
   title: string; body: React.ReactNode; label: string; placeholder: string; initial?: string; min: number; action: string; mac: string;
-  onSubmit: (code: string) => Promise<void>;
+  onSubmit: (code: string) => Promise<void>; names?: boolean;  // names: a username as typed (jane.w), not a code in capitals
 }) {
   const [code, setCode] = useState(initial);
   const [err, setErr] = useState("");
@@ -374,14 +375,15 @@ function CodeForm({ title, body, label, placeholder, initial = "", min, action, 
       </div>
       <label className="flex flex-col gap-1.5">
         <span className="text-sm text-ink-2">{label}</span>
-        <input autoCapitalize="characters" autoComplete="off" spellCheck={false} placeholder={placeholder} value={code}
-          onChange={(e) => { setCode(e.target.value.toUpperCase()); setErr(""); }} aria-invalid={!!err}
-          className={cx("h-14 rounded-xl border bg-page px-4 text-center font-mono text-2xl tracking-[0.2em] text-ink placeholder:text-muted/50 focus:outline-none",
+        <input autoCapitalize={names ? "none" : "characters"} autoComplete={names ? "username" : "off"} spellCheck={false} placeholder={placeholder} value={code}
+          onChange={(e) => { setCode(names ? e.target.value : e.target.value.toUpperCase()); setErr(""); }} aria-invalid={!!err}
+          className={cx("h-14 rounded-xl border bg-page px-4 text-center font-mono text-2xl text-ink placeholder:text-muted/50 focus:outline-none",
+            names ? "tracking-[0.05em]" : "tracking-[0.2em]",
             err ? "border-danger-ink" : "border-line-strong focus:border-ink")} />
       </label>
       {err && <p role="alert" className="text-sm text-danger-ink">{err}</p>}
       {!mac && <NeedsWifi what="sign in" />}
-      <button type="submit" disabled={busy || !mac || code.replace(/[^A-Z0-9]/g, "").length < min}
+      <button type="submit" disabled={busy || !mac || (names ? code.trim().length : code.replace(/[^A-Z0-9]/g, "").length) < min}
         className="h-12 rounded-xl bg-teal font-semibold text-teal-ink disabled:opacity-40">{busy ? "Checking…" : action}</button>
     </form>
   );
@@ -391,9 +393,9 @@ function Login({ slug, mac, onOnline }: { slug: string; mac: string; onOnline: (
   const [saved, setSaved] = useState("");
   useEffect(() => setSaved(remembered(slug)), [slug]);
   return (
-    <CodeForm title="Sign in with your login" mac={mac} min={4} initial={saved} label="Username" placeholder="K7Q2MX" action="Sign in"
-      body={<>Use it on another phone, or when this one asks again. It&rsquo;s in your payment SMS and on the screen after you paid. Your password is the same, so just this.</>}
-      onSubmit={async (username) => onOnline(await call<Status>(`${slug}/login`, { username }))} />
+    <CodeForm title="Sign in with your login" mac={mac} min={3} initial={saved} label="Username" placeholder="K7Q2MX or jane.w" action="Sign in" names
+      body={<>The username your provider gave you, or the code from your payment SMS. Your password is the same, so just this. The first time, this phone becomes yours on this Wi-Fi.</>}
+      onSubmit={async (username) => onOnline(await call<Status>(`${slug}/login`, { username, mac }))} />
   );
 }
 
@@ -576,53 +578,6 @@ function NeedsWifi({ name, what }: { name?: string; what: string }) {
       To {what}, first connect this phone to {name ? `${name}’s` : "the provider’s"} Wi-Fi with mobile data off (the steps above), then tap
       {" "}<span className="text-ink">I&rsquo;m connected: sign in</span>. Your package goes to the device you&rsquo;re using on that Wi-Fi.
     </p>
-  );
-}
-
-// Every Syltech hotspot answers on this name inside its own Wi-Fi (hotspot dns-name, docs/HOTSPOT_PORTAL.md).
-const HOTSPOT_LOGIN = process.env.NEXT_PUBLIC_HOTSPOT_LOGIN || "http://login.wifi/login";
-
-/** Opened from the website rather than the Wi-Fi: how to connect, in order (mobile data off, find the Wi-Fi by its
- * name, connect, sign in), with a tick-off for each step so nobody has to guess what comes next. */
-function SignInHere({ slug, name, wifi }: { slug: string; name: string; wifi: string }) {
-  const href = slug.startsWith("demo-") ? `/dev/hotspot?join=${encodeURIComponent(slug)}` : HOTSPOT_LOGIN;
-  const [done, setDone] = useState(0);  // how many steps they've ticked
-  const steps: { title: React.ReactNode; body: string }[] = [
-    { title: "Turn off mobile data", body: "So your phone signs in through the Wi-Fi. Turn it back on once you're online." },
-    { title: <>Find the Wi-Fi called <span className="whitespace-nowrap">&ldquo;{wifi}&rdquo;</span></>, body: "Open your phone's Wi-Fi settings and look for it in the list." },
-    { title: "Connect to it", body: "Tap it. There's no password." },
-    { title: "Sign in", body: `A sign-in page opens by itself (or tap the “Sign in to network” notification). Choose a package and pay with M-Pesa or a voucher.` },
-  ];
-  return (
-    <section className="mb-4 rounded-2xl border border-line-strong bg-surface px-4 py-4" aria-labelledby="howto">
-      <p id="howto" className="font-medium text-ink">How to get online with {name}</p>
-      <ol className="mt-3 flex flex-col gap-1">
-        {steps.map((st, i) => {
-          const ticked = i < done, current = i === done;
-          return (
-            <li key={i}>
-              <button type="button" onClick={() => setDone(ticked ? i : i + 1)} aria-pressed={ticked}
-                className={cx("flex w-full gap-3 rounded-xl px-2 py-2 text-left transition-colors", current && "bg-page")}>
-                <span className={cx("mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold transition-colors",
-                  ticked ? "bg-led-green text-teal-ink" : current ? "bg-teal text-teal-ink" : "border border-line-strong text-ink-2")}>
-                  {ticked ? <Check size={13} strokeWidth={3} /> : i + 1}
-                </span>
-                <span className={cx(ticked && "opacity-60")}>
-                  <span className="block text-sm font-medium text-ink">{st.title}</span>
-                  {!ticked && <span className="block text-sm text-ink-2">{st.body}</span>}
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-      <p className="mt-1 px-2 text-xs text-muted">Tap a step when you&rsquo;ve done it.</p>
-      <a href={href} className={cx("mt-3 flex h-12 items-center justify-center gap-2 rounded-xl font-semibold transition-colors",
-        done >= 3 ? "bg-teal text-teal-ink" : "border border-line-strong text-ink")}>
-        <Wifi size={17} aria-hidden /> I&rsquo;m connected: sign in
-      </a>
-      <p className="mt-2 text-xs text-muted">This only works while you&rsquo;re connected to &ldquo;{wifi}&rdquo; with mobile data off.</p>
-    </section>
   );
 }
 

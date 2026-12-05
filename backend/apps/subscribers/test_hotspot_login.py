@@ -121,3 +121,34 @@ def test_staff_can_give_a_new_code(client, setup):  # noqa: F811
     old = sub.username
     res = call(client, "post", f"/subscribers/{sub.pk}/new-code", user)
     assert res.status_code == 200 and res.json()["username"] not in ("", old)
+
+
+def test_staff_add_a_named_customer_and_their_first_sign_in_links_the_device(client, setup):  # noqa: F811
+    from apps.routers.tests import call
+
+    user, isp, r, _, hour = setup
+    res = call(client, "post", "/subscribers", user,
+               {"kind": "hotspot", "username": "Tester", "full_name": "Test Person", "package_id": str(hour.pk)})
+    assert res.status_code == 201 and res.json()["username"] == "Tester" and res.json()["mac_address"] == ""
+    sub = Subscriber.objects.get(pk=res.json()["id"])
+    # a second customer without a device is fine (no MAC yet is not a duplicate)
+    assert call(client, "post", "/subscribers", user, {"kind": "hotspot", "username": "other"}).status_code == 201
+    api = FakeApi()
+    mikrotik.sync(r, api)
+    row = next(x for x in api.menus[("ip", "hotspot", "user")] if x["name"] == "Tester")
+    assert row["password"] == "Tester" and "mac-address" not in row  # same value, any device
+    # first sign-in on the Wi-Fi: the name in any case, and this device becomes theirs
+    body = _post(client, isp, "login", {"username": "tester", "mac": "a4:5e:60:00:00:42"}).json()
+    assert body["online"] is True and body["username"] == "Tester"
+    sub.refresh_from_db()
+    assert sub.mac_address == "A4:5E:60:00:00:42"
+    # later sign-ins on another phone don't move it, and no one else can take that device
+    _post(client, isp, "login", {"username": "Tester", "mac": "a4:5e:60:00:00:43"})
+    sub.refresh_from_db()
+    assert sub.mac_address == "A4:5E:60:00:00:42"
+    other = Subscriber.objects.get(username="other")
+    _post(client, isp, "login", {"username": "other", "mac": "a4:5e:60:00:00:42"})
+    other.refresh_from_db()
+    assert other.mac_address == ""
+    # the Wi-Fi now welcomes this device back
+    assert client.get(f"/api/v1/portal/{isp.slug}/device?mac=a4:5e:60:00:00:42").json()["username"] == "Tester"

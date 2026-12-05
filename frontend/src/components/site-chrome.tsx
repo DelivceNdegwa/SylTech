@@ -110,7 +110,7 @@ export function SiteNav({ overlay = false }: { overlay?: boolean }) {
           <span className="mx-1 h-4 w-px bg-line-strong" aria-hidden="true" />
           <NavMenu label="Sign in" items={SIGN_IN} />
           {signupOpen ? <NavMenu label="Start free" items={START} solid /> : (
-            <Link href="/find" className="rounded-full bg-ink px-4 py-1.5 text-sm font-medium text-page hover:bg-teal-hover">Get internet</Link>
+            <Link href="/account" className="rounded-full bg-ink px-4 py-1.5 text-sm font-medium text-page hover:bg-teal-hover">My internet</Link>
           )}
         </div>
         <div className={cx(capsule, "flex h-11 items-center gap-1 justify-self-end p-1 lg:hidden")}>
@@ -168,7 +168,8 @@ export function SiteFooter() {
         <div className="flex flex-col gap-2 text-sm">
           <p className="text-sm font-semibold text-ink">Sign in</p>
           <Link href="/login" className="text-ink-2 hover:text-ink">ISP dashboard</Link>
-          <Link href="/find" className="text-ink-2 hover:text-ink">Internet customers</Link>
+          <Link href="/account" className="text-ink-2 hover:text-ink">Internet customers</Link>
+          <Link href="/find" className="text-ink-2 hover:text-ink">Find a provider</Link>
           {signupOpen && <Link href="/signup" className="text-ink-2 hover:text-ink">Create an ISP account</Link>}
         </div>
       </div>

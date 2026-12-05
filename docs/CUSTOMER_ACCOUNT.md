@@ -24,12 +24,14 @@ A **Light / Dark** switch sits at the top of the account and the Wi-Fi page; the
 
 ## Signing in
 
-Nobody picks a provider: Syltech looks the login up at every provider.
+Nobody picks a provider: Syltech looks the login up at every provider. The website leads with this sign-in (header
+*My internet*, home page *Sign in to my internet*); finding a provider on the map is the second choice, for people
+who aren't customers yet.
 
 | Way | Who | How |
 | --- | --- | --- |
 | Username + password | Home (PPPoE) | Only the provider(s) where that username has that password. The password box appears when the username is a home one. |
-| Wi-Fi login code | Hotspot | The code alone: it is the username and the password. Filled in when they come from a provider's Wi-Fi page. |
+| Wi-Fi username or code | Hotspot | The name staff gave them, or the code from buying on the Wi-Fi page, alone: it is the username and the password. Filled in when they come from a provider's Wi-Fi page. |
 | SMS code | Anyone with a phone on their account | **Off by default**: offered only when Syltech turns on Platform → Settings → Security → *Customers can sign in with an SMS code* (every SMS route answers `sms_off` otherwise; the page asks `GET /sign-in-ways`). Sent through one of the phone's providers that has SMS on; signs in to every provider with that phone. 6 digits, 10 minutes, 5 tries. Same reply for every number. |
 
 A home username always needs its password, even when the same text is a Wi-Fi code at another provider, so a
@@ -48,7 +50,8 @@ with the old one. Sign-ins are rate limited per network address and per username
   the paybill account to renew from the M-Pesa menu, and **right now**: online or not, each connected device,
   connected for, speed now against the plan, and data used this session (from the router's queue counters; they
   restart when the device reconnects). Refreshes every 20 seconds while open. Hotspot customers also see their
-  login code.
+  login. A Wi-Fi customer staff added whose phone isn't linked yet first sees the steps to join the provider's Wi-Fi
+  and sign in with their username (that sign-in links the phone).
 - **Buy:** packages of the same kind, as cards. Pay by M-Pesa prompt or from the M-Pesa menu (till/paybill), the way
   the ISP allows. The page follows the payment and switches back to Home when the package is on.
 - **Vouchers:** type a code, or use one from **Ready to use**: single vouchers staff issued *for* the customer's phone

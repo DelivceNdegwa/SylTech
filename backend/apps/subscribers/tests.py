@@ -73,19 +73,22 @@ def test_create_pppoe_with_package(client, setup):
     services.queue_sync.assert_called_with([r.pk])  # the router gets the customer straight away
     # PPPoE needs a router; hotspot needs a MAC; duplicates are refused
     assert call(client, "post", "/subscribers", user, pppoe(r, home, username="x1y", router_id=None)).status_code == 400
-    assert call(client, "post", "/subscribers", user, pppoe(r, home)).status_code == 409
-    assert call(client, "post", "/subscribers", user, {"kind": "hotspot"}).status_code == 400
+    assert call(client, "post", "/subscribers", user, {"kind": "hotspot"}).status_code == 400  # a name is required
+    taken = call(client, "post", "/subscribers", user, {"kind": "hotspot", "username": "JANE.W"})
+    assert taken.status_code == 201 and taken.json()["username"] == "JANE.W1"  # a taken name gets the next number
+    assert call(client, "post", "/subscribers", user, {"kind": "hotspot", "username": "jane.w"}).json()["username"] == "jane.w2"
     assert call(client, "post", "/subscribers", user, pppoe(r, home, username="ab")).status_code == 400
 
 
 @pytest.mark.django_db
 def test_hotspot_and_package_kind_must_match(client, setup):
     user, isp, r, home, hour = setup
-    res = call(client, "post", "/subscribers", user, {"kind": "hotspot", "mac_address": "aa-bb-cc-dd-ee-01",
+    res = call(client, "post", "/subscribers", user, {"kind": "hotspot", "username": "mary", "mac_address": "aa-bb-cc-dd-ee-01",
                                                      "package_id": str(hour.pk)})
     assert res.status_code == 201 and res.json()["mac_address"] == "AA:BB:CC:DD:EE:01"
     assert res.json()["state"] == "active"  # hotspot: no "expiring" warning
-    assert call(client, "post", "/subscribers", user, {"kind": "hotspot", "mac_address": "AABBCCDDEE01"}).status_code == 409
+    assert call(client, "post", "/subscribers", user,
+                {"kind": "hotspot", "username": "mary2", "mac_address": "AABBCCDDEE01"}).status_code == 409
     sid = res.json()["id"]
     assert call(client, "post", f"/subscribers/{sid}/package", user, {"package_id": str(home.pk)}).status_code == 400
 
@@ -460,7 +463,7 @@ def test_a_customer_can_have_several_services(client, setup):
         "username": "jane.shop", "package_id": str(home.pk), "same_customer_as": first["id"]})
     assert second.status_code == 201, second.content
     phone = call(client, "post", "/subscribers", user, {
-        "kind": "hotspot", "mac_address": "02:11:22:33:44:55", "package_id": str(hour.pk), "same_customer_as": first["id"]})
+        "kind": "hotspot", "username": "jane.phone", "mac_address": "02:11:22:33:44:55", "package_id": str(hour.pk), "same_customer_as": first["id"]})
     assert phone.status_code == 201
     d = call(client, "get", f"/subscribers/{first['id']}", user).json()
     code = Subscriber.objects.get(pk=phone.json()["id"]).username

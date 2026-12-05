@@ -70,11 +70,12 @@ class Subscriber(TenantModel):
     located_at = models.DateTimeField(null=True, blank=True)
     router = models.ForeignKey(Router, null=True, blank=True, on_delete=models.SET_NULL, related_name="subscribers",
                                help_text="PPPoE: the router that serves them. Hotspot: empty = all hotspot routers.")
-    # PPPoE: the username they set up on their router. Hotspot: a short login code (new_login_code) that is both
-    # the username and the password on the router, so they can sign in on any device or after their MAC changes.
+    # Their name on the router, required when staff add them. PPPoE: with its own password. Hotspot: also the
+    # password (same value, as on WifiPay); customers who buy on the Wi-Fi page get a short code (new_login_code).
     username = models.CharField(max_length=64, blank=True)
     password_enc = models.TextField(blank=True)
-    # Device MAC: the hotspot identity; for PPPoE an optional lock to one device (caller-id).
+    # Device MAC: for hotspot, filled in by the customer's first sign-in on the Wi-Fi (staff needn't know it);
+    # for PPPoE an optional lock to one device (caller-id).
     mac_address = models.CharField(max_length=17, blank=True)
     notes = models.CharField(max_length=255, blank=True)
 
@@ -95,7 +96,7 @@ class Subscriber(TenantModel):
         constraints = [
             models.UniqueConstraint(fields=["isp", "username"], condition=~Q(username=""),
                                     name="subscriber_unique_username"),
-            models.UniqueConstraint(fields=["isp", "mac_address"], condition=Q(kind="hotspot"),
+            models.UniqueConstraint(fields=["isp", "mac_address"], condition=Q(kind="hotspot") & ~Q(mac_address=""),
                                     name="subscriber_unique_hotspot_mac"),
         ]
         indexes = [
