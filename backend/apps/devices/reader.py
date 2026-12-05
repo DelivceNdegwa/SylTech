@@ -88,4 +88,8 @@ def read_live(api) -> dict:
         _, cap = rate_pair(r.get("max-limit"))
         up_b, down_b = _byte_pair(r.get("bytes"))
         queues[name] = {"down_bps": down, "cap_bps": cap, "down_bytes": down_b, "up_bytes": up_b}
-    return {"ppp": ppp, "hotspot": hotspot, "radios": radios, "leases": leases, "queues": queues}
+    # Who signed in on which phone lately (the router's sign-in cookies): links a phone to its login even when its
+    # session ended between two readings.
+    cookies = [{"user": r.get("user", ""), "mac": str(r.get("mac-address", "")).upper()}
+               for r in _rows(api, "/ip/hotspot/cookie/print", "user,mac-address")]
+    return {"ppp": ppp, "hotspot": hotspot, "radios": radios, "leases": leases, "queues": queues, "cookies": cookies}

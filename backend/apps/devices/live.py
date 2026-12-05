@@ -63,6 +63,8 @@ def ingest(router, readings: dict, now=None) -> dict:
     names = [p["name"] for p in readings["ppp"] if p["name"]]
     macs = [h["mac"] for h in readings["hotspot"] if h["mac"]]
     hot_users = [h["user"] for h in readings["hotspot"] if h.get("user")]
+    cookies = [c for c in readings.get("cookies", []) if c.get("user") and c.get("mac")]
+    hot_users += [c["user"] for c in cookies]
     subs = {}
     if names or macs or hot_users:
         q = Q()
@@ -81,6 +83,13 @@ def ingest(router, readings: dict, now=None) -> dict:
                 subs[("hotspot", s.mac_address)] = s
                 if s.username:
                     subs[("hotspot-user", s.username)] = s
+
+    for c in cookies:  # signed in by name on a phone not yet linked: link it, so rejoining signs straight back in
+        sub = subs.get(("hotspot-user", c["user"]))
+        if sub is not None and not sub.mac_address:
+            from apps.subscribers.services import link_device
+
+            link_device(sub, c["mac"])
 
     rows, found = [], {}  # found: sub_id -> {kind: evidence}
     ppp_count: dict[str, int] = {}

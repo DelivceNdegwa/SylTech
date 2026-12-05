@@ -185,3 +185,13 @@ def test_a_hotspot_session_counts_for_its_login_and_links_an_unlinked_phone(net)
     mwas.refresh_from_db()
     old.refresh_from_db()
     assert mwas.mac_address == "66:4C:FE:00:00:01" and old.mac_address == ""  # rejoining now signs it back in
+
+
+def test_the_routers_sign_in_cookies_link_a_phone_whose_session_already_ended(net):
+    _, isp, r, _, _ = net
+    mwas = Subscriber.objects.create(isp=isp, kind="hotspot", username="Mwas", expires_at=timezone.now() + timedelta(hours=1))
+    rd = {"ppp": [], "hotspot": [], "radios": {}, "leases": {}, "queues": {},
+          "cookies": [{"user": "Mwas", "mac": "66:4C:FE:00:00:02"}]}
+    live.ingest(r, rd)
+    mwas.refresh_from_db()
+    assert mwas.mac_address == "66:4C:FE:00:00:02"
