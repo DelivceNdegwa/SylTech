@@ -328,3 +328,120 @@ def setup_hotspot(router, ssid: str, portal: str, site_host: str, server_ip: str
                 pass
             return HotspotResult("failed", f"Setting up the hotspot failed, so nothing was changed ({exc}).")
     return HotspotResult("ready", f"Hotspot ready: customers join the Wi-Fi called “{ssid}” and get your sign-in page.")
+
+
+# ---- PPPoE server --------------------------------------------------------------------------------------------
+
+PPPOE_COMMENT = "Syltech PPPoE"
+PPPOE_POOL = "syltech-pppoe"
+PPPOE_LOCAL = "10.20.0.1"
+PPPOE_RANGE = "10.20.0.10-10.20.15.254"  # about 4,000 home customers per router
+PPPOE_NET = "10.20.0.0/20"
+
+
+def _rows(api, *path) -> list[dict]:
+    try:
+        return list(api.path(*path))
+    except LibRouterosError:
+        return []
+
+
+def _wan_interfaces(api) -> set[str]:
+    """How the router reaches the internet: never offer PPPoE to customers there."""
+    wan = {r.get("interface", "") for r in _rows(api, "ip", "dhcp-client")}
+    wan |= {r.get("interface", "") for r in _rows(api, "interface", "pppoe-client")}
+    for r in _rows(api, "ip", "route"):
+        if r.get("dst-address") == "0.0.0.0/0" and r.get("active", True):
+            gw = str(r.get("immediate-gw") or r.get("gateway-status") or "")
+            if "%" in gw:  # RouterOS 7: "10.0.0.1%ether1"
+                wan.add(gw.split("%", 1)[1].split()[0])
+            elif " via " in gw:  # RouterOS 6: "10.0.0.1 reachable via  ether1"
+                wan.add(gw.rsplit(" via ", 1)[1].split()[0])
+    return {w for w in wan if w}
+
+
+def pppoe_ports(api) -> list[str]:
+    """Where customers' modems plug in: the router's LAN bridge, else its free Ethernet ports."""
+    wan = _wan_interfaces(api)
+    ports = _rows(api, "interface", "bridge", "port")
+    bridged = {p.get("interface", "") for p in ports}
+    for b in _rows(api, "interface", "bridge"):
+        name = b.get("name", "")
+        members = {p.get("interface") for p in ports if p.get("bridge") == name}
+        if name and name not in wan and not (members & wan) and name.lower().startswith("bridge"):
+            return [name]
+    return [e.get("name", "") for e in _rows(api, "interface", "ethernet")
+            if e.get("name") and e.get("name") not in wan and e.get("name") not in bridged]
+
+
+def _remove_pppoe(api) -> None:
+    for path, key, value in [(("interface", "pppoe-server", "server"), "service-name", "syltech"),
+                             (("ppp", "profile"), "name", "syltech-pppoe"), (("ip", "pool"), "name", PPPOE_POOL)]:
+        for r in _rows(api, *path):
+            if r.get(key) == value:
+                try:
+                    api.path(*path).remove(r[".id"])
+                except LibRouterosError:
+                    pass
+    for path in (("ip", "firewall", "nat"), ("ip", "firewall", "filter")):
+        for r in _rows(api, *path):
+            if r.get("comment") == PPPOE_COMMENT:
+                try:
+                    api.path(*path).remove(r[".id"])
+                except LibRouterosError:
+                    pass
+
+
+def setup_pppoe(router) -> HotspotResult:
+    """Make the router a PPPoE server for home customers: an address pool, a server on its LAN and internet
+    sharing for the pool. A router that already runs a PPPoE server is used as it is (packages take its
+    addresses). On any error, removes what it added."""
+    with session(router) as api:
+        servers = _rows(api, "interface", "pppoe-server", "server")
+        if any(s.get("service-name") == "syltech" for s in servers):
+            return HotspotResult("ready", "PPPoE is set up: home customers' modems connect on "
+                                 + ", ".join(s.get("interface", "") for s in servers) + ".")
+        if servers:
+            return HotspotResult("existing", "This router already runs a PPPoE server, so Syltech uses it as it is: "
+                                 "home customers get the addresses its profile gives out.")
+        if any(str(a.get("address", "")).startswith("10.20.") for a in _rows(api, "ip", "address")):
+            return HotspotResult("skipped", "The 10.20.x network is already used on this router, so Syltech didn't "
+                                 "add a PPPoE server. Set one up in WinBox (PPP → PPPoE Servers).")
+        ports = pppoe_ports(api)
+        if not ports:
+            return HotspotResult("skipped", "This router has no free LAN port for home customers' modems, so Syltech "
+                                 "didn't add a PPPoE server. Set one up in WinBox (PPP → PPPoE Servers).")
+        c = {"comment": PPPOE_COMMENT}
+        try:
+            api.path("ip", "pool").add(name=PPPOE_POOL, ranges=PPPOE_RANGE, **c)
+            api.path("ppp", "profile").add(name="syltech-pppoe", **{"local-address": PPPOE_LOCAL,
+                                                                    "remote-address": PPPOE_POOL,
+                                                                    "dns-server": PPPOE_LOCAL, "only-one": "yes"})
+            for port in ports:
+                api.path("interface", "pppoe-server", "server").add(**{
+                    "service-name": "syltech", "interface": port, "default-profile": "syltech-pppoe",
+                    "one-session-per-host": "yes", "authentication": "pap,chap,mschap2", "disabled": "no"})
+            api.path("ip", "firewall", "nat").add(chain="srcnat", action="masquerade",
+                                                   **{"src-address": PPPOE_NET}, **c)
+            api.path("ip", "dns").update(**{"allow-remote-requests": True})
+            filt = api.path("ip", "firewall", "filter")
+            for wan in _wan_interfaces(api):  # customers use the router's DNS; the internet side must not
+                for proto in ("udp", "tcp"):
+                    filt.add(chain="input", protocol=proto, action="drop",
+                             **{"in-interface": wan, "dst-port": "53"}, **c)
+        except LibRouterosError as exc:
+            _remove_pppoe(api)
+            return HotspotResult("failed", f"Setting up PPPoE failed, so nothing was changed ({exc}).")
+    return HotspotResult("ready", "PPPoE is set up: home customers' modems connect on " + ", ".join(ports) + ".")
+
+
+def ppp_defaults(api) -> dict:
+    """The addresses home customers get on this router (local, remote/pool, DNS), from its PPPoE server's default
+    profile, so the speed profiles Syltech adds for packages hand out working addresses too."""
+    servers = [s for s in _rows(api, "interface", "pppoe-server", "server") if s.get("disabled") not in (True, "true")]
+    if not servers:
+        return {}
+    mine = next((s for s in servers if s.get("service-name") == "syltech"), servers[0])
+    name = mine.get("default-profile") or "default"
+    row = next((p for p in _rows(api, "ppp", "profile") if p.get("name") == name), None) or {}
+    return {k: str(row[k]) for k in ("local-address", "remote-address", "dns-server") if row.get(k)}

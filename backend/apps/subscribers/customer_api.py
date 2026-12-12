@@ -30,6 +30,7 @@ from ninja.security import HttpBearer
 
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit, client_ip
+from apps.devices.api import SpeedResultIn
 from apps.packages.models import Package
 from apps.payments import services as payments
 from apps.payments.models import MpesaTransaction, normalize_phone
@@ -611,3 +612,45 @@ def payment(request, tx_id: UUID):
     if tx.status == MpesaTransaction.Status.FAILED:
         reason = tx.failure_reason if tx.result_code in CUSTOMER_REASONS else GENERIC_FAILURE
     return {"status": tx.status, "failure_reason": reason, "done": bool(tx.fulfilled_at), "receipt": tx.receipt or ""}
+
+
+@router.post("/me/services/{sub_id}/speed-test", auth=auth)
+def speed_test_start(request, sub_id: UUID):
+    """The customer tests their own connection: Syltech watches their login on the router while the page tests."""
+    from apps.devices import speedtest
+    from apps.devices.models import SpeedTest
+
+    s: Session = request.customer
+    sub = s.get(sub_id)
+    check_rate_limit("cust-speedtest", str(sub.pk), limit=6, window_seconds=600)
+    t = SpeedTest(isp=s.isp, target=SpeedTest.Target.CUSTOMER, source=SpeedTest.Source.CUSTOMER, subscriber=sub,
+                  kind=sub.kind, login=sub.login_name, router_id=sub.router_id, package=sub.package)
+    speedtest.plan_of(t, sub.package)
+    t.save()
+    if t.login:
+        speedtest.watch.delay(t.pk)
+    return speedtest.out(t)
+
+
+@router.post("/me/speed-tests/{test_id}/result", auth=auth)
+def speed_test_result(request, test_id: int, data: SpeedResultIn):
+    from apps.devices import speedtest
+    from apps.devices.models import SpeedTest
+
+    s: Session = request.customer
+    t = (SpeedTest.objects.filter(pk=test_id, subscriber_id__in=list(s.subs), status="running")
+         .select_related("subscriber", "package", "router").first())
+    if t is None:
+        raise NotFound("No such test.")
+    return speedtest.out(speedtest.finish(t, data))
+
+
+@router.get("/me/services/{sub_id}/speed-tests", auth=auth)
+def speed_tests(request, sub_id: UUID):
+    from apps.devices import speedtest
+    from apps.devices.models import SpeedTest
+
+    s: Session = request.customer
+    sub = s.get(sub_id)
+    qs = SpeedTest.objects.filter(subscriber=sub, status="done").select_related("subscriber", "package", "router")
+    return {"items": [speedtest.out(t) for t in qs.order_by("-created_at")[:10]]}

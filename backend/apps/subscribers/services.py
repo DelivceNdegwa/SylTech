@@ -22,7 +22,11 @@ def new_password(n: int = 10) -> str:
 
 
 def routers_for(sub: Subscriber):
-    """Routers that carry this subscriber (ids). Hotspot without a router = every hotspot router."""
+    """Routers that carry this subscriber (ids). PPPoE: every PPPoE router. Hotspot without a router = every
+    hotspot router."""
+    if sub.kind == Subscriber.Kind.PPPOE:
+        return list(Router.objects.filter(isp_id=sub.isp_id, mode__in=[Router.Mode.PPPOE, Router.Mode.BOTH])
+                    .values_list("id", flat=True))
     if sub.router_id:
         return [sub.router_id]
     if sub.kind == Subscriber.Kind.HOTSPOT:

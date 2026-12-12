@@ -62,6 +62,8 @@ class RouterOut(Schema):
     wifi_error: str = ""
     hotspot_state: str = ""
     hotspot_note: str = ""
+    pppoe_state: str = ""
+    pppoe_note: str = ""
     reach_km: float
     mode: str
     status: str
@@ -217,6 +219,22 @@ def retry_hotspot(request, router_id: UUID):
     obj.hotspot_state, obj.hotspot_note = "pending", ""
     tasks.setup_hotspot.delay(str(obj.pk))
     audit.record("router.hotspot_setup", request=request, isp=obj.isp, target=obj)
+    return _detail(obj)
+
+
+@router.post("/{router_id}/pppoe", response=RouterDetailOut)
+def retry_pppoe(request, router_id: UUID):
+    """Set up (or retry) the PPPoE server home customers connect to. Safe: a router's own PPPoE server is used as
+    it is, and nothing is added where the LAN or the 10.20.x network is already taken."""
+    from apps.audit import services as audit
+
+    from . import tasks
+
+    obj = _get(request, router_id, roles=WRITE_ROLES)
+    Router.objects.filter(pk=obj.pk).update(pppoe_state="pending", pppoe_note="")
+    obj.pppoe_state, obj.pppoe_note = "pending", ""
+    tasks.setup_pppoe.delay(str(obj.pk))
+    audit.record("router.pppoe_setup", request=request, isp=obj.isp, target=obj)
     return _detail(obj)
 
 

@@ -1,5 +1,5 @@
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -154,7 +154,7 @@ class SubscriberDetailOut(SubscriberOut):
 
 class ListQuery(Schema):
     kind: Subscriber.Kind | None = None
-    state: str | None = Field(default=None, pattern="^(active|expiring|expired|never|disabled)$")
+    state: str | None = Field(default=None, pattern="^(active|expiring|expired|never|disabled|today)$")
     q: str | None = Field(default=None, max_length=64)
     router_id: UUID | None = None
     page: int = Field(default=1, ge=1)
@@ -169,9 +169,18 @@ class PageOut(Schema):
     counts: dict[str, int]
 
 
+def _today(now):
+    """Today in the ISP's time (Africa/Nairobi): midnight to midnight."""
+    start = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + timedelta(days=1)
+
+
 def _state_q(state: str, now) -> Q:
     soon = now + EXPIRING_WITHIN
     live = Q(is_disabled=False)
+    if state == "today":  # PPPoE packages ending today, whether earlier today or later (not a state of its own)
+        start, end = _today(now)
+        return live & Q(kind="pppoe", expires_at__gte=start, expires_at__lt=end)
     return {
         "disabled": Q(is_disabled=True),
         "never": live & Q(expires_at__isnull=True),
@@ -267,7 +276,7 @@ def list_subscribers(request, f: Query[ListQuery]):
     base = Subscriber.objects.filter(isp=ctx.isp)
     if f.kind:
         base = base.filter(kind=f.kind)
-    counts = base.aggregate(total=Count("id"), **{s: Count("id", filter=_state_q(s, now)) for s in STATES})
+    counts = base.aggregate(total=Count("id"), **{s: Count("id", filter=_state_q(s, now)) for s in (*STATES, "today")})
     qs = base
     if f.state:
         qs = qs.filter(_state_q(f.state, now))
@@ -293,7 +302,8 @@ def list_subscribers(request, f: Query[ListQuery]):
 @router.post("", response={201: SubscriberDetailOut})
 def create_subscriber(request, data: SubscriberIn):
     ctx = get_tenant(request, roles=WRITE_ROLES)
-    r = _router(ctx, data.router_id, data.kind)
+    # PPPoE logins go on every PPPoE router; the router they connect through is recorded when they're seen online.
+    r = _router(ctx, data.router_id, data.kind) if data.kind == Subscriber.Kind.HOTSPOT else None
     sub = Subscriber(isp=ctx.isp, kind=data.kind, full_name=data.full_name.strip(), phone=data.phone or "",
                      email=data.email.strip(), location=data.location.strip(), router=r,
                      notes=data.notes.strip(), mac_address=data.mac_address or "")
@@ -303,9 +313,6 @@ def create_subscriber(request, data: SubscriberIn):
     if data.same_customer_as:
         sub.account = _account_for(_get(ctx, data.same_customer_as))
     password = None
-    if data.kind == Subscriber.Kind.PPPOE and r is None:
-        raise ApiError("Choose the router this customer connects through.", code="validation_error",
-                       details={"field": "router_id"})
     # The name staff give is their username on the router. Hotspot: the password is the same value, and the
     # device's MAC is filled in by their first sign-in on the Wi-Fi page.
     sub.username = _free_username(ctx.isp.pk, data.username)  # taken: john1, john2, ...
@@ -362,9 +369,9 @@ def update_subscriber(request, sub_id: UUID, data: SubscriberPatch):
     previous_router = sub.router_id
     fields = data.dict(exclude_unset=True)
     if "router_id" in fields:
-        sub.router = _router(ctx, fields.pop("router_id"), sub.kind)
-        if sub.kind == Subscriber.Kind.PPPOE and sub.router is None:
-            raise ApiError("A PPPoE customer needs a router.", code="validation_error", details={"field": "router_id"})
+        rid = fields.pop("router_id")
+        if sub.kind == Subscriber.Kind.HOTSPOT:  # PPPoE: set by where they're seen online, not by staff
+            sub.router = _router(ctx, rid, sub.kind)
     if "username" in fields:
         fields["username"] = _check_username(fields["username"], ctx.isp.pk, exclude=sub.pk)
     for k, v in fields.items():

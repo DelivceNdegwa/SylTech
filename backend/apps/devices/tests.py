@@ -195,3 +195,110 @@ def test_the_routers_sign_in_cookies_link_a_phone_whose_session_already_ended(ne
     live.ingest(r, rd)
     mwas.refresh_from_db()
     assert mwas.mac_address == "66:4C:FE:00:00:02"
+
+
+def test_live_monitor_lists_everyone_online_and_offline(client, net):
+    user, isp, r, home, jane = net
+    old = Subscriber.objects.create(isp=isp, kind="pppoe", username="omar", package=home,
+                                    expires_at=timezone.now() + timedelta(days=5),
+                                    last_seen_at=timezone.now() - timedelta(days=4))
+    live.ingest(r, reading(down=4_800_000))  # jane at 96% of 5M
+    m = call(client, "get", "/analytics/live/monitor?kind=pppoe", user).json()
+    s = m["summary"]
+    assert s["accounts"] == 2 and s["online"] == 1 and s["offline"] == 1 and s["offline3d"] == 1 and s["near"] == 1
+    assert [x["login"] for x in m["items"]] == ["jane", "omar"]  # online first
+    assert m["items"][0]["ip"] == "10.20.0.5" and m["items"][0]["plan_kbps"] == 5000
+    assert call(client, "get", "/analytics/live/monitor?kind=pppoe&status=offline3d", user).json()["items"][0]["sub"] \
+        == str(old.pk)
+    with mock.patch("apps.devices.speedtest.disconnect.delay") as cut:
+        res = call(client, "post", "/analytics/live/monitor/disconnect", user,
+                   {"router_id": str(r.pk), "kind": "pppoe", "login": "jane"})
+    assert res.status_code == 200 and cut.call_args.args == (str(r.pk), "pppoe", "jane")
+
+
+def test_speed_test_for_a_customer_and_a_package(client, net):
+    from apps.devices.models import SpeedTest
+    from apps.packages.models import Bandwidth
+
+    user, isp, r, home, jane = net
+    Bandwidth.objects.filter(pk=home.bandwidth_id).update(burst_download_kbps=10000, burst_seconds=8)
+    with mock.patch("apps.devices.speedtest.watch.delay") as watch:
+        t = call(client, "post", "/analytics/live/speed-tests", user,
+                 {"target": "customer", "subscriber_id": str(jane.pk)}).json()
+    watch.assert_called_once_with(t["id"])
+    assert t["login"] == "jane" and t["plan"]["down_kbps"] == 5000 and t["plan"]["burst_down_kbps"] == 10000
+    SpeedTest.objects.filter(pk=t["id"]).update(router_peak_down_kbps=9800, router_down_kbps=4900)
+    body = {"down_kbps": 4850, "up_kbps": 1900, "peak_down_kbps": 9700, "peak_up_kbps": 2100, "latency_ms": 18,
+            "jitter_ms": 3, "server": "Nairobi (NBO)", "down_samples": [9700, 9500, 4900, 4850], "up_samples": [1900]}
+    done = call(client, "post", f"/analytics/live/speed-tests/{t['id']}/result", user, body).json()
+    assert done["status"] == "done" and done["down_kbps"] == 4850 and "9.8 Mbps" in done["router_check"]
+    assert call(client, "get", f"/analytics/live/speed-tests?subscriber={jane.pk}", user).json()["items"][0]["id"] \
+        == t["id"]
+    with mock.patch("apps.devices.speedtest.add_test_login.delay") as add:
+        p = call(client, "post", "/analytics/live/speed-tests", user,
+                 {"target": "profile", "bandwidth_id": str(home.bandwidth_id)}).json()
+    assert p["login"].startswith("speedtest-") and p["package"]["name"] == "Home 5M" and len(p["password"]) == 8
+    assert add.call_args.args == (p["id"], p["password"]) and p["valid_minutes"] == 30
+    assert not Subscriber.objects.filter(username=p["login"]).exists()  # a test login is never a customer
+
+
+def test_the_watch_reads_the_logins_queue_and_test_logins_go_on_with_the_packages_profile(net, monkeypatch):
+    from contextlib import contextmanager
+
+    from apps.devices import speedtest
+    from apps.devices.models import SpeedTest
+    from apps.routers import routeros
+
+    user, isp, r, home, jane = net
+    rows = {("ppp", "active"): [{".id": "*1", "name": "jane"}], ("ppp", "secret"): []}
+
+    class Path(list):
+        def __init__(self, key):
+            super().__init__(rows.setdefault(key, []))
+            self.key = key
+
+        def add(self, **kw):
+            rows[self.key].append({".id": "*9", **kw})
+
+        def remove(self, i):
+            rows[self.key][:] = [x for x in rows[self.key] if x[".id"] != i]
+
+    class Api:
+        def path(self, *key):
+            return Path(key)
+
+    @contextmanager
+    def session(router):
+        yield Api()
+
+    monkeypatch.setattr(routeros, "session", session)
+    rates = iter([(9_000_000, 1_000_000), (5_000_000, 900_000), (4_900_000, 800_000)])
+    monkeypatch.setattr(speedtest, "_queue_rate", lambda api, kind, login: next(rates, None))
+    monkeypatch.setattr(speedtest.time, "sleep", lambda s: None)
+    monkeypatch.setattr(speedtest, "WATCH_SECONDS", 1000)
+    t = SpeedTest.objects.create(isp=isp, target="customer", subscriber=jane, kind="pppoe", login="jane",
+                                 router=r, plan_down_kbps=5000)
+    assert speedtest.watch(t.pk) == "ok"
+    t.refresh_from_db()
+    assert t.router_peak_down_kbps == 9000 and t.router_down_kbps == 5000 and t.samples["router_down"][0] == 9000
+
+    Router.objects.filter(pk=r.pk).update(package_profiles={"pppoe": {str(home.pk): "Home 5M"}})
+    p = SpeedTest.objects.create(isp=isp, target="package", package=home, kind="pppoe", login="speedtest-abc")
+    with mock.patch.object(speedtest.remove_test_login, "apply_async") as later:
+        assert speedtest.add_test_login(p.pk, "12345678") == "added on 1"
+    secret = rows[("ppp", "secret")][0]
+    assert secret["profile"] == "Home 5M" and secret["comment"] == f"syltech-test:{p.pk}" and secret["service"] == "pppoe"
+    assert later.call_args.kwargs["countdown"] == 1800
+    assert speedtest.remove_test_login(p.pk) == 1 and rows[("ppp", "secret")] == []
+
+
+def test_pppoe_customers_are_on_every_pppoe_router_and_remember_where_they_were_seen(net):
+    from apps.subscribers import mikrotik
+
+    user, isp, r, home, jane = net
+    other = Router.objects.create(isp=isp, name="Second", mode="pppoe", status="online", connection="direct",
+                                  host="10.0.0.2", api_password="x")
+    assert jane in mikrotik.desired(other)["pppoe"]
+    live.ingest(other, reading())
+    jane.refresh_from_db()
+    assert jane.router_id == other.pk

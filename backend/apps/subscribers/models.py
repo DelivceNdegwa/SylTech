@@ -69,7 +69,8 @@ class Subscriber(TenantModel):
     ward = models.CharField(max_length=60, blank=True)
     located_at = models.DateTimeField(null=True, blank=True)
     router = models.ForeignKey(Router, null=True, blank=True, on_delete=models.SET_NULL, related_name="subscribers",
-                               help_text="PPPoE: the router that serves them. Hotspot: empty = all hotspot routers.")
+                               help_text="PPPoE: the router they were last seen online through (their login is on "
+                                         "every PPPoE router). Hotspot: empty = all hotspot routers.")
     # Their name on the router, required when staff add them. PPPoE: with its own password. Hotspot: also the
     # password (same value, as on WifiPay); customers who buy on the Wi-Fi page get a short code (new_login_code).
     username = models.CharField(max_length=64, blank=True)

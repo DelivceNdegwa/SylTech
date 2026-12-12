@@ -75,7 +75,7 @@ def subscribers(isp, p):
     qs = Subscriber.objects.filter(isp=isp)
     if p.get("kind") in ("pppoe", "hotspot"):
         qs = qs.filter(kind=p["kind"])
-    if p.get("state") in ("active", "expiring", "expired", "never", "disabled"):
+    if p.get("state") in ("active", "expiring", "expired", "never", "disabled", "today"):
         qs = qs.filter(_state_q(p["state"], now))
     if term := (p.get("q") or "").strip()[:64]:
         cond = Q(full_name__icontains=term) | Q(username__icontains=term)

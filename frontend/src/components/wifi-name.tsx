@@ -63,6 +63,7 @@ export function RouterWifi({ r, canEdit, onChange }: { r: RouterDetail; canEdit:
       )}
       {r.wifi_error && <div className="mt-3"><Alert tone="amber">{r.wifi_error}</Alert></div>}
       <HotspotStatus r={r} canEdit={canEdit} onChange={onChange} />
+      <PppoeStatus r={r} canEdit={canEdit} onChange={onChange} />
       {err && <div className="mt-3"><Alert>{err}</Alert></div>}
 
       {canEdit && aps.length > 0 && (
@@ -161,6 +162,40 @@ function HotspotStatus({ r, canEdit, onChange }: { r: RouterDetail; canEdit: boo
       {err && <div className="mt-2"><Alert>{err}</Alert></div>}
       {canEdit && (state === "skipped" || state === "failed") && r.status === "online" && (
         <Button variant="secondary" className="mt-3 h-9" loading={busy} onClick={retry}>Try again</Button>
+      )}
+    </div>
+  );
+}
+
+
+/** The PPPoE server home customers' modems dial into: added by Syltech the first time a PPPoE router is online
+ * (or the router's own one is used), with "Set up PPPoE" when it was skipped or failed. */
+function PppoeStatus({ r, canEdit, onChange }: { r: RouterDetail; canEdit: boolean; onChange: (next: RouterDetail) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  if (r.mode === "hotspot") return null;
+  const state = r.pppoe_state ?? "";
+  async function retry() {
+    setBusy(true); setErr("");
+    try { onChange(await api<RouterDetail>(`/routers/${r.id}/pppoe`, { method: "POST" })); }
+    catch (e) { setErr(e instanceof ApiError ? e.message : "Couldn't start the PPPoE setup."); } finally { setBusy(false); }
+  }
+  return (
+    <div className="mt-4 border-t border-line pt-4" data-tour="router-pppoe">
+      <p className="text-sm font-medium text-ink">PPPoE for home customers</p>
+      <p className="mt-1 flex items-start gap-2 text-sm text-ink-2">
+        <Led color={state === "ready" || state === "existing" ? "green" : state === "pending" ? "amber" : state === "failed" ? "red" : "off"}>
+          <span className="sr-only">{state || "not set up"}</span>
+        </Led>
+        <span>
+          {state === "pending" ? "Syltech is setting up PPPoE on this router…"
+            : state === "" ? "Syltech sets up PPPoE by itself as soon as this router is online: an address pool, a PPPoE server on its LAN, and internet sharing."
+              : r.pppoe_note}
+        </span>
+      </p>
+      {err && <div className="mt-2"><Alert>{err}</Alert></div>}
+      {canEdit && state !== "pending" && state !== "ready" && state !== "existing" && r.status === "online" && (
+        <Button variant="secondary" className="mt-3 h-9" loading={busy} onClick={retry}>{state ? "Try again" : "Set up PPPoE"}</Button>
       )}
     </div>
   );

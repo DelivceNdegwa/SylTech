@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { FleetPanel } from "@/components/fleet-panel";
 import { ListingStatus } from "@/components/listing-status";
+import { ExpiringToday } from "@/components/expiring-today";
 import { DownNow } from "@/components/reliability";
 import type { Incident } from "@/lib/analytics";
 import { RouterScene } from "@/components/three/router-scene";
@@ -230,6 +231,8 @@ function Overview() {
           </div>
         </section>
       </div>
+
+      <ExpiringToday />
 
       {/* setup sequence */}
       <ol data-tour="setup" className="grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Setup steps">

@@ -1,7 +1,7 @@
-"""Put subscribers on a router: PPPoE accounts as `/ppp secret`, hotspot customers as `/ip hotspot user`
-named by their login code, with the same code as the password. No MAC lock, so the code works on any device
-(the package's profile caps how many at once); the portal signs devices in with it. Customers made before login
-codes existed keep a MAC-named user. Runs inside the router sync task, after package profiles exist.
+"""Put subscribers on a router: PPPoE accounts as `/ppp secret` (on every PPPoE router), hotspot customers as
+`/ip hotspot user` named by their login code, with the same code as the password. No MAC lock, so the code works on
+any device (the package's profile caps how many at once); the portal signs devices in with it. Customers made
+before login codes existed keep a MAC-named user. Runs inside the router sync task, after package profiles exist.
 
 Syltech only touches entries whose comment is "syltech:<subscriber id>". Expired or switched-off
 customers stay on the router but disabled (renewing is instant), and their live session is cut.
@@ -30,7 +30,9 @@ def desired(router) -> dict[str, list[Subscriber]]:
     base = (Subscriber.objects.filter(isp_id=router.isp_id, package__isnull=False).exclude(notes=SAMPLE)
             .select_related("package"))
     if router.mode in (Router.Mode.PPPOE, Router.Mode.BOTH):
-        out[Subscriber.Kind.PPPOE] = list(base.filter(kind=Subscriber.Kind.PPPOE, router=router))
+        # every PPPoE login is on every PPPoE router, so a customer connects through whichever reaches them
+        # (Subscriber.router only records where they were last seen)
+        out[Subscriber.Kind.PPPOE] = list(base.filter(kind=Subscriber.Kind.PPPOE))
     if router.mode in (Router.Mode.HOTSPOT, Router.Mode.BOTH):
         out[Subscriber.Kind.HOTSPOT] = list(base.filter(Q(router__isnull=True) | Q(router=router),
                                                         kind=Subscriber.Kind.HOTSPOT))

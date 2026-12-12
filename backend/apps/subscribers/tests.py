@@ -71,8 +71,12 @@ def test_create_pppoe_with_package(client, setup):
     sub = Subscriber.objects.get()
     assert len(sub.password) == 10 and keyring.key_id_of(sub.password_enc) == keyring.active_key(isp.pk).pk
     services.queue_sync.assert_called_with([r.pk])  # the router gets the customer straight away
-    # PPPoE needs a router; hotspot needs a MAC; duplicates are refused
-    assert call(client, "post", "/subscribers", user, pppoe(r, home, username="x1y", router_id=None)).status_code == 400
+    assert sub.router_id is None  # PPPoE logins go on every PPPoE router; the router is recorded when they're seen
+    other = Router.objects.create(isp=isp, name="Second", mode="pppoe", status="online", connection="direct",
+                                  host="10.0.0.9", api_password="x")
+    assert set(services.routers_for(sub)) == {r.pk, other.pk}
+    res = call(client, "post", "/subscribers", user, pppoe(r, home, username="x1y", router_id=str(r.pk)))
+    assert res.status_code == 201 and res.json()["router"] is None  # a router sent for PPPoE is ignored
     assert call(client, "post", "/subscribers", user, {"kind": "hotspot"}).status_code == 400  # a name is required
     taken = call(client, "post", "/subscribers", user, {"kind": "hotspot", "username": "JANE.W"})
     assert taken.status_code == 201 and taken.json()["username"] == "JANE.W1"  # a taken name gets the next number
@@ -118,7 +122,8 @@ def test_list_filters_counts_search_and_query_budget(client, setup):
             Subscriber.objects.filter(pk=s.pk).update(is_disabled=True)
     Subscriber.objects.create(isp=isp, kind="hotspot", mac_address="AA:BB:CC:DD:EE:FF")
     body = call(client, "get", "/subscribers", user).json()
-    assert body["counts"] == {"total": 7, "active": 3, "expiring": 1, "expired": 1, "never": 1, "disabled": 1}
+    assert body["counts"] == {"total": 7, "active": 3, "expiring": 1, "expired": 1, "never": 1, "disabled": 1,
+                                  "today": 0}
     assert call(client, "get", "/subscribers?state=expiring", user).json()["items"][0]["username"] == "u2"
     assert call(client, "get", "/subscribers?q=0712345603", user).json()["items"][0]["username"] == "u3"
     assert call(client, "get", "/subscribers?q=aa-bb-cc-dd-ee-ff", user).json()["total"] == 1
@@ -542,3 +547,19 @@ def test_staff_can_set_exactly_when_service_ends(client, setup):
     too_far = {"expires_at": (timezone.now() + timedelta(days=900)).isoformat()}
     assert call(client, "put", f"/subscribers/{sid}/expiry", user, too_far).status_code == 400
     del sweep
+
+
+@pytest.mark.django_db
+def test_pppoe_expiring_today_filter(client, setup):
+    user, isp, r, home, _ = setup
+    now = timezone.localtime()
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    mk = lambda name, at, kind="pppoe": Subscriber.objects.create(isp=isp, kind=kind, username=name,  # noqa: E731
+                                                                  package=home, expires_at=at)
+    mk("ended.today", start + timedelta(minutes=1))
+    mk("ends.today", start + timedelta(hours=23, minutes=59))
+    mk("tomorrow", start + timedelta(days=1, minutes=1))
+    mk("yesterday", start - timedelta(minutes=1))
+    mk("hotspot.today", start + timedelta(hours=23), kind="hotspot")
+    body = call(client, "get", "/subscribers?kind=pppoe&state=today", user).json()
+    assert {s["username"] for s in body["items"]} == {"ended.today", "ends.today"} and body["counts"]["today"] == 2

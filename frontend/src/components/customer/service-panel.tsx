@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Check, Clock, Gauge, History as HistoryIcon, Home, LifeBuoy, MessageSquare, Phone, ShoppingBag, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
 import { hotspotSignIn, WifiSteps } from "@/components/customer/wifi-steps";
+import { SpeedTestRunner } from "@/components/speed-test-runner";
+import type { SpeedTestOut } from "@/lib/speedtest";
 import { cx } from "@/components/ui";
 import { call, SignedOut } from "@/lib/customer";
 import { bytes, dataSize, duration, kes, localPhone, mbps, span, until } from "@/lib/portal";
@@ -116,7 +118,7 @@ export function ServicePanel({ token, serviceId, initialTab = "home", onSignedOu
       )}
 
       <div key={tab} className="portal-rise">
-        {tab === "home" && <Overview svc={svc} detail={detail} isp={acct.isp} onBuy={() => setTab("buy")} onReport={report} />}
+        {tab === "home" && <Overview svc={svc} detail={detail} isp={acct.isp} token={token} onBuy={() => setTab("buy")} onReport={report} />}
         {tab === "buy" && <Buy svc={svc} detail={detail} token={token} onDone={done} onGuard={guard} />}
         {tab === "vouchers" && <Vouchers svc={svc} token={token} onDone={done} onGuard={guard} />}
         {tab === "history" && <History periods={detail.history} />}
@@ -139,7 +141,7 @@ const STATE_WORDS: Record<State, [string, string]> = {
   never: ["No package yet", "bg-led-off"], disabled: ["Switched off", "bg-led-off"],
 };
 
-function Overview({ svc, detail, isp, onBuy, onReport }: { svc: Service; detail: Detail; isp: Account["isp"]; onBuy: () => void; onReport: (category: string) => void }) {
+function Overview({ svc, detail, isp, token, onBuy, onReport }: { svc: Service; detail: Detail; isp: Account["isp"]; token: string; onBuy: () => void; onReport: (category: string) => void }) {
   const now = useNow();
   const p = svc.package;
   const end = svc.expires_at ? new Date(svc.expires_at).getTime() : null;
@@ -198,6 +200,18 @@ function Overview({ svc, detail, isp, onBuy, onReport }: { svc: Service; detail:
       {detail.health.state !== "no_package" && <HealthCard svc={svc} health={detail.health} isp={isp} onReport={onReport} />}
 
       <Usage svc={svc} detail={detail} />
+
+      {svc.package && (svc.state === "active" || svc.state === "expiring") && (
+        <section className="rounded-2xl border border-line-strong bg-surface px-5 py-5" data-tour="cust-speed">
+          <h2 className="text-sm text-muted">Test my speed</h2>
+          <p className="mt-1 text-sm text-ink-2">On {svc.kind === "pppoe" ? "a device on your home internet" : `${isp.wifi || isp.name}'s Wi-Fi`}, with mobile data off. Takes about 30 seconds.</p>
+          <div className="mt-3">
+            <SpeedTestRunner label="Test my speed"
+              start={() => call<SpeedTestOut>(`/me/services/${svc.id}/speed-test`, { token, body: {} })}
+              submit={(id, m) => call<SpeedTestOut>(`/me/speed-tests/${id}/result`, { token, body: m })} />
+          </div>
+        </section>
+      )}
 
       {svc.kind === "hotspot" && svc.username && (
         <section className="flex items-center gap-3 rounded-2xl border border-line-strong bg-surface px-5 py-4">

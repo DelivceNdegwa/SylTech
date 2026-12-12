@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Plus, Search, Users } from "lucide-react";
 
 import { Pager } from "@/components/pager";
@@ -20,10 +20,13 @@ const addLink = "inline-flex h-10 items-center gap-2 rounded-lg bg-teal px-4 tex
 export default function SubscribersPage() {
   const { isp } = useSession();
   const [kind, setKind] = useState("");
-  const [state, setState] = useState<SubState | "">("");
-  useEffect(() => { // linked from Analytics → Customers ("see who")
-    const s = new URLSearchParams(window.location.search).get("state") as SubState | null;
-    if (s && STATES.includes(s)) setState(s);
+  const [state, setState] = useState<SubState | "today" | "">("");
+  useEffect(() => { // linked from Analytics → Customers ("see who") and the overview's "Expiring today"
+    const u = new URLSearchParams(window.location.search);
+    const s = u.get("state") as SubState | "today" | null;
+    if (s && (STATES as string[]).concat("today").includes(s)) setState(s);
+    const k = u.get("kind");
+    if (k === "pppoe" || k === "hotspot") setKind(k);
   }, []);
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
@@ -67,7 +70,14 @@ export default function SubscribersPage() {
       <div data-tour="filters" className="mb-4 flex flex-wrap gap-2" aria-label="Filter by status">
         <Chip on={state === ""} onClick={() => { setState(""); setPage(1); }} label="Everyone" count={data?.counts.total} />
         {STATES.map((s) => (
-          <Chip key={s} on={state === s} onClick={() => { setState(s); setPage(1); }} label={STATE_LABEL[s]} count={data?.counts[s]} led={STATE_LED[s]} />
+          <Fragment key={s}>
+            <Chip on={state === s} onClick={() => { setState(s); setPage(1); }} label={STATE_LABEL[s]} count={data?.counts[s]} led={STATE_LED[s]} />
+            {s === "expiring" && kind !== "hotspot" && (
+              <span data-tour="sub-today">
+                <Chip on={state === "today"} onClick={() => { setState("today"); setPage(1); }} label="PPPoE expiring today" count={data?.counts.today} led="amber" />
+              </span>
+            )}
+          </Fragment>
         ))}
       </div>
 

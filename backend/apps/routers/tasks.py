@@ -170,6 +170,11 @@ def verify_router(router_id: str) -> str:
             # One paste is all the ISP does: the hotspot is set up from here, once, the first time it's online.
             Router.objects.filter(pk=router.pk).update(hotspot_state="pending")
             setup_hotspot.apply_async((str(router.pk),), countdown=2)
+        if (came_online and not router.pppoe_state
+                and router.mode in (Router.Mode.PPPOE, Router.Mode.BOTH)):
+            # home customers need a PPPoE server: added (or the router's own found) the first time it's online
+            Router.objects.filter(pk=router.pk).update(pppoe_state="pending")
+            setup_pppoe.apply_async((str(router.pk),), countdown=4)
         if came_online and router.package_sync_state == "pending":
             from apps.packages.services import queue_sync
 
@@ -237,6 +242,31 @@ def setup_hotspot(router_id: str) -> str:
         if res.state == "ready":
             verify_router.apply_async((router_id,), countdown=3)  # read the new Wi-Fi state onto the page
         return res.state
+
+
+@shared_task(name="apps.routers.setup_pppoe")
+def setup_pppoe(router_id: str) -> str:
+    """Set up (or find) the PPPoE server home customers connect to (routeros.setup_pppoe), then re-sync packages so
+    their speed profiles hand out its addresses."""
+    with router_lock(router_id) as ok:
+        if not ok:
+            setup_pppoe.apply_async((router_id,), countdown=10)
+            return "busy, retrying"
+        router = Router.objects.filter(pk=router_id).first()
+        if router is None or router.connection == Router.Connection.DEMO:
+            return "skipped"
+        try:
+            res = routeros.setup_pppoe(router)
+        except (routeros.RouterUnreachable, routeros.RouterAuthFailed) as exc:
+            res = routeros.HotspotResult("failed", f"Syltech couldn't reach the router to set up PPPoE ({exc}).")
+        Router.objects.filter(pk=router.pk).update(pppoe_state=res.state, pppoe_note=res.note[:255])
+        services.event(router, "pppoe", res.note[:255])
+    if res.state in ("ready", "existing"):
+        from apps.packages.services import queue_sync
+
+        Router.objects.filter(pk=router_id).update(packages_changed_at=timezone.now())
+        queue_sync([router_id])
+    return res.state
 
 
 @shared_task(name="apps.routers.refresh_health")

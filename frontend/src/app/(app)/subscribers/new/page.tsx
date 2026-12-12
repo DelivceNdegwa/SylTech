@@ -70,7 +70,7 @@ export default function NewSubscriberPage() {
     setErrors({});
     setFormError("");
     setSaving(true);
-    const body: Record<string, unknown> = { kind, username: name, full_name: fullName, phone, location, router_id: routerId || null,
+    const body: Record<string, unknown> = { kind, username: name, full_name: fullName, phone, location, router_id: kind === "hotspot" ? routerId || null : null,
       package_id: packageId || null, same_customer_as: forSub?.id ?? null };
     if (kind === "pppoe") Object.assign(body, { password, mac_address: mac });
     try {
@@ -118,18 +118,15 @@ export default function NewSubscriberPage() {
 
         {kind === "pppoe" && eligibleRouters.length === 0 && (
           <Alert tone="amber">
-            PPPoE customers log in through a router, and none of yours serve PPPoE yet.{" "}
+            None of your routers serve PPPoE yet. You can still add this customer: their login goes on as soon as a PPPoE router is connected.{" "}
             <DetourLink to="/routers/new" label="the new subscriber" draft={draft}>Add a router, then come back</DetourLink>
           </Alert>
         )}
         {kind === "pppoe" ? (
           <>
             <div className="grid gap-5 sm:grid-cols-2">
-              <SelectField label="Router" value={routerId} onChange={(e) => setRouterId(e.target.value)} error={errors.router_id}>
-                <option value="" disabled>Choose the router they connect through</option>
-                {eligibleRouters.map((r) => <option key={r.id} value={r.id}>{r.name}{r.site ? ` · ${r.site}` : ""}</option>)}
-              </SelectField>
               <TextField label="Location" placeholder="Estate, building, house no." value={location} onChange={(e) => setLocation(e.target.value)} error={errors.location} />
+              <p className="self-end pb-2 text-sm text-ink-2">Their login goes on every PPPoE router, so they connect through whichever reaches them. We note which one when they come online.</p>
             </div>
             <div className="grid gap-5 sm:grid-cols-2">
               <TextField label="Password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)}
@@ -161,7 +158,7 @@ export default function NewSubscriberPage() {
         </fieldset>
 
         <div className="flex items-center justify-end gap-3 border-t border-line pt-5">
-          <Button type="submit" loading={saving} disabled={name.length < 3 || (kind === "pppoe" && !routerId)}>Add subscriber</Button>
+          <Button type="submit" loading={saving} disabled={name.length < 3}>Add subscriber</Button>
         </div>
       </form>
     </div>

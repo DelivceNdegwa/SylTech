@@ -67,7 +67,8 @@ def _rows(api, cmd: str, props: str) -> list[dict]:
 def read_live(api) -> dict:
     ppp = [{"name": r.get("name", ""), "mac": str(r.get("caller-id", "")).upper(), "ip": r.get("address", ""),
             "uptime": seconds(r.get("uptime"))}
-           for r in _rows(api, "/ppp/active/print", "name,caller-id,address,uptime")]
+           for r in _rows(api, "/ppp/active/print", "name,caller-id,address,uptime,service")
+           if r.get("service", "pppoe") == "pppoe"]  # not VPN logins (the Syltech tunnel, site links)
     hotspot = [{"user": r.get("user", ""), "mac": str(r.get("mac-address", "")).upper(), "ip": r.get("address", ""),
                 "uptime": seconds(r.get("uptime")), "idle": seconds(r.get("idle-time"))}
                for r in _rows(api, "/ip/hotspot/active/print", "user,mac-address,address,uptime,idle-time")]

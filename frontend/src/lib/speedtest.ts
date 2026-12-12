@@ -1,0 +1,136 @@
+/** The speed test that runs on the device, against Cloudflare's nearest server (what fast.com does with Netflix's):
+ * many parallel downloads, then uploads, measured every second. The burst peak is the best second in the opening
+ * seconds, where a MikroTik burst shows; sustained is the steady speed after the burst has run out. */
+
+export type Plan = { down_kbps: number | null; up_kbps: number | null; burst_down_kbps: number | null; burst_up_kbps: number | null; burst_seconds: number | null };
+export type Measured = {
+  down_kbps: number; up_kbps: number; peak_down_kbps: number; peak_up_kbps: number;
+  latency_ms: number; jitter_ms: number; server: string; down_samples: number[]; up_samples: number[];
+};
+export type Progress = { phase: "latency" | "download" | "upload" | "done"; kbps: number; fraction: number; samples: number[] };
+export type SpeedTestOut = {
+  id: number; target: "customer" | "package"; kind: string; login: string; status: string; router: string;
+  subscriber: { id: string; name: string } | null; package: { id: string; name: string } | null;
+  plan: Plan; down_kbps: number | null; up_kbps: number | null; peak_down_kbps: number | null; peak_up_kbps: number | null;
+  latency_ms: number | null; jitter_ms: number | null; server: string; router_peak_down_kbps: number | null;
+  router_down_kbps: number | null; router_check: string; created_at: string; finished_at: string | null;
+  samples: { down?: number[]; up?: number[]; router_down?: number[] };
+  password?: string; valid_minutes?: number | null;
+};
+
+const CF = "https://speed.cloudflare.com";
+const now = () => performance.now();
+
+async function latency(): Promise<{ ms: number; jitter: number }> {
+  const times: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    const t = now();
+    try { await fetch(`${CF}/__down?bytes=0&r=${Math.random()}`, { cache: "no-store" }); } catch { continue; }
+    times.push(now() - t);
+  }
+  if (!times.length) throw new Error("Couldn't reach the test server. Check that this device is online.");
+  const warm = times.slice(1).length ? times.slice(1) : times; // the first one includes connecting
+  const sorted = [...warm].sort((a, b) => a - b);
+  const jitter = warm.length > 1 ? warm.slice(1).reduce((a, x, i) => a + Math.abs(x - warm[i]), 0) / (warm.length - 1) : 0;
+  return { ms: Math.round(sorted[Math.floor(sorted.length / 2)]), jitter: Math.round(jitter) };
+}
+
+/** Run `worker` on `streams` connections for `seconds`, counting bytes; returns kbps for each whole second. */
+async function measure(seconds: number, streams: number, worker: (count: (n: number) => void, signal: AbortSignal) => Promise<void>,
+  onSecond: (kbps: number, i: number, series: number[]) => void): Promise<number[]> {
+  const ctl = new AbortController();
+  let total = 0;
+  const count = (n: number) => { total += n; };
+  const loops = Array.from({ length: streams }, async () => {
+    while (!ctl.signal.aborted) {
+      try { await worker(count, ctl.signal); } catch { if (!ctl.signal.aborted) await new Promise((r) => setTimeout(r, 200)); }
+    }
+  });
+  const series: number[] = [];
+  let last = 0;
+  for (let i = 0; i < seconds; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const kbps = Math.round(((total - last) * 8) / 1000);
+    last = total;
+    series.push(kbps);
+    onSecond(kbps, i, series);
+  }
+  ctl.abort();
+  await Promise.allSettled(loops);
+  return series;
+}
+
+async function downWorker(count: (n: number) => void, signal: AbortSignal) {
+  const res = await fetch(`${CF}/__down?bytes=50000000&r=${Math.random()}`, { cache: "no-store", signal });
+  const reader = res.body!.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    count(value.byteLength);
+  }
+}
+
+const CHUNK = new Uint8Array(2_000_000);
+function upWorker(count: (n: number) => void, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    let sent = 0;
+    x.upload.onprogress = (e) => { count(e.loaded - sent); sent = e.loaded; };
+    x.onload = () => resolve();
+    x.onerror = () => reject(new Error("upload"));
+    x.onabort = () => resolve();
+    signal.addEventListener("abort", () => x.abort());
+    x.open("POST", `${CF}/__up?r=${Math.random()}`);
+    x.send(CHUNK);
+  });
+}
+
+/** Burst peak (best second in the opening part) and sustained (median of the steady part after the burst). */
+export function split(series: number[], burstSeconds: number | null): { peak: number; sustained: number } {
+  if (!series.length) return { peak: 0, sustained: 0 };
+  const opening = series.slice(0, Math.max(4, (burstSeconds ?? 0) + 3));
+  const steady = series.slice(Math.max(2, (burstSeconds ?? 0) + 1));
+  const s = [...(steady.length >= 3 ? steady : series.slice(1))].sort((a, b) => a - b);
+  return { peak: Math.max(...opening), sustained: s.length ? s[Math.floor(s.length / 2)] : 0 };
+}
+
+export async function runSpeedTest(plan: Plan | null, onProgress: (p: Progress) => void): Promise<Measured> {
+  const burst = plan?.burst_seconds ?? null;
+  const downFor = Math.min(22, Math.max(12, (burst ?? 0) + 10));
+  const upFor = Math.min(16, Math.max(9, (burst ?? 0) + 6));
+  let server = "";
+  fetch(`${CF}/meta`).then((r) => r.json()).then((m: { city?: string; colo?: string }) => {
+    server = [m.city, m.colo && `(${m.colo})`].filter(Boolean).join(" ");
+  }).catch(() => {});
+  onProgress({ phase: "latency", kbps: 0, fraction: 0, samples: [] });
+  const lat = await latency();
+  const down = await measure(downFor, 6, downWorker, (kbps, i, s) => onProgress({ phase: "download", kbps, fraction: (i + 1) / downFor, samples: [...s] }));
+  const up = await measure(upFor, 4, upWorker, (kbps, i, s) => onProgress({ phase: "upload", kbps, fraction: (i + 1) / upFor, samples: [...s] }));
+  onProgress({ phase: "done", kbps: 0, fraction: 1, samples: [] });
+  const d = split(down, burst), u = split(up, burst);
+  if (!d.peak) throw new Error("The download didn't start. Check that this device is online, then try again.");
+  return { down_kbps: d.sustained, up_kbps: u.sustained, peak_down_kbps: d.peak, peak_up_kbps: u.peak,
+    latency_ms: lat.ms, jitter_ms: lat.jitter, server: server.slice(0, 60), down_samples: down, up_samples: up };
+}
+
+export const mbps = (kbps: number | null | undefined) => kbps == null ? "—" : kbps >= 1000 ? `${(kbps / 1000).toFixed(kbps >= 100_000 ? 0 : 1)} Mbps` : `${kbps} kbps`;
+
+/** Plain words on how the result compares with the package. */
+export function verdict(t: { plan: Plan; down_kbps: number | null; peak_down_kbps: number | null }) {
+  const plan = t.plan.down_kbps, got = t.down_kbps ?? 0;
+  const out: { tone: "green" | "amber" | "red"; text: string }[] = [];
+  if (plan) {
+    const r = got / plan;
+    out.push(r > 1.3 ? { tone: "amber", text: `Faster than the package (${mbps(got)} on a ${mbps(plan)} plan): the router may not be limiting this login, or this device isn't on it.` }
+      : r >= 0.85 ? { tone: "green", text: `Getting the package's speed: ${mbps(got)} steady on a ${mbps(plan)} plan.` }
+        : r >= 0.6 ? { tone: "amber", text: `A bit below the package: ${mbps(got)} steady on a ${mbps(plan)} plan.` }
+          : { tone: "red", text: `Well below the package: ${mbps(got)} steady on a ${mbps(plan)} plan. Check the signal, the link to the router, or the router's own internet.` });
+  }
+  const burst = t.plan.burst_down_kbps;
+  if (burst && t.peak_down_kbps != null) {
+    out.push(t.peak_down_kbps >= burst * 0.8
+      ? { tone: "green", text: `Burst works: ${mbps(t.peak_down_kbps)} at the start, for a ${mbps(burst)} burst.` }
+      : { tone: "amber", text: `The burst wasn't reached: ${mbps(t.peak_down_kbps)} at the start, for a ${mbps(burst)} burst. The connection may be the limit, or the burst isn't on the router.` });
+  }
+  return out;
+}

@@ -10,7 +10,7 @@ from apps.routers import routeros
 from apps.routers.models import Router
 from apps.routers.tasks import router_lock
 
-from . import demo, live
+from . import demo, live, speedtest  # noqa: F401  (speedtest: its router tasks register with Celery)
 from .models import CustomerIssue
 from .reader import read_live
 

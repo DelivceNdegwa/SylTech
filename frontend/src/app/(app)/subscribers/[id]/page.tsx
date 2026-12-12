@@ -439,7 +439,7 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
     setErrors({});
     try {
       onChange(await api<SubscriberDetail>(`/subscribers/${s.id}`, { method: "PATCH", body: { full_name: name, phone, location, mac_address: mac, ...(username !== s.username ? { username } : {}),
-        ...(routerId !== (s.router?.id ?? "") ? { router_id: routerId || null } : {}) } }));
+        ...(s.kind === "hotspot" && routerId !== (s.router?.id ?? "") ? { router_id: routerId || null } : {}) } }));
       setEditing(false);
     } catch (e) {
       if (e instanceof ApiError) setErrors({ ...e.fieldErrors(), form: e.message });
@@ -458,11 +458,11 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
         <div className="mt-3 flex flex-col gap-3">
           <TextField label="Name (username)" value={username} spellCheck={false} autoCapitalize="none" onChange={(e) => setUsername(e.target.value.replace(/\s+/g, "."))} error={errors.username}
             hint={username !== s.username ? "Their router login changes too: tell them the new one." : undefined} />
-          <SelectField label="Router" value={routerId} onChange={(e) => setRouterId(e.target.value)} error={errors.router_id}
+          {s.kind === "hotspot" && <SelectField label="Router" value={routerId} onChange={(e) => setRouterId(e.target.value)} error={errors.router_id}
             hint={routerId !== (s.router?.id ?? "") ? "Syltech moves their login to the new router and removes it from the old one." : undefined}>
-            {s.kind === "hotspot" ? <option value="">All my hotspot routers</option> : !routerId && <option value="" disabled>Choose a router</option>}
+            <option value="">All my hotspot routers</option>
             {eligible.map((x) => <option key={x.id} value={x.id}>{x.name}{x.site ? ` · ${x.site}` : ""}</option>)}
-          </SelectField>
+          </SelectField>}
           <TextField label="Full name" value={name} onChange={(e) => setName(e.target.value)} error={errors.full_name} />
           <TextField label="Phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} error={errors.phone} />
           {s.kind === "pppoe" && <TextField label="Location" value={location} onChange={(e) => setLocation(e.target.value)} error={errors.location} />}
@@ -483,7 +483,9 @@ function Details({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
 }
 
 function RouterStatus({ s }: { s: SubscriberDetail }) {
-  const where = s.router?.name ?? (s.kind === "hotspot" ? "All hotspot routers" : "No router");
+  const where = s.kind === "pppoe"
+    ? (s.router ? `Last seen on ${s.router.name}` : "All PPPoE routers · not seen online yet")
+    : s.router?.name ?? "All hotspot routers";
   const { led, text } = s.sync_state === "synced" ? { led: "green" as const, text: "On the router" }
     : s.sync_state === "error" ? { led: "red" as const, text: s.sync_error || "Router problem" }
     : s.sync_state === "pending" ? { led: "amber" as const, text: "Updating the router…" } : { led: "off" as const, text: "–" };

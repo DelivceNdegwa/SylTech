@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { Activity, Banknote, Building2, CreditCard, Gauge, Headset, History, Inbox, Layers, LifeBuoy, LogOut, Menu, MessageSquareText, Network, Newspaper, Package, PanelLeftClose, PanelLeftOpen, Receipt, Router as RouterIcon, Settings, Ticket, TrendingUp, UserCheck, UserCog, Users, X } from "lucide-react";
+import { Activity, Banknote, Building2, CreditCard, Gauge, Headset, History, Inbox, Layers, LifeBuoy, LogOut, Menu, MessageSquareText, Network, Newspaper, Package, PanelLeftClose, RadioTower, Timer, PanelLeftOpen, Receipt, Router as RouterIcon, Settings, Ticket, TrendingUp, UserCheck, UserCog, Users, X } from "lucide-react";
 
 import { Mascot } from "@/components/guide/mascot";
 import { TourProvider, useTour } from "@/components/guide/tour";
@@ -22,6 +22,8 @@ type NavItem = { href: string; label: string; icon: React.ComponentType<{ size?:
 const ISP_NAV: NavItem[] = [
   { href: "/overview", label: "Overview", icon: Gauge, section: "overview" },
   { href: "/routers", label: "Routers", icon: RouterIcon, section: "routers" },
+  { href: "/monitor", label: "Live monitor", icon: RadioTower, section: "availability" },
+  { href: "/speed-test", label: "Speed test", icon: Timer, section: "availability" },
   { href: "/packages", label: "Packages", icon: Package, section: "packages" },
   { href: "/subscribers", label: "Subscribers", icon: Users, section: "subscribers" },
   { href: "/payments", label: "Payments", icon: CreditCard, section: "payments" },

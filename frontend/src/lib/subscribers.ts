@@ -37,7 +37,7 @@ export type SubscriberPage = {
   total: number;
   page: number;
   page_size: number;
-  counts: Record<SubState | "total", number>;
+  counts: Record<SubState | "total" | "today", number>;
 };
 
 export const STATE_LABEL: Record<SubState, string> = {

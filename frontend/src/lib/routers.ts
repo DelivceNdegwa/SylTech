@@ -20,6 +20,8 @@ export type RouterRow = {
   wifi_error?: string;
   hotspot_state?: "" | "pending" | "ready" | "skipped" | "failed";
   hotspot_note?: string;
+  pppoe_state?: "" | "pending" | "ready" | "existing" | "skipped" | "failed";
+  pppoe_note?: string;
   reach_km?: number;
   mode: "hotspot" | "pppoe" | "both";
   status: RouterStatus;

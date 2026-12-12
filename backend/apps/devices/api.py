@@ -4,7 +4,7 @@ Live state comes from Redis (one multi-get for the ISP's routers); issues from P
 The summary is cached for 20 seconds per ISP and filter.
 """
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -230,3 +230,269 @@ def subscriber_live(request, sub_id: UUID):
               "started_at": i.started_at}
              for i in CustomerIssue.objects.filter(subscriber=sub, ended_at__isnull=True).order_by("-id")[:10]]
     return {"online": bool(mine), "sessions": mine[:5], "last_seen_at": sub.last_seen_at, "issues": open_}
+
+
+# ---- Live monitor: every account of one kind, online or not --------------------------------------------------
+
+class MonitorQ(Schema):
+    kind: Literal["pppoe", "hotspot"] = "pppoe"
+    router: UUID | None = None
+    status: Literal["all", "online", "offline", "offline3d", "near", "disabled", "unknown"] = "all"
+    q: str = Field("", max_length=60)
+    page: int = Field(1, ge=1, le=1000)
+    page_size: int = Field(50, ge=10, le=5000)
+
+
+MONITOR_CAP = 20000  # accounts read for one view; far beyond a small ISP
+
+
+def _monitor_rows(isp_id, kind: str, router_id: UUID | None, now):
+    from apps.subscribers.models import Subscriber
+
+    live, fresh, total = _live_rows(isp_id, kind, router_id=router_id)
+    by_sub = {}
+    for r in live:
+        if r["sub"]:
+            by_sub.setdefault(r["sub"], []).append(r)
+    qs = Subscriber.objects.filter(isp_id=isp_id, kind=kind)
+    if router_id:  # accounts seen on this router, and whoever is online there now
+        qs = qs.filter(Q(router_id=router_id) | Q(pk__in=list(by_sub)))
+    subs = (qs.select_related("package__bandwidth")
+            .only("id", "full_name", "username", "mac_address", "phone", "expires_at", "is_disabled", "kind",
+                  "last_seen_at", "package__name", "package__bandwidth__download_kbps",
+                  "package__bandwidth__upload_kbps", "router__name")
+            .order_by("username")[:MONITOR_CAP])
+    stale = now - timedelta(days=3)
+    rows = []
+    for s in subs:
+        sess = by_sub.get(str(s.pk), [])
+        first = sess[0] if sess else {}
+        plan = s.package.bandwidth.download_kbps if s.package_id and s.package.bandwidth_id else None
+        state = s.state(now)
+        online = bool(sess)
+        down_bps = sum(x.get("down_bps") or 0 for x in sess)
+        rows.append({
+            "sub": str(s.pk), "name": s.full_name, "login": s.username or s.mac_address, "phone": s.phone,
+            "ip": first.get("ip", ""), "mac": first.get("mac", "") or s.mac_address,
+            "device": first.get("device") or first.get("maker", ""), "uptime": first.get("uptime"),
+            "router": first.get("router", ""), "router_id": first.get("router_id"),
+            "down_bytes": sum(x.get("down_bytes") or 0 for x in sess),
+            "up_bytes": sum(x.get("up_bytes") or 0 for x in sess),
+            "down_bps": down_bps, "plan_kbps": plan, "package": s.package.name if s.package_id else "",
+            "plan_up_kbps": s.package.bandwidth.upload_kbps if plan else None,
+            "sessions": len(sess), "state": state, "online": online, "expires_at": s.expires_at,
+            "last_seen_at": now if online else s.last_seen_at,
+            "issues": sum(len(x.get("issues") or []) for x in sess),
+            "near": bool(online and plan and down_bps >= plan * 1000 * 0.9),
+            "offline3d": not online and (s.last_seen_at is None or s.last_seen_at < stale),
+        })
+    for r in live:  # on the router but not a Syltech customer (added by hand, or an old account)
+        if not r["sub"]:
+            rows.append({"sub": None, "name": "", "login": r.get("login", ""), "phone": "", "ip": r.get("ip", ""),
+                         "mac": r.get("mac", ""), "device": r.get("device") or r.get("maker", ""),
+                         "uptime": r.get("uptime"), "router": r.get("router", ""), "router_id": r.get("router_id"),
+                         "down_bytes": r.get("down_bytes") or 0, "up_bytes": r.get("up_bytes") or 0,
+                         "down_bps": r.get("down_bps") or 0, "plan_kbps": r.get("plan_kbps"), "package": "",
+                         "plan_up_kbps": None, "sessions": 1, "state": "unknown", "online": True,
+                         "expires_at": None, "last_seen_at": now, "issues": len(r.get("issues") or []),
+                         "near": False, "offline3d": False})
+    return rows, fresh, total
+
+
+def _monitor_filter(rows, status: str, term: str):
+    pick = {"online": lambda r: r["online"], "offline": lambda r: not r["online"],
+            "offline3d": lambda r: r["offline3d"], "near": lambda r: r["near"],
+            "disabled": lambda r: r["state"] in ("disabled", "expired"), "unknown": lambda r: r["sub"] is None}
+    if status in pick:
+        rows = [r for r in rows if pick[status](r)]
+    term = term.strip().lower()
+    if term:
+        rows = [r for r in rows if term in " ".join(str(r.get(k) or "") for k in
+                                                     ("name", "login", "phone", "mac", "ip", "package")).lower()]
+    return rows
+
+
+@router.get("/monitor")
+def monitor(request, q: Query[MonitorQ]):
+    """The Live monitor: every PPPoE (or hotspot) account with its live session if it has one, online first."""
+    ctx = get_tenant(request)
+    now = timezone.now()
+    rows, fresh, total = _monitor_rows(ctx.isp.pk, q.kind, q.router, now)
+    online = [r for r in rows if r["online"]]
+    summary = {
+        "accounts": sum(1 for r in rows if r["sub"]), "online": len(online),
+        "offline": sum(1 for r in rows if not r["online"]), "offline3d": sum(1 for r in rows if r["offline3d"]),
+        "near": sum(1 for r in rows if r["near"]), "unknown": sum(1 for r in rows if r["sub"] is None),
+        "disabled": sum(1 for r in rows if r["state"] in ("disabled", "expired")),
+        "down_bps": sum(r["down_bps"] for r in online),
+        "traffic_bytes": sum(r["down_bytes"] + r["up_bytes"] for r in online),
+        "sessions": sum(r["sessions"] for r in online),
+    }
+    routers = list(Router.objects.filter(isp_id=ctx.isp.pk, enabled=True, mode__in=[q.kind, Router.Mode.BOTH])
+                   .order_by("name").values("id", "name", "status", "site")[:100])
+    rows = _monitor_filter(rows, q.status, q.q)
+    rows.sort(key=lambda r: (not r["online"], -(r["down_bps"] or 0), (r["name"] or r["login"]).lower()))
+    start = (q.page - 1) * q.page_size
+    return {"summary": summary, "routers": routers, "watched": fresh, "router_count": total,
+            "items": rows[start:start + q.page_size], "total": len(rows), "page": q.page, "page_size": q.page_size}
+
+
+class DisconnectIn(Schema):
+    router_id: UUID
+    kind: Literal["pppoe", "hotspot"]
+    login: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/monitor/disconnect")
+def disconnect(request, data: DisconnectIn):
+    """Cut one live session. The device usually reconnects straight away; this clears a stuck session."""
+    from apps.audit import services as audit
+
+    from . import speedtest
+
+    ctx = get_tenant(request, roles=("owner", "admin", "technician", "support"))
+    r = Router.objects.filter(isp=ctx.isp, pk=data.router_id).first()
+    if r is None:
+        raise NotFound("No such router.")
+    speedtest.disconnect.delay(str(r.pk), data.kind, data.login)
+    audit.record("router.session_cut", request=request, isp=ctx.isp, target=r, payload={"login": data.login})
+    return {"ok": True}
+
+
+# ---- Speed tests (staff) ------------------------------------------------------------------------------------
+
+class SpeedStartIn(Schema):
+    target: Literal["customer", "package", "profile"]
+    subscriber_id: UUID | None = None
+    package_id: UUID | None = None
+    bandwidth_id: UUID | None = None
+    kind: Literal["pppoe", "hotspot"] | None = None  # for a speed profile used by both kinds of package
+
+
+class SpeedResultIn(Schema):
+    down_kbps: int = Field(ge=0, le=10_000_000)
+    up_kbps: int = Field(ge=0, le=10_000_000)
+    peak_down_kbps: int = Field(ge=0, le=10_000_000)
+    peak_up_kbps: int = Field(ge=0, le=10_000_000)
+    latency_ms: int = Field(ge=0, le=60_000)
+    jitter_ms: int = Field(ge=0, le=60_000)
+    server: str = Field("", max_length=60)
+    down_samples: list[int] = Field(default_factory=list, max_length=120)
+    up_samples: list[int] = Field(default_factory=list, max_length=120)
+
+
+def _speed_qs(isp):
+    from .models import SpeedTest
+
+    return SpeedTest.objects.filter(isp=isp).select_related("subscriber", "package", "router")
+
+
+@router.post("/speed-tests")
+def speed_start(request, data: SpeedStartIn):
+    """Start a test. A customer's own login is watched on the router straight away; a package (or speed profile)
+    gets a test login to sign in with first."""
+    from apps.core.errors import ApiError
+    from apps.core.ratelimit import check_rate_limit
+    from apps.packages.models import Package
+    from apps.subscribers.models import Subscriber
+
+    from . import speedtest
+    from .models import SpeedTest
+
+    ctx = get_tenant(request, roles=("owner", "admin", "technician", "support"))
+    check_rate_limit("speedtest", str(ctx.isp.pk), limit=30, window_seconds=600)
+    t = SpeedTest(isp=ctx.isp, started_by=request.auth, source=SpeedTest.Source.STAFF)
+    password = ""
+    if data.target == "customer":
+        sub = (Subscriber.objects.filter(isp=ctx.isp, pk=data.subscriber_id)
+               .select_related("package__bandwidth").first())
+        if sub is None:
+            raise NotFound("No such customer.")
+        if not sub.username and not sub.mac_address:
+            raise ApiError("This customer has no login on the router yet.", code="no_login")
+        t.target, t.subscriber, t.kind = SpeedTest.Target.CUSTOMER, sub, sub.kind
+        t.login, t.router_id, t.package = sub.login_name, sub.router_id, sub.package
+        speedtest.plan_of(t, sub.package)
+    else:
+        pkgs = Package.objects.filter(isp=ctx.isp).select_related("bandwidth")
+        if data.target == "package":
+            pkg = pkgs.filter(pk=data.package_id).first()
+        else:
+            pkgs = pkgs.filter(bandwidth_id=data.bandwidth_id, is_active=True)
+            if data.kind:
+                pkgs = pkgs.filter(kind=data.kind)
+            pkg = pkgs.order_by("kind", "price").first()
+            if pkg is None and data.bandwidth_id:
+                raise ApiError("No package uses this speed profile yet, so there's nothing on the routers to test. "
+                               "Add a package with it first.", code="no_package")
+        if pkg is None:
+            raise NotFound("No such package.")
+        t.target, t.package, t.kind = SpeedTest.Target.PACKAGE, pkg, pkg.kind
+        t.login, password = speedtest.new_test_login()
+        if pkg.kind == "hotspot":
+            password = t.login  # signs in like any hotspot customer: name = password
+        speedtest.plan_of(t, pkg)
+    t.save()
+    if t.target == SpeedTest.Target.CUSTOMER:
+        speedtest.watch.delay(t.pk)
+    else:
+        t.status = "ready"
+        t.save(update_fields=["status"])
+        speedtest.add_test_login.delay(t.pk, password)
+    return {**speedtest.out(t), "password": password,
+            "valid_minutes": speedtest.TEST_LOGIN_MINUTES if password else None}
+
+
+@router.post("/speed-tests/{test_id}/run")
+def speed_run(request, test_id: int):
+    """A package tester has signed in with the test login: watch it on the router while the browser tests."""
+    from . import speedtest
+
+    ctx = get_tenant(request, roles=("owner", "admin", "technician", "support"))
+    t = _speed_qs(ctx.isp).filter(pk=test_id).first()
+    if t is None:
+        raise NotFound("No such test.")
+    t.status, t.router_note = "running", ""
+    t.save(update_fields=["status", "router_note"])
+    speedtest.watch.delay(t.pk)
+    return speedtest.out(t)
+
+
+@router.post("/speed-tests/{test_id}/result")
+def speed_result(request, test_id: int, data: SpeedResultIn):
+    from . import speedtest
+
+    ctx = get_tenant(request, roles=("owner", "admin", "technician", "support"))
+    t = _speed_qs(ctx.isp).filter(pk=test_id).first()
+    if t is None:
+        raise NotFound("No such test.")
+    return speedtest.out(speedtest.finish(t, data))
+
+
+class SpeedListQ(Schema):
+    subscriber: UUID | None = None
+    package: UUID | None = None
+
+
+@router.get("/speed-tests")
+def speed_list(request, q: Query[SpeedListQ]):
+    from . import speedtest
+
+    ctx = get_tenant(request)
+    qs = _speed_qs(ctx.isp).exclude(status="ready")
+    if q.subscriber:
+        qs = qs.filter(subscriber_id=q.subscriber)
+    if q.package:
+        qs = qs.filter(package_id=q.package)
+    return {"items": [speedtest.out(t) for t in qs.order_by("-created_at")[:50]]}
+
+
+@router.get("/speed-tests/{test_id}")
+def speed_get(request, test_id: int):
+    from . import speedtest
+
+    ctx = get_tenant(request)
+    t = _speed_qs(ctx.isp).filter(pk=test_id).first()
+    if t is None:
+        raise NotFound("No such test.")
+    return speedtest.out(t)

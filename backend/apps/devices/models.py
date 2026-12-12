@@ -48,3 +48,59 @@ class CustomerIssue(models.Model):
 
     def __str__(self) -> str:
         return f"{self.subscriber_id} {self.kind}"
+
+
+class SpeedTest(models.Model):
+    """One speed test, run in a browser against Cloudflare's nearest server (like fast.com) while Syltech watches
+    the customer's speed queue on the router. The burst peak is the best second in the opening seconds (the
+    package's burst), sustained is the steady speed after it (the plan)."""
+
+    class Target(models.TextChoices):
+        CUSTOMER = "customer", "Customer"
+        PACKAGE = "package", "Package"
+
+    class Source(models.TextChoices):
+        STAFF = "staff", "Staff"
+        CUSTOMER = "customer", "Customer"
+
+    isp = models.ForeignKey("tenancy.ISP", on_delete=models.CASCADE, related_name="speed_tests")
+    target = models.CharField(max_length=10, choices=Target.choices)
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.STAFF)
+    subscriber = models.ForeignKey("subscribers.Subscriber", null=True, blank=True, on_delete=models.CASCADE,
+                                   related_name="speed_tests")
+    package = models.ForeignKey("packages.Package", null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="speed_tests")
+    router = models.ForeignKey("routers.Router", null=True, blank=True, on_delete=models.SET_NULL,
+                               related_name="speed_tests")
+    started_by = models.ForeignKey("accounts.User", null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    login = models.CharField(max_length=64, blank=True)  # the router login being tested (a test login for packages)
+    kind = models.CharField(max_length=10, blank=True)  # hotspot | pppoe
+    # what the package promises (kbps), copied so old tests still read right after a package changes
+    plan_down_kbps = models.PositiveIntegerField(null=True, blank=True)
+    plan_up_kbps = models.PositiveIntegerField(null=True, blank=True)
+    burst_down_kbps = models.PositiveIntegerField(null=True, blank=True)
+    burst_up_kbps = models.PositiveIntegerField(null=True, blank=True)
+    burst_seconds = models.PositiveIntegerField(null=True, blank=True)
+    # measured on the device
+    down_kbps = models.PositiveIntegerField(null=True, blank=True)  # sustained
+    up_kbps = models.PositiveIntegerField(null=True, blank=True)
+    peak_down_kbps = models.PositiveIntegerField(null=True, blank=True)  # burst peak
+    peak_up_kbps = models.PositiveIntegerField(null=True, blank=True)
+    latency_ms = models.PositiveIntegerField(null=True, blank=True)
+    jitter_ms = models.PositiveIntegerField(null=True, blank=True)
+    server = models.CharField(max_length=60, blank=True)  # Cloudflare location, e.g. "Nairobi (NBO)"
+    # seen on the router's queue for this login during the test
+    router_peak_down_kbps = models.PositiveIntegerField(null=True, blank=True)
+    router_down_kbps = models.PositiveIntegerField(null=True, blank=True)
+    router_note = models.CharField(max_length=255, blank=True)
+    samples = models.JSONField(default=dict, blank=True)  # per-second speeds: {"down": [...], "up": [...]}
+    status = models.CharField(max_length=10, default="running")  # running | done | failed
+    created_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["isp", "-created_at"]), models.Index(fields=["subscriber", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"Speed test {self.pk} ({self.login})"

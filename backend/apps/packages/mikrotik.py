@@ -68,12 +68,17 @@ def sync(router, packages: list[Package], managed: dict, api=None) -> list[str]:
             continue
         except OSError as exc:
             raise routeros.RouterUnreachable(str(exc) or type(exc).__name__) from exc
+        # PPPoE profiles hand out the addresses of the router's PPPoE server (its default profile), unless the
+        # package names its own pool, so home customers always get a working address
+        ppp = routeros.ppp_defaults(api) if kind == Package.Kind.PPPOE and wanted else {}
         ours = {pid: rows[name] for pid, name in mine.items() if name in rows}
         for pid in [p for p in mine if p not in ours]:
             del mine[pid]  # someone removed it on the router; re-added below if still wanted
         theirs = set(rows) - {r.get("name") for r in ours.values()}
         for pkg in wanted:
             pid, attrs = str(pkg.id), profile_attrs(pkg)
+            if ppp:
+                attrs = {**{k: v for k, v in ppp.items() if k != "remote-address" or not pkg.address_pool}, **attrs}
             row = ours.pop(pid, None)
             if row is None or (row.get("name") != pkg.name and pkg.name in theirs):
                 if pkg.name in theirs:
