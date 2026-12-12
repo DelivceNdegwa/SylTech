@@ -110,6 +110,20 @@
       changed_when: "'created' in admin.stdout"
       no_log: true
 
+    - name: Backup script
+      ansible.builtin.copy:
+        src: "{{ repo_root }}/infra/backup/server-backup.sh"
+        dest: "{{ app_dir }}/backup.sh"
+        mode: "0755"
+
+    - name: Database backup every 6 hours (kept 7 days; pulled to the owner's computer by pull-backups.sh)
+      ansible.builtin.cron:
+        name: syltech-db-backup
+        minute: "17"
+        hour: "*/6"
+        job: "{{ app_dir }}/backup.sh >> {{ app_dir }}/backups.log 2>&1"
+        user: ubuntu
+
     - name: Remove old images
       ansible.builtin.command: docker image prune -af --filter "until=72h"
       changed_when: false

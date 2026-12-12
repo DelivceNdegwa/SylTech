@@ -24,7 +24,7 @@ variable "region" {
 variable "instance_id" {
   type        = string
   description = "The existing Syltech instance."
-  default     = "i-0cbec3882507b5226"
+  default     = "i-06066b3931edef6c8"
 }
 
 data "aws_instance" "syltech" {

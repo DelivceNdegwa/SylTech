@@ -1,7 +1,7 @@
 # Deploying Syltech
 
-One server on AWS (us-east-1), the "Syltech" instance: c7i-flex.large (2 vCPU, 4 GB), Ubuntu 26.04,
-30 GB disk, Elastic IP **50.16.18.94**, reachable at **https://50-16-18-94.sslip.io** until a real domain is set.
+One server on AWS (us-east-1, account rebuilt 2026-12-12 after the first one expired), the "Syltech" instance: c7i-flex.large (2 vCPU, 4 GB), Ubuntu 26.04,
+30 GB disk, Elastic IP **54.235.246.94**, reachable at **https://54-235-246-94.sslip.io** until a real domain is set.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -24,7 +24,7 @@ cd infra/ansible
 ANSIBLE_PRIVATE_KEY_FILE=~/.ssh/ansible ansible-playbook setup.yml
 ANSIBLE_PRIVATE_KEY_FILE=~/.ssh/ansible ansible-playbook deploy.yml \
   -e image_tag=<sha> -e ghcr_user=<github user> -e ghcr_token=<token with read:packages>
-ssh -i ~/.ssh/ansible ubuntu@50.16.18.94                 # then: cd /opt/syltech && docker compose -f docker-compose.prod.yml ps
+ssh -i ~/.ssh/ansible ubuntu@54.235.246.94                 # then: cd /opt/syltech && docker compose -f docker-compose.prod.yml ps
 ```
 
 ## Secrets
@@ -36,10 +36,22 @@ manager): without it, stored payment and SMS keys can't be decrypted. The first 
 
 GitHub secret `DEPLOY_SSH_KEY` is a key that can only log in as `ubuntu` on this server (`~/.ssh/syltech_deploy`).
 
-## Backups (to do before real customers)
+## Backups
 
-Nightly `pg_dump` of the database to S3 (or another region), kept 14 days, plus a copy of `.env`; test a restore
-once. Add a CloudWatch alarm on the instance status check.
+- **On the server:** `infra/backup/server-backup.sh` dumps the database every 6 hours (cron, set up by the deploy)
+  into `/opt/syltech/backups`, and keeps 7 days.
+- **On the owner's computer:** `infra/backup/install-pull.sh <server ip>` installs a systemd user timer. It runs
+  hourly while the computer is on, and catches up after it was off.
+  - It copies new dumps, and the server's `.env` (a dated copy whenever it changes), into `~/Backups/syltech`.
+  - `.env` holds the encryption key, so keep that folder private.
+- **Restore on a fresh server**, after the first deploy:
+  1. Put the saved `.env` back in `/opt/syltech` before the first deploy, so the keys match.
+  2. Then run:
+     ```sh
+     docker compose -f docker-compose.prod.yml exec -T postgres pg_restore -U syltech -d syltech --clean --if-exists < syltech-<stamp>.dump
+     ```
+- **Still to do:** a copy off this computer (S3 or another region), and a CloudWatch alarm on the instance status
+  check.
 
 ## Instance changes done once with the AWS CLI
 
