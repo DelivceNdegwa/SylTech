@@ -32,7 +32,9 @@ ssh -i ~/.ssh/ansible ubuntu@54.235.246.94                 # then: cd /opt/sylte
 `/opt/syltech/.env` on the server is created on the first deploy and never overwritten. It holds the database
 password, Django/JWT keys, the WireGuard key and the **field encryption key**. Copy it somewhere safe (a password
 manager): without it, stored payment and SMS keys can't be decrypted. The first platform admin's password is in
-`/home/ubuntu/syltech-admin.txt` (change it after signing in, then delete the file).
+`/home/ubuntu/syltech-admin.txt`, and the hidden root account's (`superuser@syltech.co.ke`: a superuser nobody can delete,
+switch off or demote, never listed in the console) in `/home/ubuntu/syltech-superuser.txt`. Change both after signing
+in, then delete the files.
 
 GitHub secret `DEPLOY_SSH_KEY` is a key that can only log in as `ubuntu` on this server (`~/.ssh/syltech_deploy`).
 

@@ -91,21 +91,31 @@
       when: copied.results | selectattr('item', 'equalto', 'infra/caddy/Caddyfile.prod') | selectattr('changed') | list | length > 0
       changed_when: true
 
-    - name: First platform admin (only if there are no platform admins yet)
+    # Two accounts, each made once (passwords in /home/ubuntu/syltech-*.txt; change them, then delete the files):
+    # admin@ is a super admin in the platform console; superuser@ is the hidden root account (settings.ROOT_ACCOUNTS):
+    # a superuser never listed in the console that nobody can delete, switch off or demote.
+    - name: Platform admin and root account (first deploy only)
       ansible.builtin.shell: |
         cd {{ app_dir }}
-        PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
-        OUT=$(docker compose -f docker-compose.prod.yml exec -T -e PASS="$PASS" api python manage.py shell -c "
+        for who in admin superuser; do
+          PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
+          OUT=$(docker compose -f docker-compose.prod.yml exec -T -e PASS="$PASS" -e WHO="$who" api python manage.py shell -c "
         import os
         from apps.accounts.models import User
-        if not User.objects.filter(is_platform_admin=True).exists():
-            User.objects.create_superuser(email='admin@syltech.co.ke', password=os.environ['PASS'], full_name='Syltech Admin')
+        email = os.environ['WHO'] + '@syltech.co.ke'
+        if not User.objects.filter(email=email).exists():
+            if os.environ['WHO'] == 'superuser':
+                User.objects.create_superuser(email=email, password=os.environ['PASS'], full_name='Syltech root')
+            else:
+                User.objects.create_user(email=email, password=os.environ['PASS'], full_name='Syltech Admin',
+                                         is_platform_admin=True, platform_role='super_admin')
             print('created')
         ")
-        if echo "$OUT" | grep -q created; then
-          umask 077; printf 'email=admin@syltech.co.ke\npassword=%s\n' "$PASS" > /home/ubuntu/syltech-admin.txt
-          echo created
-        fi
+          if echo "$OUT" | grep -q created; then
+            umask 077; printf 'email=%s@syltech.co.ke\npassword=%s\n' "$who" "$PASS" > /home/ubuntu/syltech-$who.txt
+            echo "created $who"
+          fi
+        done
       register: admin
       changed_when: "'created' in admin.stdout"
       no_log: true

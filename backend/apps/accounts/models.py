@@ -53,3 +53,31 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self) -> str:
         return self.email
+
+    @property
+    def is_root(self) -> bool:
+        """Syltech's root account (settings.ROOT_ACCOUNTS): a hidden superuser that nobody can delete, switch off or
+        demote. Only the account itself changes its password (or resets it by email, from its own mailbox)."""
+        from django.conf import settings
+
+        return self.email.lower() in settings.ROOT_ACCOUNTS
+
+
+
+# The root account, wherever the change comes from (Django admin, a shell, a bulk delete): never deleted, and always an
+# active superuser. Queryset .update() skips signals; nothing in Syltech updates users' access that way.
+from django.db.models.signals import pre_delete, pre_save  # noqa: E402
+from django.dispatch import receiver  # noqa: E402
+
+
+@receiver(pre_delete, sender=User)
+def _keep_root(sender, instance: User, **kwargs):
+    if instance.is_root:
+        raise PermissionError("The root account can't be deleted.")
+
+
+@receiver(pre_save, sender=User)
+def _root_stays_root(sender, instance: User, **kwargs):
+    if instance.is_root and instance.pk and User.objects.filter(pk=instance.pk).exists():
+        if not (instance.is_active and instance.is_superuser and instance.is_platform_admin):
+            raise PermissionError("The root account stays an active superuser.")

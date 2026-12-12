@@ -123,6 +123,10 @@ CACHES = {
 
 # --- Auth -----------------------------------------------------------------
 AUTH_USER_MODEL = "accounts.User"
+# Syltech's root account(s): hidden superusers (never listed in the platform console) that nobody can delete, switch
+# off, demote or reset (apps/accounts/admin.py, User.delete, the queryset guard below).
+ROOT_ACCOUNTS = frozenset(e.strip().lower() for e in os.environ.get(
+    "ROOT_ACCOUNTS", "superuser@syltech.co.ke").split(",") if e.strip())
 PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.Argon2PasswordHasher",
     "django.contrib.auth.hashers.PBKDF2PasswordHasher",
