@@ -15,6 +15,7 @@ if ! $SSH "ubuntu@$HOST" true 2>/dev/null; then
   echo "Server $HOST not reachable (offline here, or the server is down): will try again next run."
   exit 0
 fi
+$SSH "ubuntu@$HOST" "mkdir -p /opt/syltech/backups"
 rsync -a --ignore-existing --exclude '.*' -e "$SSH" "ubuntu@$HOST:/opt/syltech/backups/" "$DEST/db/"
 # .env: keep a dated copy whenever it changes
 NEW="$DEST/env/.env.latest.new"
