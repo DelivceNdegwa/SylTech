@@ -67,8 +67,15 @@ class Command(BaseCommand):
         parser.add_argument("--sample-data", metavar="WORKSPACE",
                             help="Add tagged sample customers, sales and outage history to an existing ISP.")
         parser.add_argument("--remove-sample-data", metavar="WORKSPACE", help="Remove that sample data again.")
+        parser.add_argument("--staging", metavar="NAME", help=(
+            "On a staging server (no DEBUG): create or refresh ONE test ISP for demos, with routers that need no "
+            "device, packages, customers and history. M-Pesa and SMS are left for the owner to set up. Prints "
+            "the sign-ins as JSON (redirect it to a private file)."))
 
     def handle(self, *args, remove=False, **opts):
+        if opts.get("staging"):
+            self._staging(opts["staging"])
+            return
         if not demo.enabled():
             raise CommandError("Demo providers exist only in development (DJANGO_DEBUG=1).")
         if opts.get("sample_data") or opts.get("remove_sample_data"):
@@ -99,6 +106,18 @@ class Command(BaseCommand):
         self.stdout.write("Try it: /dev/hotspot (join a provider's Wi-Fi) and /dev/phone (answer M-Pesa prompts).")
 
     # -------------------------------------------------------------------------------------------
+
+    def _staging(self, name):
+        """One demo ISP on staging. Its workspace ID starts with "demo-" (so `--remove` would clear it on a
+        development machine), but with DEBUG off it is an ordinary ISP: payments and SMS are real."""
+        from django.conf import settings as dj
+
+        if dj.DEBUG:
+            raise CommandError("--staging is for a staging server; in development use plain seed_demo.")
+        sites = [("Roysambu", -1.2182, 36.8876, 3.0, "RB4011"), ("Kasarani", -1.2215, 36.8986, 3.0, "hAP ac²"),
+                 ("Githurai 45", -1.2050, 36.9150, 2.5, "hAP ax²")]
+        out = self._provider(name, sites, "standard", True, staging=True)
+        self.stdout.write(json.dumps(out, indent=2))
 
     def _remove(self):
         from apps.accounts.models import User
@@ -360,7 +379,7 @@ class Command(BaseCommand):
             AuditLog.objects.filter(isp=isp).delete()
             isp.delete()
 
-    def _provider(self, name, sites, tier, homes):
+    def _provider(self, name, sites, tier, homes, staging=False):
         from apps.accounts.models import User
         from apps.packages.models import Bandwidth, Package
         from apps.payments import services as payments
@@ -424,14 +443,42 @@ class Command(BaseCommand):
                 r.save()
                 self._history(r, rng=random.Random(f"{slug}-{i}"), flaky=(i == len(sites) - 1))
 
-        # simulated M-Pesa: the keys are placeholders; prompts never leave this machine (apps.core.demo)
-        payments.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
-                             secrets={k: "demo-not-a-real-key" for k in ("consumer_key", "consumer_secret", "passkey")})
+        if not staging:
+            # simulated M-Pesa: the keys are placeholders; prompts never leave this machine (apps.core.demo)
+            payments.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
+                                 secrets={k: "demo-not-a-real-key" for k in ("consumer_key", "consumer_secret",
+                                                                              "passkey")})
 
         self._customers(isp, rng=random.Random(slug))
-        self._sms(isp)
+        if not staging:
+            self._sms(isp)
+        showcase = self._showcase(isp)
         first = made[next(iter(made))]
         batch = subscribers.create_batch(isp=isp, package=first, count=10, name="Demo cards")
         codes = list(Voucher.objects.filter(batch=batch).values_list("code", flat=True))
         return {"workspace": slug, "dashboard_email": email, "dashboard_password": password,
-                "vouchers": {first.name: codes}}
+                "vouchers": {first.name: codes}, "customers": showcase}
+
+    def _showcase(self, isp):
+        """Two named customers to sign in as in a demo: a home (PPPoE) customer with a password, and a Wi-Fi
+        customer whose name is also their password. Both have a package running."""
+        from apps.packages.models import Package
+        from apps.subscribers import services as subscribers
+        from apps.subscribers.models import Subscriber
+
+        made = []
+        home = Package.objects.filter(isp=isp, kind="pppoe").order_by("price").first()
+        if home is not None:
+            pw = secrets.token_urlsafe(8)
+            s = Subscriber(isp=isp, kind="pppoe", username="jane.home", full_name="Jane Wanjiru",
+                           phone="254711000001", location="Roysambu, Lumumba Drive")
+            subscribers.save(s, password=pw, creating=True)
+            subscribers.assign_package(s, home)
+            made.append({"kind": "pppoe", "username": s.username, "password": pw, "package": home.name})
+        wifi = Package.objects.filter(isp=isp, kind="hotspot", validity_unit="days").order_by("price").first()
+        if wifi is not None:
+            s = Subscriber(isp=isp, kind="hotspot", username="brian", full_name="Brian Otieno", phone="254711000002")
+            subscribers.save(s, creating=True)
+            subscribers.assign_package(s, wifi)
+            made.append({"kind": "hotspot", "username": s.username, "password": s.username, "package": wifi.name})
+        return made
