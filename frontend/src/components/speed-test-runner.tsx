@@ -11,9 +11,9 @@ const PHASE = { latency: "Checking the delay…", download: "Downloading…", up
 
 /** Runs the test on this device and shows the result against the package (burst and steady speed). `start` makes
  * the test on the server (so the router starts watching), `submit` saves what the device measured. */
-export function SpeedTestRunner({ start, submit, refresh, label = "Start the test", disabled }: {
+export function SpeedTestRunner({ start, submit, refresh, onDone, label = "Start the test", disabled }: {
   start: () => Promise<SpeedTestOut>; submit: (id: number, m: Measured) => Promise<SpeedTestOut>;
-  refresh?: (id: number) => Promise<SpeedTestOut>; label?: string; disabled?: boolean;
+  refresh?: (id: number) => Promise<SpeedTestOut>; onDone?: () => void; label?: string; disabled?: boolean;
 }) {
   const [p, setP] = useState<Progress | null>(null);
   const [result, setResult] = useState<SpeedTestOut | null>(null);
@@ -26,11 +26,13 @@ export function SpeedTestRunner({ start, submit, refresh, label = "Start the tes
       const m = await runSpeedTest(t.plan, setP);
       let done = await submit(t.id, m);
       setResult(done); setP(null);
-      for (let i = 0; refresh && i < 6 && done.router_peak_down_kbps == null && !/wasn't|couldn't|isn't/.test(done.router_check); i++) {
+      onDone?.();
+      for (let i = 0; refresh && i < 8 && /still running/.test(done.router_check); i++) {
         await new Promise((r) => setTimeout(r, 6000)); // the router check finishes a little after the browser
         done = await refresh(t.id);
         setResult(done);
       }
+      onDone?.();
     } catch (e) {
       setP(null);
       setErr(e instanceof ApiError ? e.message : e instanceof Error ? e.message : "The test didn't finish. Try again.");
@@ -59,7 +61,7 @@ function Spark({ values, plan }: { values: number[]; plan?: number | null }) {
   const max = Math.max(...values, plan ?? 0, 1);
   return (
     <div className="relative mt-4 flex h-16 items-end gap-[3px]" role="img" aria-label="Speed each second">
-      {plan ? <span className="absolute inset-x-0 border-t border-dashed border-ink-2/60" style={{ bottom: `${(plan / max) * 100}%` }} /> : null}
+      {plan ? <span className="absolute inset-x-0 border-t-2 border-dashed border-led-amber" style={{ bottom: `${(plan / max) * 100}%` }} /> : null}
       {values.map((v, i) => <span key={i} className="flex-1 rounded-t-[2px] bg-ink/70" style={{ height: `${Math.max(2, (v / max) * 100)}%` }} />)}
     </div>
   );
@@ -89,7 +91,7 @@ export function SpeedResult({ t }: { t: SpeedTestOut }) {
       )}
       <ul className="mt-4 flex flex-col gap-1.5 text-sm">
         {v.map((x) => <li key={x.text}><Led color={x.tone}><span className="text-ink-2">{x.text}</span></Led></li>)}
-        <li><Led color={t.router_peak_down_kbps != null ? "green" : /wasn't|may not/.test(t.router_check) ? "amber" : "off"}>
+        <li><Led color={t.router_peak_down_kbps != null ? "green" : /wasn't|may not|no device/.test(t.router_check) ? "amber" : "off"}>
           <span className={cx("text-ink-2")}>{t.router_check}{t.router ? ` (${t.router})` : ""}</span></Led></li>
       </ul>
     </section>

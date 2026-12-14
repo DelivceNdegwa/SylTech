@@ -82,6 +82,9 @@ def watch(test_id: int) -> str:
     test = SpeedTest.objects.filter(pk=test_id).first()
     if test is None or not test.login:
         return "skipped"
+    if not candidate_routers(test):  # only demo routers (no device behind them), or none online
+        SpeedTest.objects.filter(pk=test_id).update(router_note="no_device")
+        return "no device"
     deadline = time.monotonic() + WATCH_SECONDS
     found = None
     while found is None and time.monotonic() < deadline - 10:  # a package tester may still be signing in
@@ -214,6 +217,9 @@ def router_check(t: SpeedTest) -> str:
     if t.router_note == "not_connected":
         return (f"{t.login} wasn't connected on any router during the test, so the device tested wasn't on this "
                 "connection.")
+    if t.router_note == "no_device":
+        return ("No real router serves this login (only demo routers, or none online), so there was nothing to check "
+                "on a router: the numbers above are this device's own internet.")
     if t.router_note == "no_router":
         return "The package isn't on any online router yet, so the test login couldn't be added."
     if t.router_peak_down_kbps is None:

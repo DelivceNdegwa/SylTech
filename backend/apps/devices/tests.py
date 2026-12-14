@@ -302,3 +302,15 @@ def test_pppoe_customers_are_on_every_pppoe_router_and_remember_where_they_were_
     live.ingest(other, reading())
     jane.refresh_from_db()
     assert jane.router_id == other.pk
+
+
+def test_a_speed_test_on_demo_routers_says_there_is_no_router_to_check(net):
+    from apps.devices import speedtest
+    from apps.devices.models import SpeedTest
+
+    user, isp, r, home, jane = net
+    Router.objects.filter(pk=r.pk).update(connection=Router.Connection.DEMO)
+    t = SpeedTest.objects.create(isp=isp, target="customer", subscriber=jane, kind="pppoe", login="jane", router=r)
+    assert speedtest.watch(t.pk) == "no device"
+    t.refresh_from_db()
+    assert "this device's own internet" in speedtest.router_check(t)

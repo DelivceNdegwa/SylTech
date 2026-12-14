@@ -8,7 +8,7 @@ import { SpeedResult, SpeedTestRunner } from "@/components/speed-test-runner";
 import { Alert, Button, cx, PageHeader, Segmented, SelectField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import type { Bandwidth, PackageList } from "@/lib/packages";
-import { usePoll } from "@/lib/routers";
+import { forget, usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
 import { mbps, type Measured, type SpeedTestOut } from "@/lib/speedtest";
 import { displayName, type SubscriberPage } from "@/lib/subscribers";
@@ -27,7 +27,9 @@ export default function SpeedTestPage() {
   const [busy, setBusy] = useState(false);
   const { data: pkgs } = usePoll(() => api<PackageList>("/packages"), 120_000, [], "packages-all");
   const { data: bws } = usePoll(() => api<Bandwidth[]>("/bandwidths"), 120_000, [], "bandwidths");
-  const { data: history } = usePoll(() => api<{ items: SpeedTestOut[] }>("/analytics/live/speed-tests"), 60_000, [], "speed-tests");
+  const [round, setRound] = useState(0); // bumped when a test finishes, so Recent tests shows it
+  const { data: history } = usePoll(() => api<{ items: SpeedTestOut[] }>("/analytics/live/speed-tests"), 60_000, [round], `speed-tests:${round}`);
+  const tested = () => { forget("speed-tests"); setRound((n) => n + 1); };
 
   useEffect(() => { // from the Live monitor or a customer page: ?customer=<id>
     const id = new URLSearchParams(window.location.search).get("customer");
@@ -65,7 +67,7 @@ export default function SpeedTestPage() {
               <p className="text-sm text-ink-2">Run it on a device on the customer&rsquo;s connection: their Wi-Fi, or behind their PPPoE router. Customers can also test themselves from their account page.</p>
               {customer && <SpeedTestRunner key={customer.id} label={`Test ${customer.name}`}
                 start={() => api<SpeedTestOut>("/analytics/live/speed-tests", { method: "POST", body: { target: "customer", subscriber_id: customer.id } })}
-                submit={submit} refresh={refresh} />}
+                submit={submit} refresh={refresh} onDone={tested} />}
             </>
           )}
 
@@ -118,7 +120,7 @@ export default function SpeedTestPage() {
                     )}
                     <p className="mt-2 text-xs text-muted">The test login is removed after {login.valid_minutes ?? 30} minutes.</p>
                   </div>
-                  <SpeedTestRunner start={() => api<SpeedTestOut>(`/analytics/live/speed-tests/${login.id}/run`, { method: "POST" })} submit={submit} refresh={refresh} />
+                  <SpeedTestRunner start={() => api<SpeedTestOut>(`/analytics/live/speed-tests/${login.id}/run`, { method: "POST" })} submit={submit} refresh={refresh} onDone={tested} />
                 </div>
               )}
             </>

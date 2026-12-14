@@ -99,8 +99,10 @@ export async function runSpeedTest(plan: Plan | null, onProgress: (p: Progress) 
   const downFor = Math.min(22, Math.max(12, (burst ?? 0) + 10));
   const upFor = Math.min(16, Math.max(9, (burst ?? 0) + 6));
   let server = "";
-  fetch(`${CF}/meta`).then((r) => r.json()).then((m: { city?: string; colo?: string }) => {
-    server = [m.city, m.colo && `(${m.colo})`].filter(Boolean).join(" ");
+  fetch(`${CF}/meta`).then((r) => r.json()).then((m: { city?: string; colo?: string | { iata?: string; city?: string } }) => {
+    const code = typeof m.colo === "string" ? m.colo : m.colo?.iata;
+    const city = (typeof m.colo === "object" && m.colo?.city) || m.city;
+    server = [city, code && `(${code})`].filter(Boolean).join(" ");
   }).catch(() => {});
   onProgress({ phase: "latency", kbps: 0, fraction: 0, samples: [] });
   const lat = await latency();
