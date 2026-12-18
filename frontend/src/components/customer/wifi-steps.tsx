@@ -12,7 +12,7 @@ import { cx } from "@/components/ui";
 const HOTSPOT_LOGIN = process.env.NEXT_PUBLIC_HOTSPOT_LOGIN || "http://login.wifi/login";
 
 /** The provider's hotspot sign-in, from inside its Wi-Fi. With a username (it is also the password) the router signs
- * this phone in straight away; without, it opens the Wi-Fi page. */
+ * this device in straight away; without, it opens the Wi-Fi page. */
 export function hotspotSignIn(slug: string, username?: string): string {
   if (slug.startsWith("demo-")) return `/dev/hotspot?join=${encodeURIComponent(slug)}`;
   if (!username) return HOTSPOT_LOGIN;
@@ -28,8 +28,8 @@ export function WifiSteps({ slug, name, wifi, username }: { slug: string; name: 
   const href = hotspotSignIn(slug, username);
   const [done, setDone] = useState(0);  // how many steps they've ticked
   const steps: { title: React.ReactNode; body: string }[] = [
-    { title: "Turn off mobile data", body: "So your phone signs in through the Wi-Fi. Turn it back on once you're online." },
-    { title: <>Find the Wi-Fi called <span className="whitespace-nowrap">&ldquo;{wifi}&rdquo;</span></>, body: "Open your phone's Wi-Fi settings and look for it in the list." },
+    { title: "On a phone, turn off mobile data", body: "So your device signs in through the Wi-Fi. Turn it back on once you're online." },
+    { title: <>Find the Wi-Fi called <span className="whitespace-nowrap">&ldquo;{wifi}&rdquo;</span></>, body: "Open your device's Wi-Fi settings and look for it in the list." },
     { title: "Connect to it", body: "Tap it. There's no password." },
     { title: "Sign in", body: username
       ? `A sign-in page opens by itself (or tap the “Sign in to network” notification). Open Login and type ${username}. The first time, that phone becomes yours.`

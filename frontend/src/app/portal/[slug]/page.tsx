@@ -394,7 +394,7 @@ function Login({ slug, mac, onOnline }: { slug: string; mac: string; onOnline: (
   useEffect(() => setSaved(remembered(slug)), [slug]);
   return (
     <CodeForm title="Sign in with your login" mac={mac} min={3} initial={saved} label="Username" placeholder="K7Q2MX or jane.w" action="Sign in" names
-      body={<>The username your provider gave you, or the code from your payment SMS. Your password is the same, so just this. The first time, this phone becomes yours on this Wi-Fi.</>}
+      body={<>The username your provider gave you, or the code from your payment SMS. Your password is the same, so just this. The first time, this device becomes yours on this Wi-Fi.</>}
       onSubmit={async (username) => onOnline(await call<Status>(`${slug}/login`, { username, mac }))} />
   );
 }
@@ -407,7 +407,7 @@ function Reconnect({ slug, mac, onOnline }: { slug: string; mac: string; onOnlin
   );
 }
 
-/** The last step of the journey, shown live: paid ✓ → connecting this phone → online, then the phone is handed
+/** The last step of the journey, shown live: paid ✓ → connecting this device → online, then the device is handed
  * back to the hotspot (which now knows it) by itself, or with "Start browsing". First-timers learn what happens
  * next time. */
 function Online({ status, via, canContinue, onContinue }: { status: Status; via: Via; canContinue: boolean; onContinue: () => void }) {
@@ -419,7 +419,7 @@ function Online({ status, via, canContinue, onContinue }: { status: Status; via:
     return () => { clearTimeout(a); clearTimeout(b); if (c) clearTimeout(c); };
   }, [canContinue, onContinue]);
   const first = { paid: "Payment received", back: `Welcome back: your ${status.package || "package"} is still running`, login: "Found your package" }[via];
-  const rows: [string, number][] = [[first, 0], ["Connecting this phone to the internet", 1], ["You're online", 2]];
+  const rows: [string, number][] = [[first, 0], ["Connecting this device to the internet", 1], ["You're online", 2]];
   return (
     <section className="rounded-2xl border border-led-green/40 bg-surface px-5 py-7" aria-live="polite">
       <span className={cx("mx-auto flex size-16 items-center justify-center rounded-full text-teal-ink transition-colors duration-500", stage === 2 ? "bg-led-green" : "bg-teal")}>
@@ -450,8 +450,8 @@ function Online({ status, via, canContinue, onContinue }: { status: Status; via:
         </div>
       )}
       <p className="mt-3 rounded-xl bg-page px-3.5 py-2.5 text-xs text-ink-2">
-        <span className="font-medium text-ink">Next time:</span> just join the Wi-Fi. This phone stays online until your package ends.
-        {status.username ? " On another phone, open Login and type the code above." : " When it ends, this page opens again so you can renew."}
+        <span className="font-medium text-ink">Next time:</span> just join the Wi-Fi. This device stays online until your package ends.
+        {status.username ? " On another device, open Login and type the code above." : " When it ends, this page opens again so you can renew."}
       </p>
     </section>
   );
@@ -575,7 +575,7 @@ function Steps({ at }: { at: number }) {
 function NeedsWifi({ name, what }: { name?: string; what: string }) {
   return (
     <p className="rounded-xl bg-surface px-3.5 py-2.5 text-sm text-ink-2">
-      To {what}, first connect this phone to {name ? `${name}’s` : "the provider’s"} Wi-Fi with mobile data off (the steps above), then tap
+      To {what}, first connect this device to {name ? `${name}’s` : "the provider’s"} Wi-Fi (on a phone, with mobile data off) (the steps above), then tap
       {" "}<span className="text-ink">I&rsquo;m connected: sign in</span>. Your package goes to the device you&rsquo;re using on that Wi-Fi.
     </p>
   );

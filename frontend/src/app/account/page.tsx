@@ -115,7 +115,7 @@ export default function MyInternetPage() {
           prefill={from ? remembered(from) : ""} sms={sms} onSignedIn={signedIn} />
         {signedOut.length > 0 && (
           <p className="mt-4 text-center text-sm text-ink-2">
-            Used on this phone before: {signedOut.map((p) => p.name).join(", ")}.
+            Used on this device before: {signedOut.map((p) => p.name).join(", ")}.
           </p>
         )}
         <p className="mt-4 text-center text-sm text-ink-2">

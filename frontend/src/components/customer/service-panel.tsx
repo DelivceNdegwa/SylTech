@@ -155,10 +155,10 @@ function Overview({ svc, detail, isp, token, onBuy, onReport }: { svc: Service; 
   const [word, led] = STATE_WORDS[svc.state];
   return (
     <div className="flex flex-col gap-4">
-      {/* Added by the provider and never signed in on their Wi-Fi: first, how to get this phone on. */}
+      {/* Added by the provider and never signed in on their Wi-Fi: first, how to get this device on. */}
       {svc.kind === "hotspot" && !svc.mac && svc.username && (
         <div>
-          <p className="mb-2 text-sm text-ink-2">Your phone isn&rsquo;t linked to {isp.name}&rsquo;s Wi-Fi yet. Follow these steps once; after that it connects by itself.</p>
+          <p className="mb-2 text-sm text-ink-2">Your device isn&rsquo;t linked to {isp.name}&rsquo;s Wi-Fi yet. Follow these steps once; after that it connects by itself.</p>
           <WifiSteps slug={isp.slug} name={isp.name} wifi={isp.wifi || isp.name} username={svc.username} />
         </div>
       )}
@@ -219,7 +219,7 @@ function Overview({ svc, detail, isp, token, onBuy, onReport }: { svc: Service; 
             <p className="text-sm text-muted">Wi-Fi login (username and password)</p>
             <p className="font-mono text-xl font-medium tracking-[0.2em] text-ink">{svc.username}</p>
           </div>
-          <p className="max-w-[45%] text-right text-xs text-ink-2">Type it under Login on the Wi-Fi page to use another phone.</p>
+          <p className="max-w-[45%] text-right text-xs text-ink-2">Type it under Login on the Wi-Fi page to use another device.</p>
         </section>
       )}
     </div>
@@ -263,7 +263,7 @@ function HealthCard({ svc, health, isp, onReport }: { svc: Service; health: Heal
         <>
         {svc.kind === "hotspot" && svc.username && (health.state === "offline" || health.state === "weak") && (
           <a href={hotspotSignIn(isp.slug, svc.username)} className={cx(primary, "mt-4 flex items-center justify-center gap-2")}>
-            <Wifi size={17} aria-hidden /> Connect this phone
+            <Wifi size={17} aria-hidden /> Connect this device
           </a>
         )}
         {svc.kind === "hotspot" && svc.username && health.state === "offline" && (
@@ -340,7 +340,7 @@ function Usage({ svc, detail }: { svc: Service; detail: Detail }) {
         <p className="mt-3 text-sm text-ink-2">
           {svc.last_seen_at ? `Last online ${span(now - new Date(svc.last_seen_at).getTime())} ago. ` : ""}
           {svc.state === "active" || svc.state === "expiring"
-            ? svc.kind === "hotspot" ? "Join the Wi-Fi and your phone signs in by itself." : "Check your router is on. Still offline? Report it under Support."
+            ? svc.kind === "hotspot" ? "Join the Wi-Fi and your device signs in by itself." : "Check your router is on. Still offline? Report it under Support."
             : "Buy a package to get back online."}
         </p>
       )}

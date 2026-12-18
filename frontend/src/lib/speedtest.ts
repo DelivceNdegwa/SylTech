@@ -51,10 +51,14 @@ async function measure(seconds: number, streams: number, worker: (count: (n: num
   });
   const series: number[] = [];
   let last = 0;
+  let lastAt = now();
   for (let i = 0; i < seconds; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    const kbps = Math.round(((total - last) * 8) / 1000);
+    // by the real time passed: a busy page fires the timer late, and counting that as one second inflates it
+    const t = now();
+    const kbps = Math.round(((total - last) * 8) / Math.max(1, t - lastAt));
     last = total;
+    lastAt = t;
     series.push(kbps);
     onSecond(kbps, i, series);
   }
@@ -76,7 +80,7 @@ async function downWorker(count: (n: number) => void, signal: AbortSignal) {
 /* Upload: progress events over HTTP/2 come in jumps (all at once into the buffer, then nothing), so each chunk is
    counted when the server has it. Chunks start small, so slow lines still give a reading every second, and grow
    on fast lines so request overhead doesn't cap the result. */
-const MAX_CHUNK = 4_000_000;
+const MAX_CHUNK = 1_000_000; // big chunks taken during a burst stall for seconds once the line drops to its plan
 const BUF = new Uint8Array(MAX_CHUNK);
 function upWorker(count: (n: number) => void, signal: AbortSignal, state: { size: number }) {
   return new Promise<void>((resolve, reject) => {
@@ -86,8 +90,8 @@ function upWorker(count: (n: number) => void, signal: AbortSignal, state: { size
     x.onload = () => {
       count(size);
       const took = now() - t;
-      if (took < 400 && state.size < MAX_CHUNK) state.size = Math.min(MAX_CHUNK, state.size * 2);
-      else if (took > 1500 && state.size > 64_000) state.size = Math.max(64_000, Math.floor(state.size / 2));
+      if (took < 300 && state.size < MAX_CHUNK) state.size = Math.min(MAX_CHUNK, state.size * 2);
+      else if (took > 800 && state.size > 64_000) state.size = Math.max(64_000, Math.floor(state.size / 2));
       resolve();
     };
     x.onerror = () => reject(new Error("upload"));
