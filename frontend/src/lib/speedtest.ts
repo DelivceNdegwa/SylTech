@@ -16,6 +16,8 @@ export type SpeedTestOut = {
   latency_ms: number | null; jitter_ms: number | null; server: string; router_peak_down_kbps: number | null;
   router_down_kbps: number | null; router_check: string; created_at: string; finished_at: string | null;
   samples: { down?: number[]; up?: number[]; router_down?: number[] };
+  /** on: is this device on the ISP's network (same internet address as a router)? null = can't tell */
+  network?: { device_ip: string; on: boolean | null } | null;
   password?: string; valid_minutes?: number | null;
 };
 
@@ -71,28 +73,39 @@ async function downWorker(count: (n: number) => void, signal: AbortSignal) {
   }
 }
 
-const CHUNK = new Uint8Array(2_000_000);
-function upWorker(count: (n: number) => void, signal: AbortSignal) {
+/* Upload: progress events over HTTP/2 come in jumps (all at once into the buffer, then nothing), so each chunk is
+   counted when the server has it. Chunks start small, so slow lines still give a reading every second, and grow
+   on fast lines so request overhead doesn't cap the result. */
+const MAX_CHUNK = 4_000_000;
+const BUF = new Uint8Array(MAX_CHUNK);
+function upWorker(count: (n: number) => void, signal: AbortSignal, state: { size: number }) {
   return new Promise<void>((resolve, reject) => {
     const x = new XMLHttpRequest();
-    let sent = 0;
-    x.upload.onprogress = (e) => { count(e.loaded - sent); sent = e.loaded; };
-    x.onload = () => resolve();
+    const size = state.size;
+    const t = now();
+    x.onload = () => {
+      count(size);
+      const took = now() - t;
+      if (took < 400 && state.size < MAX_CHUNK) state.size = Math.min(MAX_CHUNK, state.size * 2);
+      else if (took > 1500 && state.size > 64_000) state.size = Math.max(64_000, Math.floor(state.size / 2));
+      resolve();
+    };
     x.onerror = () => reject(new Error("upload"));
     x.onabort = () => resolve();
     signal.addEventListener("abort", () => x.abort());
     x.open("POST", `${CF}/__up?r=${Math.random()}`);
-    x.send(CHUNK);
+    x.send(BUF.subarray(0, size));
   });
 }
 
-/** Burst peak (best second in the opening part) and sustained (median of the steady part after the burst). */
+/** Burst peak (best second in the opening part) and sustained (average of the steady part after the burst). */
 export function split(series: number[], burstSeconds: number | null): { peak: number; sustained: number } {
   if (!series.length) return { peak: 0, sustained: 0 };
   const opening = series.slice(0, Math.max(4, (burstSeconds ?? 0) + 3));
   const steady = series.slice(Math.max(2, (burstSeconds ?? 0) + 1));
-  const s = [...(steady.length >= 3 ? steady : series.slice(1))].sort((a, b) => a - b);
-  return { peak: Math.max(...opening), sustained: s.length ? s[Math.floor(s.length / 2)] : 0 };
+  const s = steady.length >= 3 ? steady : series.slice(1);
+  // the average over the steady part: uploads arrive in chunks, so single seconds can read 0 on a slow line
+  return { peak: Math.max(...opening), sustained: s.length ? Math.round(s.reduce((a, x) => a + x, 0) / s.length) : 0 };
 }
 
 export async function runSpeedTest(plan: Plan | null, onProgress: (p: Progress) => void): Promise<Measured> {
@@ -109,7 +122,8 @@ export async function runSpeedTest(plan: Plan | null, onProgress: (p: Progress) 
   const lat = await latency();
   const down = await measure(downFor, 6, downWorker, (kbps, i, s) => onProgress({ phase: "download", kbps, fraction: (i + 1) / downFor, samples: [...s], latency_ms: lat.ms }));
   const downDone = split(down, burst).sustained;
-  const up = await measure(upFor, 4, upWorker, (kbps, i, s) => onProgress({ phase: "upload", kbps, fraction: (i + 1) / upFor, samples: [...s], latency_ms: lat.ms, down_kbps: downDone }));
+  const chunk = { size: 256_000 };
+  const up = await measure(upFor, 4, (c, sig) => upWorker(c, sig, chunk), (kbps, i, s) => onProgress({ phase: "upload", kbps, fraction: (i + 1) / upFor, samples: [...s], latency_ms: lat.ms, down_kbps: downDone }));
   onProgress({ phase: "done", kbps: 0, fraction: 1, samples: [] });
   const d = split(down, burst), u = split(up, burst);
   if (!d.peak) throw new Error("The download didn't start. Check that this device is online, then try again.");
@@ -120,9 +134,10 @@ export async function runSpeedTest(plan: Plan | null, onProgress: (p: Progress) 
 export const mbps = (kbps: number | null | undefined) => kbps == null ? "—" : kbps >= 1000 ? `${(kbps / 1000).toFixed(kbps >= 100_000 ? 0 : 1)} Mbps` : `${kbps} kbps`;
 
 /** Plain words on how the result compares with the package. */
-export function verdict(t: { plan: Plan; down_kbps: number | null; peak_down_kbps: number | null }) {
+export function verdict(t: { plan: Plan; down_kbps: number | null; peak_down_kbps: number | null; network?: SpeedTestOut["network"] }) {
   const plan = t.plan.down_kbps, got = t.down_kbps ?? 0;
   const out: { tone: "green" | "amber" | "red"; text: string }[] = [];
+  if (t.network?.on === false) return out; // another connection's internet: nothing to say about the package
   if (plan) {
     const r = got / plan;
     out.push(r > 1.3 ? { tone: "amber", text: `Faster than the package (${mbps(got)} on a ${mbps(plan)} plan): the router may not be limiting this login, or this device isn't on it.` }

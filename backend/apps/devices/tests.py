@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from unittest import mock
 
@@ -247,6 +248,27 @@ def test_speed_test_for_a_customer_and_a_package(client, net):
     assert p["login"].startswith("speedtest-") and p["package"]["name"] == "Home 5M" and len(p["password"]) == 8
     assert add.call_args.args == (p["id"], p["password"]) and p["valid_minutes"] == 30
     assert not Subscriber.objects.filter(username=p["login"]).exists()  # a test login is never a customer
+
+
+def test_speed_test_knows_whether_the_device_is_on_the_isps_network(client, net):
+    from apps.devices.models import SpeedTest
+
+    user, isp, r, home, jane = net
+    Router.objects.filter(pk=r.pk).update(wg_endpoint="102.68.1.20:51820")
+    from conftest import bearer
+
+    kw = {"HTTP_AUTHORIZATION": bearer(user)["Authorization"],
+          "content_type": "application/json", "data": json.dumps({"target": "customer", "subscriber_id": str(jane.pk)})}
+    with mock.patch("apps.devices.speedtest.watch.delay"):
+        on = client.post("/api/v1/analytics/live/speed-tests", HTTP_X_FORWARDED_FOR="102.68.1.20", **kw).json()
+        off = client.post("/api/v1/analytics/live/speed-tests", HTTP_X_FORWARDED_FOR="41.90.5.5", **kw).json()
+        v6 = client.post("/api/v1/analytics/live/speed-tests", HTTP_X_FORWARDED_FOR="2c0f:fe38::1", **kw).json()
+    assert on["network"]["on"] is True and off["network"]["on"] is False and v6["network"]["on"] is None
+    SpeedTest.objects.filter(pk=off["id"]).update(router_peak_down_kbps=5000)
+    body = {"down_kbps": 29000, "up_kbps": 16000, "peak_down_kbps": 30000, "peak_up_kbps": 32000, "latency_ms": 80,
+            "jitter_ms": 3, "server": "", "down_samples": [29000], "up_samples": [16000]}
+    done = call(client, "post", f"/analytics/live/speed-tests/{off['id']}/result", user, body).json()
+    assert done["network"]["on"] is False and "wasn't on your network" in done["router_check"]
 
 
 def test_the_watch_reads_the_logins_queue_and_test_logins_go_on_with_the_packages_profile(net, monkeypatch):

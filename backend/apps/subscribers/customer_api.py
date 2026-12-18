@@ -627,6 +627,7 @@ def speed_test_start(request, sub_id: UUID):
                   kind=sub.kind, login=sub.login_name, router_id=sub.router_id, package=sub.package)
     speedtest.plan_of(t, sub.package)
     t.save()
+    speedtest.network_check(t, request)
     if t.login:
         speedtest.watch.delay(t.pk)
     return speedtest.out(t)

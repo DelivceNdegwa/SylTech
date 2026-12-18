@@ -441,6 +441,7 @@ def speed_start(request, data: SpeedStartIn):
         speedtest.plan_of(t, pkg)
     t.save()
     if t.target == SpeedTest.Target.CUSTOMER:
+        speedtest.network_check(t, request)
         speedtest.watch.delay(t.pk)
     else:
         t.status = "ready"
@@ -461,6 +462,7 @@ def speed_run(request, test_id: int):
         raise NotFound("No such test.")
     t.status, t.router_note = "running", ""
     t.save(update_fields=["status", "router_note"])
+    speedtest.network_check(t, request)
     speedtest.watch.delay(t.pk)
     return speedtest.out(t)
 

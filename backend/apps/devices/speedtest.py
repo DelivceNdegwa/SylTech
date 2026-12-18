@@ -40,6 +40,21 @@ def plan_of(test: SpeedTest, package) -> None:
     test.burst_seconds = bw.burst_seconds or None
 
 
+def network_check(test: SpeedTest, request) -> None:
+    """Is the device being tested on this ISP's network? Its public IP (as it reaches Syltech) should be one of the
+    routers' public IPs (as their tunnels reach Syltech): customers on the Wi-Fi or a PPPoE line share their router's
+    internet address. None when it can't tell (no tunnel addresses known yet, or the device came over IPv6)."""
+    from apps.core.ratelimit import client_ip
+
+    ip = client_ip(request)
+    routers = {e.rpartition(":")[0] for e in Router.objects.filter(isp_id=test.isp_id, enabled=True)
+               .exclude(wg_endpoint="").exclude(connection=Router.Connection.DEMO)
+               .values_list("wg_endpoint", flat=True)[:500]}
+    on = None if not routers or ":" in ip or not ip.replace(".", "").isdigit() else ip in routers
+    test.samples = {**(test.samples or {}), "net": {"device_ip": ip, "on": on}}
+    SpeedTest.objects.filter(pk=test.pk).update(samples=test.samples)
+
+
 def candidate_routers(test: SpeedTest) -> list[Router]:
     qs = Router.objects.filter(isp_id=test.isp_id, enabled=True, status=Router.Status.ONLINE,
                                mode__in=[test.kind, Router.Mode.BOTH]).exclude(connection=Router.Connection.DEMO)
@@ -214,6 +229,9 @@ def finish(test: SpeedTest, data) -> SpeedTest:
 
 def router_check(t: SpeedTest) -> str:
     """One sentence on what the router saw, comparing it with the browser's numbers."""
+    if ((t.samples or {}).get("net") or {}).get("on") is False and t.router_note != "no_device":
+        return ("This device wasn't on your network during the test (its internet came from another connection), so "
+                "the numbers are its own internet, not this package. Connect it to your Wi-Fi or line and test again.")
     if t.router_note == "not_connected":
         return (f"{t.login} wasn't connected on any router during the test, so the device tested wasn't on this "
                 "connection.")
@@ -245,5 +263,6 @@ def out(t: SpeedTest) -> dict:
         "peak_up_kbps": t.peak_up_kbps, "latency_ms": t.latency_ms, "jitter_ms": t.jitter_ms, "server": t.server,
         "router_peak_down_kbps": t.router_peak_down_kbps, "router_down_kbps": t.router_down_kbps,
         "router_check": router_check(t), "samples": t.samples or {}, "created_at": t.created_at,
+        "network": (t.samples or {}).get("net"),
         "finished_at": t.finished_at,
     }

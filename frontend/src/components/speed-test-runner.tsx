@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Gauge } from "lucide-react";
 
 import { Speedometer } from "@/components/speedometer";
@@ -18,12 +18,20 @@ export function SpeedTestRunner({ start, submit, refresh, onDone, label = "Start
   const [result, setResult] = useState<SpeedTestOut | null>(null);
   const [err, setErr] = useState("");
   const [planOf, setPlanOf] = useState<SpeedTestOut["plan"] | null>(null);
+  const [offNet, setOffNet] = useState(false);
+  const answer = useRef<((go: boolean) => void) | null>(null);
 
   async function go() {
     setErr(""); setResult(null);
     try {
       const t = await start();
       setPlanOf(t.plan);
+      if (t.network?.on === false) { // the device's internet doesn't come through the ISP's routers
+        setOffNet(true);
+        const goOn = await new Promise<boolean>((r) => { answer.current = r; });
+        setOffNet(false);
+        if (!goOn) return;
+      }
       const m = await runSpeedTest(t.plan, setP);
       let done = await submit(t.id, m);
       setResult(done); setP(null);
@@ -52,7 +60,17 @@ export function SpeedTestRunner({ start, submit, refresh, onDone, label = "Start
     : x.phase === "upload" ? 0.6 + x.fraction * 0.38 : 1;
   return (
     <div className="flex flex-col gap-4">
-      {!running && !result && (
+      {offNet && (
+        <div className="panel px-5 py-5" role="alertdialog" aria-label="This device isn't on your network">
+          <p className="font-medium text-ink">This device isn&apos;t on your network</p>
+          <p className="mt-1 text-sm text-ink-2">Its internet isn&apos;t coming through your routers (for example, it&apos;s on another Wi-Fi, a cable or mobile data), so the test would measure that connection, not this package. Connect it to your Wi-Fi or line, sign in, then start again.</p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button onClick={() => answer.current?.(false)}>OK, I&apos;ll switch</Button>
+            <Button variant="ghost" onClick={() => answer.current?.(true)}>Test this connection anyway</Button>
+          </div>
+        </div>
+      )}
+      {!running && !result && !offNet && (
         <div className="panel flex flex-col items-center px-5 py-6">
           <Speedometer mbps={0} label="ready" />
           <button type="button" onClick={go} disabled={disabled}
@@ -122,7 +140,7 @@ export function SpeedResult({ t }: { t: SpeedTestOut }) {
       )}
       <ul className="mt-4 flex flex-col gap-1.5 text-sm">
         {v.map((x) => <li key={x.text}><Led color={x.tone}><span className="text-ink-2">{x.text}</span></Led></li>)}
-        <li><Led color={t.router_peak_down_kbps != null ? "green" : /wasn't|may not|no device/.test(t.router_check) ? "amber" : "off"}>
+        <li><Led color={t.network?.on === false ? "amber" : t.router_peak_down_kbps != null ? "green" : /wasn't|may not|no device/.test(t.router_check) ? "amber" : "off"}>
           <span className={cx("text-ink-2")}>{t.router_check}{t.router ? ` (${t.router})` : ""}</span></Led></li>
       </ul>
     </section>
