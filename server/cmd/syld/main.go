@@ -74,7 +74,8 @@ func gateway(ctx context.Context, cfg base.Config) error {
 			slog.Error("OpenVPN hub failed; RouterOS 6 routers can't connect", "err", err)
 		}
 	}()
-	rs := &routers.Routers{Store: hub.Store, Keys: keys, Timeout: 5 * time.Second, Parallel: 32}
+	rs := &routers.Routers{Store: hub.Store, Keys: keys, Timeout: 5 * time.Second, Parallel: 32,
+		Site: routers.Site{URL: cfg.SiteURL, WGPublicEndpoint: cfg.WGPublicEndpoint}}
 	hub.Up = func(id string) {
 		go func() {
 			if out, err := rs.Verify(ctx, id); err != nil {
@@ -86,6 +87,8 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	}
 
 	go base.Every(ctx, "router-health", time.Minute, rs.Health)
+	// hotspot/PPPoE setups marked pending (by verify or the router page) start within a few seconds
+	go base.Every(ctx, "router-setup", 3*time.Second, rs.Setups)
 	go base.Every(ctx, "prune-samples", time.Hour, rs.PruneSamples)
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
 	return nil

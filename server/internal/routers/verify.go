@@ -23,6 +23,7 @@ type Routers struct {
 	Keys     fernet.Keys
 	Timeout  time.Duration // per command; also the connect timeout
 	Parallel int
+	Site     Site
 
 	locks sync.Map // router id -> *sync.Mutex
 	slots chan struct{}
@@ -51,9 +52,9 @@ func (rs *Routers) slot(ctx context.Context) (release func(), err error) {
 
 // target is a router's API address and login.
 type target struct {
-	id, isp, name, status, connection, mode, addr, user, password string
-	hotspotState, hotspotNote, hotspotTarget, pppoeState          string
-	prev                                                          *routeros.Snapshot
+	id, isp, slug, name, status, connection, mode, addr, user, password string
+	hotspotState, hotspotNote, hotspotTarget, pppoeState                string
+	prev                                                                *routeros.Snapshot
 }
 
 func (rs *Routers) load(ctx context.Context, id string) (target, error) {
@@ -61,10 +62,10 @@ func (rs *Routers) load(ctx context.Context, id string) (target, error) {
 	var host, vpnIP, enc string
 	var port int
 	var stats []byte
-	err := rs.Store.DB.QueryRow(ctx, `SELECT id::text, isp_id::text, name, status, connection, mode, host,
-			COALESCE(host(vpn_ip), ''), api_port, api_username, api_password_enc, stats, hotspot_state, hotspot_note,
-			hotspot_target, pppoe_state
-		FROM routers_router WHERE id = $1`, id).Scan(&t.id, &t.isp, &t.name, &t.status, &t.connection, &t.mode, &host,
+	err := rs.Store.DB.QueryRow(ctx, `SELECT r.id::text, r.isp_id::text, i.slug, r.name, r.status, r.connection, r.mode,
+			r.host, COALESCE(host(r.vpn_ip), ''), r.api_port, r.api_username, r.api_password_enc, r.stats, r.hotspot_state,
+			r.hotspot_note, r.hotspot_target, r.pppoe_state
+		FROM routers_router r JOIN tenancy_isp i ON i.id = r.isp_id WHERE r.id = $1`, id).Scan(&t.id, &t.isp, &t.slug, &t.name, &t.status, &t.connection, &t.mode, &host,
 		&vpnIP, &port, &t.user, &enc, &stats, &t.hotspotState, &t.hotspotNote, &t.hotspotTarget, &t.pppoeState)
 	if err != nil {
 		return t, err
@@ -170,8 +171,13 @@ func (rs *Routers) followUps(ctx context.Context, t target, cameOnline bool) err
 	case hotspotMode && cameOnline && ((t.hotspotState == "skipped" && strings.Contains(t.hotspotNote, "already has a hotspot")) ||
 		(t.hotspotState == "failed" && strings.Contains(t.hotspotNote, "couldn't reach"))):
 		hotspot = true // Syltech's own hotspot from an earlier server, or one it couldn't reach: try again
-		// A ready hotspot whose server address, ISP link or sign-in page changed is re-pointed by the setup loop
-		// (it compares hotspot_target with what it would write now).
+	case hotspotMode && t.hotspotState == "ready":
+		// the server's address, the ISP's link or the sign-in page changed since it was written: point it here again
+		_, _, _, digest, err := rs.hotspotTarget(ctx, t.slug)
+		if err != nil {
+			return err
+		}
+		hotspot = digest != t.hotspotTarget
 	}
 	if hotspot {
 		if _, err := rs.Store.DB.Exec(ctx, `UPDATE routers_router SET hotspot_state = 'pending' WHERE id = $1`, t.id); err != nil {

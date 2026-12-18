@@ -256,6 +256,8 @@ def setup_hotspot(router_id: str) -> str:
     """Set up the Syltech hotspot on a router that serves hotspot customers (routeros.setup_hotspot). Runs by itself
     the first time a router comes online, again from the router page's button, and whenever where it should point
     changes (hotspot_target)."""
+    if settings.GO_GATEWAY:  # syld runs setups marked pending (its router-setup loop)
+        return "skipped"
     with router_lock(router_id) as ok:
         if not ok:
             setup_hotspot.apply_async((router_id,), countdown=10)
@@ -280,6 +282,8 @@ def setup_hotspot(router_id: str) -> str:
 def setup_pppoe(router_id: str) -> str:
     """Set up (or find) the PPPoE server home customers connect to (routeros.setup_pppoe), then re-sync packages so
     their speed profiles hand out its addresses."""
+    if settings.GO_GATEWAY:  # syld runs setups marked pending (its router-setup loop)
+        return "skipped"
     with router_lock(router_id) as ok:
         if not ok:
             setup_pppoe.apply_async((router_id,), countdown=10)

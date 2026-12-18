@@ -18,6 +18,9 @@ type Config struct {
 	OVPNSubnet   string
 	OVPNPort     int
 	OVPNDir      string
+
+	SiteURL          string // where people open Syltech (SITE_URL, else PUBLIC_BASE_URL)
+	WGPublicEndpoint string // host:port routers dial
 }
 
 func env(k, def string) string {
@@ -53,5 +56,8 @@ func Load() Config {
 		OVPNSubnet:    env("OVPN_SUBNET", "10.67.0.0/16"),
 		OVPNPort:      envInt("OVPN_PORT", 1194),
 		OVPNDir:       env("OVPN_RUN_DIR", "/run/syltech-ovpn"),
+
+		SiteURL:          env("SITE_URL", os.Getenv("PUBLIC_BASE_URL")),
+		WGPublicEndpoint: os.Getenv("WG_PUBLIC_ENDPOINT"),
 	}
 }

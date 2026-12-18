@@ -265,3 +265,36 @@ func readLen(r *bufio.Reader) (int, error) {
 	}
 	return n, nil
 }
+
+// Attrs are the =key=value words of a command, in a stable order (the order given).
+type Attrs []string
+
+// A builds Attrs from key, value pairs: A("name", "syltech", "disabled", "no").
+func A(kv ...string) Attrs {
+	out := make(Attrs, 0, len(kv)/2)
+	for i := 0; i+1 < len(kv); i += 2 {
+		out = append(out, "="+kv[i]+"="+kv[i+1])
+	}
+	return out
+}
+
+// Add creates a row in a menu and returns its .id.
+func (c *Client) Add(menu string, a Attrs) (string, error) {
+	_, done, err := c.run(menu+"/add", a...)
+	return done["ret"], err
+}
+
+// Set changes a row (id "" for menus without rows, like /ip/dns).
+func (c *Client) Set(menu, id string, a Attrs) error {
+	words := a
+	if id != "" {
+		words = append(Attrs{"=.id=" + id}, a...)
+	}
+	_, err := c.Run(menu+"/set", words...)
+	return err
+}
+
+func (c *Client) Remove(menu, id string) error {
+	_, err := c.Run(menu+"/remove", "=.id="+id)
+	return err
+}
