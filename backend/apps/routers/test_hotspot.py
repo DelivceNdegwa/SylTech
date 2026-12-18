@@ -111,3 +111,41 @@ def test_a_failure_halfway_removes_everything_it_added():
               "ip/firewall/filter", "ip/hotspot/profile"):
         left = [r for r in api.m[k] if r.get("comment") == routeros.HS_COMMENT or "syltech" in str(r.get("name"))]
         assert not left, k
+
+
+def test_syltechs_own_hotspot_from_an_earlier_server_is_pointed_at_this_one():
+    hs = routeros.HS_COMMENT
+    api = Router6or7(**{
+        "ip/hotspot": [{".id": "*9", "name": "syltech", "interface": "wlan1"}],
+        "ip/hotspot/walled-garden": [{".id": "*w", "dst-host": "50-16-18-94.sslip.io", "comment": hs},
+                                     {".id": "*x", "dst-host": "theirs.example"}],
+        "ip/hotspot/walled-garden/ip": [{".id": "*i", "action": "accept", "dst-address": "50.16.18.94",
+                                         "comment": hs}],
+        "file": [{".id": "*f", "name": "hotspot/login.html", "contents": "https://50-16-18-94.sslip.io/portal/x"}],
+    })
+    @contextmanager
+    def s(router):
+        yield api
+    with mock.patch.object(routeros, "session", s):
+        res = routeros.setup_hotspot(Router(), "NeraBand Internet", "https://new.example/portal/neraband",
+                                     "new.example", "54.235.246.94")
+    assert res.state == "ready"
+    assert "https://new.example/portal/neraband" in api.m["file"][0]["contents"]
+    assert "50-16-18-94" not in api.m["file"][0]["contents"]
+    assert sorted(r["dst-host"] for r in api.m["ip/hotspot/walled-garden"]) == ["new.example", "theirs.example"]
+    assert [r["dst-address"] for r in api.m["ip/hotspot/walled-garden/ip"]] == ["54.235.246.94"]
+    assert api.m["interface/wireless"][0]["mode"] == "station"  # nothing else touched
+
+
+def test_the_fingerprint_changes_when_the_server_moves(settings):
+    from apps.routers.tasks import hotspot_target
+    from apps.tenancy.models import ISP
+
+    r = Router(isp=ISP(name="NeraBand", slug="neraband-internet"))
+    settings.SITE_URL, settings.WG_PUBLIC_ENDPOINT = "https://50-16-18-94.sslip.io", "50.16.18.94:51820"
+    old = hotspot_target(r)
+    settings.SITE_URL, settings.WG_PUBLIC_ENDPOINT = "https://54-235-246-94.sslip.io", "54.235.246.94:51820"
+    new = hotspot_target(r)
+    assert new[:3] == ("https://54-235-246-94.sslip.io/portal/neraband-internet", "54-235-246-94.sslip.io",
+                       "54.235.246.94")
+    assert old[3] != new[3] and len(new[3]) == 32

@@ -76,6 +76,9 @@ class Router(TenantModel):
     # Hotspot Syltech set up itself after the router connected ("" = not tried yet; ready | skipped | failed)
     hotspot_state = models.CharField(max_length=10, blank=True)
     hotspot_note = models.CharField(max_length=255, blank=True)
+    # fingerprint of the sign-in page, domain and server IP last written to the router: when it no longer matches
+    # (new server, domain, ISP link or template), Syltech repoints the hotspot by itself
+    hotspot_target = models.CharField(max_length=32, blank=True)
     # PPPoE server for home customers (routeros.setup_pppoe): ready / existing (the router's own) / skipped /
     # failed / pending; set up by itself the first time a PPPoE router comes online.
     pppoe_state = models.CharField(max_length=10, blank=True)

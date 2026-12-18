@@ -259,6 +259,35 @@ def _remove_hotspot(api) -> None:
             pass
 
 
+def _refresh_hotspot(api, portal: str, site_host: str, server_ip: str) -> HotspotResult:
+    """The router already runs the hotspot Syltech built (e.g. set up from an earlier server): point its sign-in
+    page and allowed sites at this server. Only touches what Syltech added; customers stay connected."""
+    c = {"comment": HS_COMMENT}
+    try:
+        for path, key, want in ((("ip", "hotspot", "walled-garden"), "dst-host", site_host),
+                                (("ip", "hotspot", "walled-garden", "ip"), "dst-address", server_ip)):
+            p = api.path(*path)
+            mine = [r for r in p if r.get("comment") == HS_COMMENT]
+            if want and any(r.get(key) == want for r in mine) and len(mine) == 1:
+                continue
+            for r in mine:
+                p.remove(r[".id"])
+            if want and key == "dst-host":
+                p.add(**{"dst-host": want}, **c)
+            elif want:
+                p.add(action="accept", **{"dst-address": want}, **c)
+        files = api.path("file")
+        page = next((f for f in files if str(f.get("name", "")).endswith("hotspot/login.html")), None)
+        if page is None:
+            return HotspotResult("failed", "The hotspot's sign-in page is missing on the router, so it couldn't be "
+                                           "pointed at Syltech.")
+        files.update(**{".id": page[".id"], "contents": _login_html(portal)})
+    except LibRouterosError as exc:
+        return HotspotResult("failed", f"Updating the hotspot failed ({exc}).")
+    return HotspotResult("ready", "Hotspot ready: this router's existing Syltech hotspot now sends customers to "
+                                  "your current sign-in page.")
+
+
 def setup_hotspot(router, ssid: str, portal: str, site_host: str, server_ip: str) -> HotspotResult:
     """Turn the router's free wlan1 into an open Wi-Fi called `ssid` with a hotspot whose sign-in page is the
     ISP's Syltech page. Checks first and steps aside when anything is already in use; on any error, removes
@@ -266,6 +295,8 @@ def setup_hotspot(router, ssid: str, portal: str, site_host: str, server_ip: str
     import time
 
     with session(router) as api:
+        if any(h.get("name") == "syltech" for h in _rows(api, "ip", "hotspot")):
+            return _refresh_hotspot(api, portal, site_host, server_ip)
         blocker = _hotspot_blocker(api)
         if blocker:
             return HotspotResult("skipped", blocker)

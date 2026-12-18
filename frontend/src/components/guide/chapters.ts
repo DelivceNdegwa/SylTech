@@ -68,7 +68,7 @@ export const CHAPTERS: Chapter[] = [
       { route: "/routers/new", target: ["router-mode", "router-form"], mood: "point", title: "Who will it serve?",
         body: "Hotspot customers buy time on shared Wi-Fi. PPPoE customers are homes and businesses with their own login. One router can do both." },
       { route: "/routers/new", target: ["router-save", "router-form"], mood: "think", title: "Then paste one script",
-        body: "After saving, you get one script to paste into WinBox → New Terminal. It works on RouterOS 6 and 7, and that's all you paste: once the router connects, Syltech sets up your hotspot Wi-Fi itself (named after your business) when the router's Wi-Fi is free.",
+        body: "After saving, you get one script to paste into WinBox → New Terminal. It works on RouterOS 6 and 7, and that's all you paste: once the router connects, Syltech sets up your hotspot Wi-Fi itself (named after your business) when the router's Wi-Fi is free. If Syltech ever moves to a new address, it points the hotspot's sign-in page there by itself; there's nothing to paste again.",
         tip: "You can leave this form now. Nothing is saved until you press the button." },
       { route: "/routers", target: ["fleet", "header"], mood: "point", title: "Watch them here",
         body: "Each router shows whether it's online, how busy it is and how many customers it has. Open one to see its reliability, or to move its pin and set how far it reaches.",
