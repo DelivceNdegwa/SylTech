@@ -154,6 +154,24 @@ def test_isolation_and_roles(client, owner):
     assert call(client, "delete", f"/packages/{p.pk}", support).status_code == 403
 
 
+def test_delete_refuses_a_package_customers_are_using(client, owner):
+    from datetime import timedelta
+
+    from apps.subscribers.models import Subscriber
+
+    user, isp = owner
+    p = Package.objects.create(isp=isp, kind="hotspot", name="1 Hour", bandwidth=mk_bw(isp), price=20,
+                               validity_value=1, validity_unit="hours")
+    sub = Subscriber.objects.create(isp=isp, kind="hotspot", username="mwas", package=p,
+                                    expires_at=timezone.now() + timedelta(minutes=30))
+    res = call(client, "delete", f"/packages/{p.pk}", user)
+    assert res.status_code == 409 and "1 customer is using" in res.json()["error"]["message"]
+    Subscriber.objects.filter(pk=sub.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
+    assert call(client, "delete", f"/packages/{p.pk}", user).status_code == 204
+    sub.refresh_from_db()
+    assert sub.package_id is None
+
+
 @pytest.mark.django_db
 def test_list_query_count_is_constant(client, owner, django_assert_max_num_queries):
     user, isp = owner

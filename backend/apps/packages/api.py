@@ -309,8 +309,18 @@ def set_active(request, package_id: UUID, data: ActiveIn):
 
 @router.delete("/packages/{package_id}", response={204: None})
 def delete_package(request, package_id: UUID):
+    from apps.subscribers.models import Subscriber, Voucher
+
     ctx = get_tenant(request, roles=WRITE_ROLES)
     obj = _package(ctx, package_id)
+    using = Subscriber.objects.filter(isp=ctx.isp, package=obj, expires_at__gt=timezone.now()).count()
+    if using:
+        raise Conflict(f"{using} customer{'s are' if using != 1 else ' is'} using this package right now, so it "
+                       "can't be deleted. Pause it to stop new sales; delete it once they've expired.",
+                       code="package_in_use")
+    if Voucher.objects.filter(package=obj).exists():
+        raise Conflict("Vouchers were made for this package, so it's kept for their records. Pause it to stop "
+                       "new sales.", code="package_has_vouchers")
     with transaction.atomic():
         audit.record("package.deleted", request=request, isp=ctx.isp, target=obj,
                      payload={"name": obj.name, "kind": obj.kind})

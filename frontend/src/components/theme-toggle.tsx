@@ -42,8 +42,8 @@ export function ThemePicker({ className = "" }: { className?: string }) {
 
 /** Customer pages (Wi-Fi page, customer account) have two looks: a soft light and a soft dark. */
 export function CustomerThemePicker({ className = "" }: { className?: string }) {
-  const [theme, set] = useTheme();
-  const dark = theme === "dark" || theme === "dusk";
+  const [theme, set, chosen] = useTheme();
+  const dark = chosen && (theme === "dark" || theme === "dusk"); // unchosen, customer pages show their light look
   const options = [
     { value: "linen", on: !dark, label: "Light", icon: Sun },
     { value: "dusk", on: dark, label: "Dark", icon: Moon },

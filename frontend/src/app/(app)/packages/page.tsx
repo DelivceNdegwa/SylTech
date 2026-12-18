@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { Package as PackageIcon, Plus } from "lucide-react";
+import { Package as PackageIcon, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { DownloadCsv } from "@/components/download-csv";
 import { SpeedsPanel } from "@/components/speeds-panel";
@@ -91,6 +91,38 @@ export default function PackagesPage() {
 function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; kind: Kind; canEdit: boolean; onChanged: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [asking, setAsking] = useState<string | null>(null);
+
+  async function remove(p: Package) {
+    setBusy(p.id);
+    setErr("");
+    try {
+      await api(`/packages/${p.id}`, { method: "DELETE" });
+      setAsking(null);
+      forget("packages");
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Couldn't reach Syltech.");
+      setAsking(null);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const actions = (p: Package) => canEdit && (asking === p.id ? (
+    <div className="flex items-center justify-end gap-1.5 whitespace-nowrap text-sm">
+      <span className="text-ink-2">Delete “{p.name}”?</span>
+      <Button variant="danger" className="h-8 px-3" loading={busy === p.id} onClick={() => remove(p)}>Delete</Button>
+      <Button variant="ghost" className="h-8 px-2" onClick={() => setAsking(null)}>Keep</Button>
+    </div>
+  ) : (
+    <div className="flex justify-end gap-1">
+      <Link href={`/packages/${p.id}`} title="Edit" aria-label={`Edit ${p.name}`}
+        className="grid size-8 place-items-center rounded-md border border-line-strong text-ink-2 hover:text-ink"><Pencil size={15} /></Link>
+      <button type="button" onClick={() => setAsking(p.id)} title="Delete" aria-label={`Delete ${p.name}`}
+        className="grid size-8 place-items-center rounded-md border border-line-strong text-ink-2 hover:border-danger-ink hover:text-danger-ink"><Trash2 size={15} /></button>
+    </div>
+  ));
 
   async function toggle(p: Package) {
     setBusy(p.id);
@@ -122,7 +154,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
                 {kind === "hotspot" && ` · ${p.shared_users} device${p.shared_users === 1 ? "" : "s"} · ${dataLimit(p.data_limit_mb)}`}
               </p>
             </Link>
-            <div className="border-t border-line px-2 py-1">
+            <div className="flex items-center justify-between gap-2 border-t border-line px-2 py-1">
               {canEdit ? (
                 <Button variant="ghost" className="h-8 px-2" loading={busy === p.id} onClick={() => toggle(p)}>
                   <Led color={p.is_active ? "green" : "off"}>{p.is_active ? "On sale" : "Paused"}</Led>
@@ -130,6 +162,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
               ) : (
                 <span className="inline-block px-2 py-1.5"><Led color={p.is_active ? "green" : "off"}>{p.is_active ? "On sale" : "Paused"}</Led></span>
               )}
+              {actions(p)}
             </div>
           </li>
         ))}
@@ -152,6 +185,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
               )}
               <th scope="col" className="px-5 py-3 font-medium">Routers</th>
               <th scope="col" className="px-5 py-3 font-medium">On sale</th>
+              {canEdit && <th scope="col" className="px-5 py-3"><span className="sr-only">Actions</span></th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -186,13 +220,15 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
                     <Led color={p.is_active ? "green" : "off"}>{p.is_active ? "On sale" : "Paused"}</Led>
                   )}
                 </td>
+                {canEdit && <td className="px-5 py-3.5" data-tour="package-actions">{actions(p)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       </section>
       <p className="mt-3 text-sm text-muted">
-        Pausing a package stops new sales. Customers who already bought it keep it until it expires.
+        Pausing a package stops new sales. Customers who already bought it keep it until it expires. A package
+        customers are still using can&apos;t be deleted: pause it, and delete it once they&apos;ve expired.
       </p>
     </>
   );

@@ -98,6 +98,8 @@ export const CHAPTERS: Chapter[] = [
         tip: "No speed yet? The package form lets you make one on the spot and carries on where you left off." },
       { route: "/packages", target: ["sync", "header"], mood: "think", title: "Syltech puts them on your routers",
         body: "Each package becomes a profile on your routers by itself. If a router is offline, it catches up when it's back, and this strip shows it." },
+      { route: "/packages", target: ["package-actions", "package-list"], mood: "point", title: "Change or remove a package",
+        body: "The pencil on a package opens it to change its price, speed, time or routers; your routers are updated by themselves. The bin deletes it. A package customers are still using can't be deleted: pause it (On sale) to stop new sales, and delete it once they've expired." },
       { route: "/packages", target: ["package-list", "tab-hotspot"], mood: "wave", title: "Tip: what sells",
         body: "Short, cheap hotspot packages (an hour for KES 10–20) sell the most. A weekly package keeps regulars coming back without paying every day." },
     ],

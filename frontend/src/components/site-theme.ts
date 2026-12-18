@@ -18,12 +18,15 @@ export function currentTheme(): Theme {
   return t === "dark" || t === "dusk" || t === "linen" ? t : "light";
 }
 
-export function useTheme(): [Theme, (t: Theme) => void] {
+/** [theme, set, chosen]: chosen is false until this visitor picks a theme (customer pages stay light until then). */
+export function useTheme(): [Theme, (t: Theme) => void, boolean] {
   const [theme, setState] = useState<Theme>("light");
+  const [chosen, setChosen] = useState(false);
   useEffect(() => {
-    setState(currentTheme());
-    const mo = new MutationObserver(() => setState(currentTheme()));
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const read = () => { setState(currentTheme()); setChosen(document.documentElement.dataset.themeSet === "1"); };
+    read();
+    const mo = new MutationObserver(read);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-theme-set"] });
     return () => mo.disconnect();
   }, []);
   const set = (t: Theme) => {
@@ -31,5 +34,5 @@ export function useTheme(): [Theme, (t: Theme) => void] {
     document.documentElement.dataset.themeSet = "1";
     try { localStorage.setItem(THEME_KEY, t); } catch { /* storage blocked: still switches for this visit */ }
   };
-  return [theme, set];
+  return [theme, set, chosen];
 }
