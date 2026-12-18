@@ -9,7 +9,7 @@ import { ListingStatus } from "@/components/listing-status";
 import { ExpiringToday } from "@/components/expiring-today";
 import { DownNow } from "@/components/reliability";
 import type { Incident } from "@/lib/analytics";
-import { RouterScene } from "@/components/three/router-scene";
+import { RouterScene } from "@/components/three";
 import { Crops, Readout, TileHead, Ticks } from "@/components/telemetry";
 import { cx, Led } from "@/components/ui";
 import { api, bandLabel, money } from "@/lib/api";

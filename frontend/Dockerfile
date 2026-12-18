@@ -16,15 +16,9 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-# Runtime: plain Alpine + the Node.js runtime only (no npm/yarn/corepack). The standalone server is
-# `node server.js`, so package managers would be dead weight.
-FROM alpine:3.21 AS prod
-RUN apk add --no-cache nodejs && addgroup -S node && adduser -S -G node node
-WORKDIR /app
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
-COPY --from=build /app/.next/standalone ./
-COPY --from=build /app/.next/static ./.next/static
-COPY --from=build /app/public ./public
-USER node
+# Runtime: the static export served by Caddy (about 15 MB of RAM, against ~120 MB for the Node server).
+# Caddyfile holds what the Next middleware used to do: the sign-in gate, the dynamic-route shells, /dev 404.
+FROM caddy:2.10-alpine AS prod
+COPY Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /app/out /srv
 EXPOSE 3000
-CMD ["node", "server.js"]

@@ -1,16 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { use, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 
 import { Markdown } from "@/components/markdown";
 import { CATEGORY, SiteFooter, SiteNav, type SitePost } from "@/components/site-chrome";
+import { usePathParam } from "@/lib/route-param";
 
 type Post = SitePost & { body: string; author: string };
 
-export default function GuidePage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = use(params);
+export default function GuidePage() {
+  const slug = usePathParam("/guides/");
   const [post, setPost] = useState<Post | null>(null);
   const [missing, setMissing] = useState(false);
   const [progress, setProgress] = useState(0);

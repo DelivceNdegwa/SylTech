@@ -69,7 +69,7 @@ VPS will be faster across the board.
   virtualenv and app code (no `uv`, no compilers, no tests). Only English/Swahili translations are
   kept. WireGuard tools exist only in the router-gateway image. `MALLOC_ARENA_MAX=2` stops glibc
   inflating memory per thread.
-- Frontend: Next.js standalone output on plain Alpine with only the Node runtime (no npm or yarn).
+- Frontend: Next.js static export (`output: "export"`) served by Caddy (frontend/Caddyfile): 70 MB image, about 13 MB of RAM, no Node in production. Caddy also does what the Next middleware did (sign-in gate, one shell page per dynamic route, /dev 404). three.js loads only when a 3D scene is on screen.
 - The backend uses Debian slim rather than Alpine: Python on Alpine's musl libc is measurably slower,
   and pre-built wheels (psycopg, orjson, cryptography) are glibc-first.
 
@@ -129,7 +129,7 @@ Tick items as they land. Measured numbers go in the Results table above.
 - [x] Caddy: upstream keep-alive pool (no handshake per request, no 502 race), compression only > 1 KB
 - [x] Caddy: security headers, 2 MB API body cap; production config with HTTP/2 + HTTP/3 + HSTS
 - [x] Backend image multi-stage: API 353 -> 212 MB, gateway 221 MB; only en/sw locales; no uv/tests
-- [x] Frontend production image on Alpine + Node only: 153 MB
+- [x] Frontend production image: static export on Caddy, 70 MB (was 153 MB on Alpine + Node)
 - [x] Dashboard: in-memory stale-while-revalidate cache (revisited pages paint instantly)
 - [x] CI: tests, migration check, frontend build, production image builds
 

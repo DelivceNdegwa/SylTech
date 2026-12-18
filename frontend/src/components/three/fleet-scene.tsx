@@ -3,29 +3,14 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
-import type { RouterStatus } from "@/lib/routers";
-
 import { No3D } from "./no-3d";
 
 import { addFloor, addStudioLights, Bin, buildRouterModel, C, fitCamera, mountRenderer, prefersReducedMotion, STATUS_HEX } from "./router-model";
 
-export type FleetUnit = {
-  id: string;
-  name: string;
-  status: RouterStatus;
-  clients: number;
-  errorsDelta: number;
-};
+import { type FleetUnit, unitHealth } from "./shared";
 
 const MAX_UNITS = 48;
 
-/** Health in one word, used for colour and ordering. Problems first so they're never off-screen. */
-export function unitHealth(u: FleetUnit): "problem" | "warning" | "ok" | "idle" {
-  if (u.status === "offline" || u.status === "error") return "problem";
-  if (u.status === "connecting" || (u.status === "online" && u.errorsDelta > 0)) return "warning";
-  if (u.status === "online") return "ok";
-  return "idle";
-}
 const ORDER = { problem: 0, warning: 1, ok: 2, idle: 3 };
 
 /**

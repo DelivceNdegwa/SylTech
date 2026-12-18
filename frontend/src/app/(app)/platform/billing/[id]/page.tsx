@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { use, useState } from "react";
+import { useState } from "react";
 import { ArrowLeft } from "lucide-react";
 
 import { InvoiceView } from "@/components/invoice-view";
@@ -9,9 +9,10 @@ import { Alert, Button, SelectField, Spinner, TextField } from "@/components/ui"
 import { api, ApiError } from "@/lib/api";
 import { INVOICE_STATUS, type InvoiceDetail, type InvoiceStatus, METHOD_LABEL, monthName } from "@/lib/billing";
 import { forget, usePoll } from "@/lib/routers";
+import { usePathParam } from "@/lib/route-param";
 
-export default function PlatformInvoicePage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+export default function PlatformInvoicePage() {
+  const id = usePathParam("/platform/billing/");
   const { data, error, setData } = usePoll(() => api<InvoiceDetail>(`/platform/billing/invoices/${id}`), 30000, [id], `pinv:${id}`);
   const [reversing, setReversing] = useState<number | null>(null);
   const changed = (d: InvoiceDetail) => { forget("recv:"); setData(d); };

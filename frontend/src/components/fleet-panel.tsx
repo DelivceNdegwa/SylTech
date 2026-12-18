@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
-import { FleetScene, type FleetUnit, unitHealth } from "@/components/three/fleet-scene";
+import { FleetScene, type FleetUnit, unitHealth } from "@/components/three";
 import { Crops } from "@/components/telemetry";
 import { cx } from "@/components/ui";
 import { fmtBps, type RouterRow, shortModel, STATUS_LABEL, statsOf, timeAgo } from "@/lib/routers";

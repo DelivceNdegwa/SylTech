@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, use, useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, Eye, KeyRound, Power, RefreshCw, Smartphone, Ticket } from "lucide-react";
 
 import { SubscriberLive } from "@/components/customer-health";
@@ -13,9 +13,10 @@ import { type PackageList, validity } from "@/lib/packages";
 import { forget, type RouterPage, usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
 import { displayName, fmtDate, login, phoneLocal, relative, SOURCE_LABEL, STATE_LABEL, STATE_LED, type SubscriberDetail } from "@/lib/subscribers";
+import { usePathParam } from "@/lib/route-param";
 
-export default function SubscriberPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+export default function SubscriberPage() {
+  const id = usePathParam("/subscribers/");
   return <Suspense fallback={<Spinner label="Loading" />}><Detail id={id} /></Suspense>;
 }
 

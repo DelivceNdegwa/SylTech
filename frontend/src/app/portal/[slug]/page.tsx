@@ -1,13 +1,14 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, use, useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, Copy, Gauge, LayoutGrid, LogIn, Phone, RefreshCw, Smartphone, Ticket, Users, Wifi, X } from "lucide-react";
 
 import { WifiSteps } from "@/components/customer/wifi-steps";
 import { CustomerThemePicker } from "@/components/theme-toggle";
 import { cx } from "@/components/ui";
 import { dataSize, duration, kes, localPhone, mbps, remember, remembered, until } from "@/lib/portal";
+import { usePathParam } from "@/lib/route-param";
 
 type Pkg = {
   id: string; name: string; description: string; price: string; validity_value: number;
@@ -33,8 +34,8 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   return json as T;
 }
 
-export default function PortalPage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = use(params);
+export default function PortalPage() {
+  const slug = usePathParam("/portal/");
   return <Suspense><Portal slug={slug} /></Suspense>;
 }
 

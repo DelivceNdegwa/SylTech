@@ -75,6 +75,8 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx eslint src
       - run: npm run build
+      - name: Static site config is valid
+        run: docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
 
   # Deployment files: a typo here only shows when deploying, so check them on every push.
   infra:

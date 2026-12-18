@@ -21,15 +21,7 @@ import {
   STATUS_HEX,
 } from "./router-model";
 
-export type ClientCounts = { pppoe: number; hotspot: number; dhcp: number; wireless: number };
-export type TunnelStage = "waiting" | "up" | "online";
-
-export const CLIENT_KINDS: { key: keyof ClientCounts; label: string; hex: number; css: string }[] = [
-  { key: "pppoe", label: "PPPoE", hex: 0xffffff, css: "#ffffff" },
-  { key: "hotspot", label: "Hotspot", hex: 0xbdbdbd, css: "#bdbdbd" },
-  { key: "dhcp", label: "DHCP", hex: 0x8a8a8a, css: "#8a8a8a" },
-  { key: "wireless", label: "Wi-Fi", hex: 0x5c5c5c, css: "#5c5c5c" },
-];
+import { CLIENT_KINDS, type ClientCounts, type TunnelStage } from "./shared";
 
 const MAX_CLIENTS = 160;
 const MAX_CONN_PARTICLES = 480;

@@ -132,10 +132,8 @@ services:
 
   frontend:
     image: ghcr.io/delivcendegwa/syltech-frontend:${IMAGE_TAG:-latest}
-    environment:
-      NEXT_TELEMETRY_DISABLED: "1"
-      HOSTNAME: 0.0.0.0
-    mem_limit: 400m
+    # Static files served by Caddy on :3000 (frontend/Caddyfile); no Node in production.
+    mem_limit: 64m
     restart: unless-stopped
     logging: *logging
 

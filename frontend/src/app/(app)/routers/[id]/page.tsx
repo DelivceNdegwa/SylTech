@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, KeyRound, Pencil, Power, RefreshCw, Trash2 } from "lucide-react";
 
@@ -12,7 +12,7 @@ import { ScriptBox } from "@/components/script-box";
 import { Sparkline } from "@/components/sparkline";
 import { LocationEditor } from "@/components/location-editor";
 import { Crops, Readout, TileHead } from "@/components/telemetry";
-import { CLIENT_KINDS, RouterScene, type TunnelStage } from "@/components/three/router-scene";
+import { CLIENT_KINDS, RouterScene, type TunnelStage } from "@/components/three";
 import { DailyBars, HourBars, IncidentLog } from "@/components/reliability";
 import { Alert, Button, cx, Led, Segmented, Spinner } from "@/components/ui";
 import { dur, pctText, type Reliability } from "@/lib/analytics";
@@ -32,11 +32,12 @@ import {
   usePoll,
 } from "@/lib/routers";
 import { useSession } from "@/lib/session";
+import { usePathParam } from "@/lib/route-param";
 
 const NAIROBI = { timeZone: "Africa/Nairobi" } as const;
 
 export default function RouterDetailPage() {
-  const { id } = useParams<{ id: string }>();
+  const id = usePathParam("/routers/");
   const [fast, setFast] = useState(true);
   const { data: r, error, refresh, setData } = usePoll(() => api<RouterDetail>(`/routers/${id}`), fast ? 2000 : 10000, [id], `router:${id}`);
 

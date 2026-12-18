@@ -2,19 +2,20 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, ExternalLink } from "lucide-react";
 
 import { Markdown } from "@/components/markdown";
 import { Alert, Button, cx, SelectField, Spinner, TextField } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { forget } from "@/lib/routers";
+import { usePathParam } from "@/lib/route-param";
 
 type Post = { id: number; slug: string; title: string; summary: string; body: string; category: string; tags: string; is_published: boolean };
 const BLANK = { slug: "", title: "", summary: "", body: "## Before you start\n\n- \n\n## Steps\n\n1. \n", category: "setup", tags: "", is_published: false };
 
-export default function GuideEditor({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+export default function GuideEditor() {
+  const id = usePathParam("/platform/content/guides/");
   const isNew = id === "new";
   const nav = useRouter();
   const [post, setPost] = useState<Omit<Post, "id"> | null>(isNew ? BLANK : null);

@@ -1,0 +1,71 @@
+# Serves the static export (next build with output: "export") behind the edge Caddy
+# (infra/caddy/Caddyfile.prod proxies everything that isn't /api to frontend:3000).
+# It also does what src/middleware.ts did under the Node server:
+#   - the sign-in gate (a cheap hint only: the API is the real authority),
+#   - one shell page per dynamic route (/packages/<id> serves packages/_.html),
+#   - /dev (test bench) is 404 in production, and the retired /account/<slug> address redirects.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:3000 {
+	root * /srv
+	header -Server
+
+	route {
+		# Retired per-provider account address: one dashboard for every provider.
+		@oldaccount path_regexp oldacc ^/account/([^/]+)/?$
+		redir @oldaccount /account?from={re.oldacc.1} 302
+
+		# Test bench (hotspot simulator, test phone): local development only.
+		@dev path /dev /dev/* /dev.html /dev.txt
+		respond @dev 404
+
+		# Syltech's platform console has its own session; invitation links work before there is one.
+		@platform_out {
+			path /platform /platform/*
+			not path /platform/login* /platform/join* /platform/forgot* /platform/reset*
+			not path_regexp \.[A-Za-z0-9]+$
+			not header_regexp Cookie (^|;\s*)syl_padmin_(access|session)=
+		}
+		redir @platform_out /platform/login?next={path} 302
+		redir /platform /platform/overview 302
+
+		# ISP dashboard. Public: landing page, sign-in pages, the customer pages and the marketing site.
+		@isp_out {
+			not path / /login* /signup* /join* /forgot* /reset* /portal/* /account* /guides* /find* /privacy* /terms*
+			not path /platform /platform/* /_next/*
+			not path_regexp \.[A-Za-z0-9]+$
+			not header_regexp Cookie (^|;\s*)syl_(access|session)=
+		}
+		redir @isp_out /login?next={path} 302
+
+		# Dynamic routes are exported once as "_"; any id that isn't a real file gets that shell
+		# (HTML for a page load, .txt for the router's in-app navigation). The page reads the id from the URL.
+		@shell {
+			not file {path} {path}.html
+			path_regexp shell ^/(routers|subscribers|packages|settings/billing|platform/billing|platform/content/guides|guides|portal)/[^/]+?(\.txt)?$
+		}
+		rewrite @shell /{re.shell.1}/_{re.shell.2}
+		@ispsetup {
+			path_regexp ispsetup ^/platform/isps/[^/]+/setup(\.txt)?$
+		}
+		rewrite @ispsetup /platform/isps/_/setup{re.ispsetup.1}
+
+		# Hashed build files never change; pages always revalidate so a deploy shows up at once.
+		@immutable path /_next/static/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		@pages not path /_next/static/*
+		header @pages Cache-Control "no-cache"
+
+		try_files {path} {path}.html {path}/index.html
+		file_server
+	}
+
+	handle_errors 404 {
+		rewrite * /404.html
+		file_server
+	}
+}

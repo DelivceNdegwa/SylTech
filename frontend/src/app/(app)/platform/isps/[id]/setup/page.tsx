@@ -6,7 +6,6 @@
  * and every change shows in the ISP's activity as made via Syltech.
  */
 import Link from "next/link";
-import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, Copy, ExternalLink, Plus, RefreshCw, Send } from "lucide-react";
 
@@ -18,13 +17,14 @@ import { Alert, Button, cx, Led, Segmented, Spinner, TextField } from "@/compone
 import { api, ApiError, setAssist } from "@/lib/api";
 import { STATUS_LABEL, STATUS_LED } from "@/lib/routers";
 import { STAGE_COPY, type SetupProgress, type SetupRouter, type StageKey } from "@/lib/setup";
+import { usePathParam } from "@/lib/route-param";
 
 type IspSetup = SetupProgress & {
   isp: { id: string; name: string; slug: string; owner: string; owner_email: string; phone: string; status: string };
 };
 
 export default function OnboardISPPage() {
-  const { id } = useParams<{ id: string }>();
+  const id = usePathParam("/platform/isps/");
   const [ready, setReady] = useState(false);
   const [setup, setSetup] = useState<IspSetup | null>(null);
   const [err, setErr] = useState("");

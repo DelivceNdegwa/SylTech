@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { use, useState } from "react";
+import { useState } from "react";
 import { ArrowLeft, Check, Copy, Smartphone } from "lucide-react";
 
 import { InvoiceView } from "@/components/invoice-view";
@@ -11,13 +11,14 @@ import type { InvoiceDetail } from "@/lib/billing";
 import { forget, usePoll } from "@/lib/routers";
 import { useSession } from "@/lib/session";
 import { phoneLocal } from "@/lib/subscribers";
+import { usePathParam } from "@/lib/route-param";
 
 type Tx = { id: string; status: "queued" | "prompted" | "awaiting" | "paid" | "failed"; failure_reason: string; charged_amount: string | null; test_mode: boolean };
 type Ways = { prompt: boolean; direct: { kind: "paybill" | "till"; number: string } | null };
 type Direct = { id: string; kind: "paybill" | "till"; number: string; account: string; amount: string };
 
-export default function IspInvoicePage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+export default function IspInvoicePage() {
+  const id = usePathParam("/settings/billing/");
   const { user, isp } = useSession();
   const { data, error, refresh } = usePoll(() => api<InvoiceDetail>(`/isp/billing/invoices/${id}`), 30000, [id], `invoice:${id}`);
   const { data: billing } = usePoll(() => api<{ ways?: Ways }>("/isp/billing"), 600000, [], "isp-billing");
