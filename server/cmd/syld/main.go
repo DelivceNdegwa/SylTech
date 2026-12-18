@@ -1,12 +1,15 @@
 // syld is Syltech's server in one binary. Roles so far:
 //
-//	syld gateway   the router tunnel hubs (WireGuard + OpenVPN), router status and health checks
+//	syld gateway   the router tunnel hubs (WireGuard + OpenVPN), router status, health checks, hotspot and
+//	               PPPoE setup, packages and subscribers on routers, and the live picture of who is online
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -15,6 +18,7 @@ import (
 	"syltech/internal/base"
 	"syltech/internal/fernet"
 	"syltech/internal/keyring"
+	"syltech/internal/live"
 	"syltech/internal/routers"
 	"syltech/internal/tunnel"
 )
@@ -92,6 +96,18 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "router-setup", 3*time.Second, rs.Setups)
 	// packages and subscribers reach a router within seconds of a change (packages_changed_at is the queue)
 	go base.Every(ctx, "package-sync", 2*time.Second, rs.PackageSyncs)
+	// who's online on every router, once a minute; the dashboard reads it from memory over the internal port
+	lv := &live.Collector{DB: db, Routers: rs}
+	srv := &http.Server{Addr: cfg.LiveAddr, Handler: lv.Handler(live.Token(cfg.SecretKey)), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("live endpoint failed", "err", err)
+		}
+	}()
+	go func() { <-ctx.Done(); _ = srv.Close() }()
+	go base.Every(ctx, "live", time.Minute, lv.CollectAll)
+	go base.Every(ctx, "paid-offline", 5*time.Minute, lv.PaidOffline)
+	go base.Every(ctx, "prune-issues", 24*time.Hour, lv.Prune)
 	go base.Every(ctx, "prune-samples", time.Hour, rs.PruneSamples)
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
 	return nil

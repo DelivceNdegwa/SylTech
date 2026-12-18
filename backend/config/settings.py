@@ -185,6 +185,8 @@ ROUTER_ALLOW_DIRECT_CONNECTIONS = env_bool("ROUTER_ALLOW_DIRECT_CONNECTIONS", DE
 ROUTER_CONNECT_TIMEOUT = float(env("ROUTER_CONNECT_TIMEOUT", "5"))
 # Go rewrite (test server): syld runs the tunnel hubs and router status, so the Python tunnel tasks stand down.
 GO_GATEWAY = env_bool("GO_GATEWAY", False)
+# where syld serves the live picture of who is online (inside the Docker network only)
+SYLD_LIVE_URL = env("SYLD_LIVE_URL", "http://router-gateway:8090")
 
 # --- Payments ----------------------------------------------------------------
 # Public HTTPS address Safaricom calls back (M-Pesa results). Must be reachable from the internet.
@@ -248,7 +250,7 @@ CELERY_BEAT_SCHEDULE = {
 }
 if GO_GATEWAY:  # syld does these itself (its own loops)
     for _name in ("routers-poll-handshakes", "routers-sync-peers", "routers-refresh-health", "routers-prune-samples",
-                  "packages-pending-syncs"):
+                  "packages-pending-syncs", "devices-collect", "devices-prune"):
         del CELERY_BEAT_SCHEDULE[_name]
 
 # --- i18n / static ----------------------------------------------------------

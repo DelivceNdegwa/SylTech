@@ -18,7 +18,7 @@ from apps.accounts.auth import get_tenant, jwt_auth
 from apps.core.errors import NotFound
 from apps.routers.models import Router
 
-from .live import state_key
+from .live import states as live_states
 from .models import CustomerIssue
 
 router = NinjaRouter(tags=["live"], auth=jwt_auth)
@@ -58,9 +58,8 @@ def _live_rows(isp_id, kind: str = "all", site: str = "", router_id: UUID | None
     if site:
         qs = qs.filter(site=site)
     ids = list(qs.values_list("id", flat=True)[:500])
-    states = cache.get_many([state_key(i) for i in ids]) if ids else {}
     rows, fresh = [], 0
-    for st in states.values():
+    for st in live_states(ids):
         fresh += 1
         for r in st["rows"]:
             if kind == "all" or r["kind"] == kind:

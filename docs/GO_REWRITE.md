@@ -53,6 +53,13 @@ Each step is a whole area in Go. The matching Python service on the test server 
 2. **Routers:** the tunnel hubs (WireGuard, OpenVPN), handshakes and router status, events and downtime
    records, a RouterOS API client, verify, the live collector, hotspot/PPPoE/Wi-Fi setup, package sync, and the
    router side of speed tests. Each router gets a goroutine and a lock in memory.
+   - In Go now: tunnels and status, verify and the once-a-minute health check, hotspot and PPPoE setup
+     (`hotspot_state`/`pppoe_state` = pending is the queue), packages and subscribers on routers
+     (`packages_changed_at` newer than `packages_synced_at` is the queue), and the live collector. The live picture
+     stays in `syld`'s memory; until the API is in Go, Django reads it from `http://router-gateway:8090/live` with
+     a token derived from `DJANGO_SECRET_KEY`.
+   - Still in Python (the `router-worker`): Wi-Fi name changes, the router side of speed tests, cutting a session,
+     and escalating router outages.
 3. **API:** sign-in (the same cookies and JWT), then the endpoint groups. Contract tests come from the pytest
    suite.
 4. **Money and messages:** M-Pesa and Kopo Kopo, billing, SMS, email, notifications.

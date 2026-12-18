@@ -21,6 +21,9 @@ type Config struct {
 
 	SiteURL          string // where people open Syltech (SITE_URL, else PUBLIC_BASE_URL)
 	WGPublicEndpoint string // host:port routers dial
+
+	SecretKey string // DJANGO_SECRET_KEY: the live endpoint's token is derived from it
+	LiveAddr  string // where the dashboard reads the live picture (inside the Docker network only)
 }
 
 func env(k, def string) string {
@@ -59,5 +62,7 @@ func Load() Config {
 
 		SiteURL:          env("SITE_URL", os.Getenv("PUBLIC_BASE_URL")),
 		WGPublicEndpoint: os.Getenv("WG_PUBLIC_ENDPOINT"),
+		SecretKey:        os.Getenv("DJANGO_SECRET_KEY"),
+		LiveAddr:         env("SYLD_LIVE_ADDR", ":8090"),
 	}
 }

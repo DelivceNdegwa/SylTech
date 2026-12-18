@@ -46,6 +46,31 @@ def _since_key(router_id) -> str:
     return f"live:since:{router_id}"
 
 
+def states(router_ids) -> list[dict]:
+    """The latest live picture of each router (missing = no fresh reading). With GO_GATEWAY, syld collects and keeps
+    it in memory; it's read over the Docker network with a token derived from the shared secret."""
+    from django.conf import settings
+
+    if not router_ids:
+        return []
+    if not settings.GO_GATEWAY:
+        return list(cache.get_many([state_key(i) for i in router_ids]).values())
+    import hashlib
+    import json
+    import logging
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+
+    token = hashlib.sha256(f"syltech-live:{settings.SECRET_KEY}".encode()).hexdigest()
+    url = f"{settings.SYLD_LIVE_URL}/live?" + urlencode([("router", str(i)) for i in router_ids])
+    try:
+        with urlopen(Request(url, headers={"X-Syltech-Token": token}), timeout=3) as res:  # noqa: S310 (fixed URL)
+            return list(json.load(res).values())
+    except (OSError, ValueError) as exc:  # syld restarting: show nobody rather than fail the page
+        logging.getLogger(__name__).warning("live picture unavailable: %s", exc)
+        return []
+
+
 def watched_since(router_ids) -> dict:
     """When the collector started seeing each router (kept while it keeps reporting)."""
     got = cache.get_many([_since_key(r) for r in router_ids])

@@ -246,3 +246,42 @@ func nonNil[T any](s []T) []T {
 	}
 	return s
 }
+
+// ErrBusy: another job had the router for the whole wait.
+var ErrBusy = errors.New("router busy")
+
+// Session runs fn on a connection to the router, holding its lock (one job per router at a time). It waits up to
+// wait for a job already talking to the router to finish.
+func (rs *Routers) Session(ctx context.Context, id string, wait time.Duration, fn func(*routeros.Client) error) error {
+	deadline := time.Now().Add(wait)
+	for {
+		unlock, ok := rs.lock(id)
+		if ok {
+			defer unlock()
+			break
+		}
+		if time.Now().After(deadline) {
+			return ErrBusy
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+	release, err := rs.slot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	t, err := rs.load(ctx, id)
+	if err != nil {
+		return err
+	}
+	c, err := rs.dial(t)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return fn(c)
+}

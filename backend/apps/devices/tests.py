@@ -343,3 +343,23 @@ def test_a_speed_test_on_demo_routers_says_there_is_no_router_to_check(net):
     assert speedtest.watch(t.pk) == "no device"
     t.refresh_from_db()
     assert "this device's own internet" in speedtest.router_check(t)
+
+
+def test_with_the_go_gateway_the_live_picture_comes_from_syld(client, net, settings):
+    import hashlib
+    import io
+
+    user, _, r, _, jane = net
+    settings.GO_GATEWAY, settings.SYLD_LIVE_URL = True, "http://syld.test:8090"
+    row = {"kind": "pppoe", "login": "jane", "mac": "", "ip": "", "uptime": 60, "signal": None, "ap": "", "down_bps": 0,
+           "cap_bps": 5_000_000, "plan_kbps": 5000, "down_bytes": 0, "up_bytes": 0, "device": "", "maker": "",
+           "private_mac": False, "sub": str(jane.pk), "name": "Jane W", "package": "Home 5M", "issues": []}
+    body = json.dumps({str(r.pk): {"at": 1.0, "router": str(r.pk), "router_name": "Tower", "site": "Kahawa", "rows": [row]}})
+    with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(body.encode())) as get:
+        s = call(client, "get", "/analytics/live", user).json()
+    req = get.call_args.args[0]
+    assert req.full_url == f"http://syld.test:8090/live?router={r.pk}"
+    assert req.get_header("X-syltech-token") == hashlib.sha256(f"syltech-live:{settings.SECRET_KEY}".encode()).hexdigest()
+    assert s["online"] == 1
+    with mock.patch("urllib.request.urlopen", side_effect=OSError("down")):
+        assert live.states([r.pk]) == []  # syld restarting: nobody shown, the page still works
