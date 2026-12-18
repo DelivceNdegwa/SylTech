@@ -13,10 +13,10 @@ import { usePoll } from "@/lib/routers";
 import { relative, STATE_LABEL, type SubState } from "@/lib/subscribers";
 import { useSession } from "@/lib/session";
 
-type Kind = "pppoe" | "hotspot";
+type Kind = "all" | "pppoe" | "hotspot";
 type Status = "all" | "online" | "offline" | "offline3d" | "near" | "disabled" | "unknown";
 type Row = {
-  sub: string | null; name: string; login: string; phone: string; ip: string; mac: string; device: string;
+  sub: string | null; kind: "pppoe" | "hotspot" | ""; name: string; login: string; phone: string; ip: string; mac: string; device: string;
   uptime: number | null; router: string; router_id: string | null; down_bytes: number; up_bytes: number;
   down_bps: number; plan_kbps: number | null; plan_up_kbps: number | null; package: string; sessions: number;
   state: SubState | "unknown"; online: boolean; expires_at: string | null; last_seen_at: string | null;
@@ -36,7 +36,7 @@ const PAGE = 50;
 
 export default function MonitorPage() {
   const { isp } = useSession();
-  const [kind, setKind] = useState<Kind>("pppoe");
+  const [kind, setKind] = useState<Kind>("all");
   const [router, setRouter] = useState("");
   const [status, setStatus] = useState<Status>("all");
   const [typed, setTyped] = useState("");
@@ -71,7 +71,7 @@ export default function MonitorPage() {
     if (!r.router_id) return;
     setMsg("");
     try {
-      await api("/analytics/live/monitor/disconnect", { method: "POST", body: { router_id: r.router_id, kind, login: r.login } });
+      await api("/analytics/live/monitor/disconnect", { method: "POST", body: { router_id: r.router_id, kind: r.kind || kind, login: r.login } });
       setMsg(`${r.name || r.login} was disconnected. Their device usually reconnects within a minute.`);
     } catch (e) { setMsg(e instanceof ApiError ? e.message : "Couldn't disconnect them."); }
   }
@@ -89,8 +89,10 @@ export default function MonitorPage() {
         actions={<Link href="/speed-test" className="inline-flex h-10 items-center gap-2 rounded-lg border border-line-strong px-4 text-sm hover:border-ink/40"><Gauge size={16} /> Speed test</Link>} />
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Segmented label="Kind" value={kind} onChange={(k) => { setKind(k); setRouter(""); }}
-          options={[{ value: "pppoe", label: "PPPoE (home)" }, { value: "hotspot", label: "Hotspot" }]} />
+        <div data-tour="monitor-kind">
+          <Segmented label="Kind" value={kind} onChange={(k) => { setKind(k); setRouter(""); }}
+            options={[{ value: "all", label: "All" }, { value: "pppoe", label: "PPPoE (home)" }, { value: "hotspot", label: "Hotspot" }]} />
+        </div>
         <div role="tablist" aria-label="Router" data-tour="monitor-routers" className="flex flex-wrap gap-1.5">
           {[{ id: "", name: "All routers", status: "online" }, ...(data?.routers ?? [])].map((r) => (
             <button key={r.id} role="tab" aria-selected={router === r.id} onClick={() => setRouter(r.id)}
@@ -150,6 +152,7 @@ export default function MonitorPage() {
                     <td className="px-4 py-3">
                       <div className="text-ink">{r.name || r.login}</div>
                       <div className="font-mono text-xs text-muted">{r.login}{r.phone ? ` · ${r.phone}` : ""}</div>
+                      {kind === "all" && r.kind && <div className="text-xs text-muted">{r.kind === "pppoe" ? "PPPoE (home)" : "Hotspot"}</div>}
                     </td>
                     <td className="px-4 py-3">
                       {r.online ? <Led color={r.issues ? "amber" : "green"}>Online{r.router ? ` · ${r.router}` : ""}</Led>

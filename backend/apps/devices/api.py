@@ -235,7 +235,7 @@ def subscriber_live(request, sub_id: UUID):
 # ---- Live monitor: every account of one kind, online or not --------------------------------------------------
 
 class MonitorQ(Schema):
-    kind: Literal["pppoe", "hotspot"] = "pppoe"
+    kind: Literal["all", "pppoe", "hotspot"] = "all"
     router: UUID | None = None
     status: Literal["all", "online", "offline", "offline3d", "near", "disabled", "unknown"] = "all"
     q: str = Field("", max_length=60)
@@ -254,7 +254,9 @@ def _monitor_rows(isp_id, kind: str, router_id: UUID | None, now):
     for r in live:
         if r["sub"]:
             by_sub.setdefault(r["sub"], []).append(r)
-    qs = Subscriber.objects.filter(isp_id=isp_id, kind=kind)
+    qs = Subscriber.objects.filter(isp_id=isp_id)
+    if kind != "all":
+        qs = qs.filter(kind=kind)
     if router_id:  # accounts seen on this router, and whoever is online there now
         qs = qs.filter(Q(router_id=router_id) | Q(pk__in=list(by_sub)))
     subs = (qs.select_related("package__bandwidth")
@@ -272,7 +274,8 @@ def _monitor_rows(isp_id, kind: str, router_id: UUID | None, now):
         online = bool(sess)
         down_bps = sum(x.get("down_bps") or 0 for x in sess)
         rows.append({
-            "sub": str(s.pk), "name": s.full_name, "login": s.username or s.mac_address, "phone": s.phone,
+            "sub": str(s.pk), "kind": s.kind, "name": s.full_name, "login": s.username or s.mac_address,
+            "phone": s.phone,
             "ip": first.get("ip", ""), "mac": first.get("mac", "") or s.mac_address,
             "device": first.get("device") or first.get("maker", ""), "uptime": first.get("uptime"),
             "router": first.get("router", ""), "router_id": first.get("router_id"),
@@ -288,7 +291,8 @@ def _monitor_rows(isp_id, kind: str, router_id: UUID | None, now):
         })
     for r in live:  # on the router but not a Syltech customer (added by hand, or an old account)
         if not r["sub"]:
-            rows.append({"sub": None, "name": "", "login": r.get("login", ""), "phone": "", "ip": r.get("ip", ""),
+            rows.append({"sub": None, "kind": r.get("kind", ""), "name": "", "login": r.get("login", ""),
+                         "phone": "", "ip": r.get("ip", ""),
                          "mac": r.get("mac", ""), "device": r.get("device") or r.get("maker", ""),
                          "uptime": r.get("uptime"), "router": r.get("router", ""), "router_id": r.get("router_id"),
                          "down_bytes": r.get("down_bytes") or 0, "up_bytes": r.get("up_bytes") or 0,
@@ -314,7 +318,8 @@ def _monitor_filter(rows, status: str, term: str):
 
 @router.get("/monitor")
 def monitor(request, q: Query[MonitorQ]):
-    """The Live monitor: every PPPoE (or hotspot) account with its live session if it has one, online first."""
+    """The Live monitor: every account (or only PPPoE / hotspot) with its live session if it has one, online
+    first."""
     ctx = get_tenant(request)
     now = timezone.now()
     rows, fresh, total = _monitor_rows(ctx.isp.pk, q.kind, q.router, now)
@@ -328,8 +333,10 @@ def monitor(request, q: Query[MonitorQ]):
         "traffic_bytes": sum(r["down_bytes"] + r["up_bytes"] for r in online),
         "sessions": sum(r["sessions"] for r in online),
     }
-    routers = list(Router.objects.filter(isp_id=ctx.isp.pk, enabled=True, mode__in=[q.kind, Router.Mode.BOTH])
-                   .order_by("name").values("id", "name", "status", "site")[:100])
+    rq = Router.objects.filter(isp_id=ctx.isp.pk, enabled=True)
+    if q.kind != "all":
+        rq = rq.filter(mode__in=[q.kind, Router.Mode.BOTH])
+    routers = list(rq.order_by("name").values("id", "name", "status", "site")[:100])
     rows = _monitor_filter(rows, q.status, q.q)
     rows.sort(key=lambda r: (not r["online"], -(r["down_bps"] or 0), (r["name"] or r["login"]).lower()))
     start = (q.page - 1) * q.page_size

@@ -214,6 +214,13 @@ def test_live_monitor_lists_everyone_online_and_offline(client, net):
         res = call(client, "post", "/analytics/live/monitor/disconnect", user,
                    {"router_id": str(r.pk), "kind": "pppoe", "login": "jane"})
     assert res.status_code == 200 and cut.call_args.args == (str(r.pk), "pppoe", "jane")
+    cafe = Subscriber.objects.create(isp=isp, kind="hotspot", username="cafe1", package=home,
+                                     expires_at=timezone.now() + timedelta(hours=2))
+    every = call(client, "get", "/analytics/live/monitor", user).json()  # everyone, by default
+    assert {x["login"]: x["kind"] for x in every["items"]} == {"jane": "pppoe", "omar": "pppoe", "cafe1": "hotspot"}
+    assert every["items"][0]["login"] == "jane"
+    hs = call(client, "get", "/analytics/live/monitor?kind=hotspot", user).json()
+    assert [x["sub"] for x in hs["items"]] == [str(cafe.pk)]
 
 
 def test_speed_test_for_a_customer_and_a_package(client, net):
