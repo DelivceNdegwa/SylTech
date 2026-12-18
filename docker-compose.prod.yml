@@ -15,6 +15,8 @@ x-logging: &logging
 x-backend: &backend
   image: ghcr.io/delivcendegwa/syltech-api:${IMAGE_TAG:-latest}
   env_file: .env
+  environment:
+    GO_GATEWAY: "1"   # Go rewrite: syld owns the tunnels (backend/config/settings.py)
   depends_on:
     pgbouncer: { condition: service_started }
     redis: { condition: service_healthy }
@@ -114,21 +116,39 @@ services:
     mem_limit: 200m
 
   # WireGuard hub and the only worker for the `router` queue (it alone can reach routers' tunnel addresses).
+  # The tunnel hubs and router status, in Go (server/, `syld gateway`): WireGuard through netlink and the OpenVPN
+  # hub as its child process. Talks to Postgres directly (one small pool, no pgbouncer).
   router-gateway:
-    <<: *backend
-    image: ghcr.io/delivcendegwa/syltech-gateway:${IMAGE_TAG:-latest}
-    user: "0:0"
+    image: ghcr.io/delivcendegwa/syltech-syld:${IMAGE_TAG:-latest}
+    command: ["gateway"]
+    env_file: .env
+    environment:
+      PGHOST: postgres
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun]   # OpenVPN hub for RouterOS 6 routers
-    command: /app/scripts/gateway-entrypoint.sh
-    environment:
-      GATEWAY_CONCURRENCY: "4"
     sysctls:
       net.ipv4.ip_forward: "0"
     ports:
       - "51820:51820/udp"
       - "1194:1194/tcp"   # RouterOS 6 routers (OpenVPN)
-    mem_limit: 400m
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    mem_limit: 64m
+    restart: unless-stopped
+    logging: *logging
+
+  # Router work Go doesn't do yet (verify, hotspot/PPPoE/Wi-Fi setup, the collector, speed tests). One Python
+  # process with threads, inside the gateway's network so it reaches routers through the tunnels.
+  router-worker:
+    <<: *backend
+    network_mode: "service:router-gateway"
+    command: celery -A config worker -l info -Q router -n router@%h --pool threads --concurrency 4
+    depends_on:
+      router-gateway: { condition: service_started }
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    mem_limit: 300m
 
   frontend:
     image: ghcr.io/delivcendegwa/syltech-frontend:${IMAGE_TAG:-latest}

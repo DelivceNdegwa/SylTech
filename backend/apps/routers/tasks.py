@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from celery import shared_task
+from django.conf import settings
 from django.core.cache import cache
 from django.utils import timezone
 
@@ -34,6 +35,8 @@ def router_lock(router_id: str, ttl: int = 60):
 
 @shared_task(name="apps.routers.add_peer", autoretry_for=(OSError,), retry_backoff=True, max_retries=5)
 def add_peer(router_id: str) -> None:
+    if settings.GO_GATEWAY:  # syld keeps the hubs in step with the database
+        return None
     router = Router.objects.filter(pk=router_id, connection=Router.Connection.VPN).first()
     if router is None:
         return
@@ -46,6 +49,8 @@ def add_peer(router_id: str) -> None:
 @shared_task(name="apps.routers.sync_openvpn")
 def sync_openvpn() -> int:
     """Rewrite the OpenVPN hub's logins and fixed addresses from the database (RouterOS 6 routers)."""
+    if settings.GO_GATEWAY:  # syld keeps the hubs in step with the database
+        return 0
     from . import openvpn
 
     if not openvpn.hub_available():
@@ -56,6 +61,8 @@ def sync_openvpn() -> int:
 
 @shared_task(name="apps.routers.replace_peer")
 def replace_peer(router_id: str, old_public_key: str) -> None:
+    if settings.GO_GATEWAY:  # syld keeps the hubs in step with the database
+        return None
     if old_public_key and wireguard.hub_available():
         wireguard.remove_peer(old_public_key)
     add_peer(router_id)
@@ -68,6 +75,8 @@ def replace_peer(router_id: str, old_public_key: str) -> None:
 
 @shared_task(name="apps.routers.remove_peer")
 def remove_peer(public_key: str) -> None:
+    if settings.GO_GATEWAY:  # syld keeps the hubs in step with the database
+        return None
     if wireguard.hub_available():
         wireguard.remove_peer(public_key)
 
@@ -75,6 +84,8 @@ def remove_peer(public_key: str) -> None:
 @shared_task(name="apps.routers.sync_peers")
 def sync_peers() -> dict:
     """Make wg0's peer list match the database. Runs at gateway start-up and every few minutes."""
+    if settings.GO_GATEWAY:  # syld keeps the hubs in step with the database
+        return {}
     ovpn = sync_openvpn()
     if not wireguard.hub_available():
         return {"skipped": "no wg0", "openvpn": ovpn}
@@ -94,6 +105,8 @@ def sync_peers() -> dict:
 @shared_task(name="apps.routers.poll_handshakes")
 def poll_handshakes() -> None:
     """Every few seconds: notice tunnels coming up (-> verify) and going quiet (-> offline)."""
+    if settings.GO_GATEWAY:  # syld keeps the hubs in step with the database
+        return None
     from . import openvpn
 
     wg_up, ovpn_up = wireguard.hub_available(), openvpn.hub_available()

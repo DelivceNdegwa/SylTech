@@ -78,6 +78,57 @@ jobs:
       - name: Static site config is valid
         run: docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
 
+  # The Go server (server/): tests run against a database migrated by Django, with the demo data loaded.
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: syltech
+          POSTGRES_USER: syltech
+          POSTGRES_PASSWORD: syltech
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U syltech" --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+    env:
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      REDIS_URL: redis://localhost:6379/0
+      REDIS_CACHE_URL: redis://localhost:6379/1
+      CELERY_BROKER_URL: redis://localhost:6379/0
+      CELERY_RESULT_BACKEND: redis://localhost:6379/2
+      DJANGO_DEBUG: "1"
+      TEST_DATABASE_URL: postgres://syltech:syltech@localhost:5432/syltech?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.10.2"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Database schema and demo data (Django owns the schema until the switch-over)
+        working-directory: backend
+        run: |
+          uv python install 3.13 && uv sync --frozen
+          export DJANGO_SECRET_KEY=$(openssl rand -hex 32) WG_SERVER_PRIVATE_KEY=$(openssl rand -base64 32)
+          export FIELD_ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')
+          uv run python manage.py migrate -v0 && uv run python manage.py seed_demo
+      - name: Go
+        working-directory: server
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+          go vet ./...
+          go test -race -count=1 ./...
+
   # Deployment files: a typo here only shows when deploying, so check them on every push.
   infra:
     runs-on: ubuntu-latest
@@ -109,12 +160,13 @@ jobs:
           docker buildx build --target runtime -t syltech-api:ci backend
           docker buildx build --target gateway -t syltech-gateway:ci backend
           docker buildx build --target prod -t syltech-frontend:ci frontend
+          docker buildx build --target gateway -t syltech-syld:ci server
 
   # main and go-rewrite: build the images here (servers never build) and push them to GitHub's registry.
   # Only main moves the `latest` tag; go-rewrite images are known by their commit only.
   publish:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/go-rewrite')
-    needs: [backend, frontend, infra]
+    needs: [backend, frontend, infra, go]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -155,6 +207,16 @@ jobs:
           tags: ghcr.io/delivcendegwa/syltech-frontend:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-frontend:latest') || '' }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Go server image (syld)
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          target: gateway
+          push: true
+          tags: ghcr.io/delivcendegwa/syltech-syld:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-syld:latest') || '' }}
+          cache-from: type=gha,scope=syld
+          cache-to: type=gha,mode=max,scope=syld
 
   # main goes to the staging server, go-rewrite to the 2 GB test server (infra/ansible/inventory-test.ini).
   deploy:

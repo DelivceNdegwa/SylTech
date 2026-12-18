@@ -1,0 +1,81 @@
+// syld is Syltech's server in one binary. Roles so far:
+//
+//	syld gateway   the router tunnel hubs (WireGuard + OpenVPN) and router status
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"syltech/internal/base"
+	"syltech/internal/fernet"
+	"syltech/internal/routers"
+	"syltech/internal/tunnel"
+)
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: syld gateway")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var err error
+	switch os.Args[1] {
+	case "gateway":
+		err = gateway(ctx, base.Load())
+	default:
+		err = fmt.Errorf("unknown command %q", os.Args[1])
+	}
+	if err != nil {
+		slog.Error("syld stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func gateway(ctx context.Context, cfg base.Config) error {
+	db, err := base.Connect(ctx, cfg.DatabaseURL, 4)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer db.Close()
+	keys, err := fernet.Parse(cfg.EncryptionKey)
+	if err != nil {
+		return fmt.Errorf("FIELD_ENCRYPTION_KEY: %w", err)
+	}
+	hub := &routers.Hub{Store: routers.Store{DB: db}, Keys: keys}
+
+	if cfg.WGPrivateKey != "" {
+		wg, err := tunnel.OpenWireGuard()
+		if err != nil {
+			return err
+		}
+		addr, err := wg.Up(cfg.WGPrivateKey, cfg.WGSubnet, cfg.WGPort)
+		if err != nil {
+			return fmt.Errorf("wg0: %w", err)
+		}
+		slog.Info("WireGuard hub up", "address", addr, "port", cfg.WGPort)
+		hub.WG = wg
+	}
+	ovpn, err := tunnel.NewOpenVPN(cfg.OVPNDir, cfg.OVPNSubnet, cfg.OVPNPort)
+	if err != nil {
+		return err
+	}
+	hub.OVPN = ovpn
+	go func() {
+		// RouterOS 6 only: if OpenVPN can't run, WireGuard routers are unaffected.
+		if err := ovpn.Run(ctx); err != nil {
+			slog.Error("OpenVPN hub failed; RouterOS 6 routers can't connect", "err", err)
+		}
+	}()
+	hub.Up = func(id string) { slog.Info("tunnel up, router to be verified", "router", id) } // verify: next step
+
+	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
+	return nil
+}

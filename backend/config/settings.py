@@ -183,6 +183,8 @@ CELERY_TIMEZONE = "Africa/Nairobi"
 # Direct (LAN) router connections are a development convenience only.
 ROUTER_ALLOW_DIRECT_CONNECTIONS = env_bool("ROUTER_ALLOW_DIRECT_CONNECTIONS", DEBUG)
 ROUTER_CONNECT_TIMEOUT = float(env("ROUTER_CONNECT_TIMEOUT", "5"))
+# Go rewrite (test server): syld runs the tunnel hubs and router status, so the Python tunnel tasks stand down.
+GO_GATEWAY = env_bool("GO_GATEWAY", False)
 
 # --- Payments ----------------------------------------------------------------
 # Public HTTPS address Safaricom calls back (M-Pesa results). Must be reachable from the internet.
@@ -244,6 +246,8 @@ CELERY_BEAT_SCHEDULE = {
     "devices-prune": {"task": "apps.devices.prune", "schedule": crontab(hour=4, minute=25)},
     "mail-prune": {"task": "apps.mail.prune", "schedule": crontab(hour=4, minute=35)},
 }
+if GO_GATEWAY:  # syld's own 5-second loop does both
+    del CELERY_BEAT_SCHEDULE["routers-poll-handshakes"], CELERY_BEAT_SCHEDULE["routers-sync-peers"]
 
 # --- i18n / static ----------------------------------------------------------
 LANGUAGE_CODE = "en-us"

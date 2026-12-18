@@ -1,0 +1,57 @@
+// Package base holds what every part of syld shares: settings, the database pool and the background runner.
+package base
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+)
+
+type Config struct {
+	DatabaseURL   string
+	EncryptionKey string // FIELD_ENCRYPTION_KEY: Django's Fernet master key(s)
+
+	WGPrivateKey string
+	WGSubnet     string
+	WGPort       int
+	OVPNSubnet   string
+	OVPNPort     int
+	OVPNDir      string
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(k string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(k)); err == nil {
+		return n
+	}
+	return def
+}
+
+// Load reads the same .env the Django services use. syld talks to Postgres directly (DATABASE_URL, or built
+// from POSTGRES_*): one process with one small pool needs no pgbouncer.
+func Load() Config {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		u := url.URL{Scheme: "postgres", Host: fmt.Sprintf("%s:%s", env("PGHOST", "postgres"), env("PGPORT", "5432")),
+			User: url.UserPassword(env("POSTGRES_USER", "syltech"), os.Getenv("POSTGRES_PASSWORD")),
+			Path: "/" + env("POSTGRES_DB", "syltech"), RawQuery: "sslmode=disable"}
+		dsn = u.String()
+	}
+	return Config{
+		DatabaseURL:   dsn,
+		EncryptionKey: os.Getenv("FIELD_ENCRYPTION_KEY"),
+		WGPrivateKey:  os.Getenv("WG_SERVER_PRIVATE_KEY"),
+		WGSubnet:      env("WG_VPN_SUBNET", "10.66.0.0/16"),
+		WGPort:        envInt("WG_LISTEN_PORT", 51820),
+		OVPNSubnet:    env("OVPN_SUBNET", "10.67.0.0/16"),
+		OVPNPort:      envInt("OVPN_PORT", 1194),
+		OVPNDir:       env("OVPN_RUN_DIR", "/run/syltech-ovpn"),
+	}
+}
