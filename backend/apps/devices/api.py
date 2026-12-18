@@ -15,6 +15,7 @@ from ninja import Field, Query, Schema
 from ninja import Router as NinjaRouter
 
 from apps.accounts.auth import get_tenant, jwt_auth
+from apps.core import syld
 from apps.core.errors import NotFound
 from apps.routers.models import Router
 
@@ -360,7 +361,7 @@ def disconnect(request, data: DisconnectIn):
     r = Router.objects.filter(isp=ctx.isp, pk=data.router_id).first()
     if r is None:
         raise NotFound("No such router.")
-    speedtest.disconnect.delay(str(r.pk), data.kind, data.login)
+    syld.start(speedtest.disconnect, str(r.pk), data.kind, data.login)
     audit.record("router.session_cut", request=request, isp=ctx.isp, target=r, payload={"login": data.login})
     return {"ok": True}
 
@@ -441,11 +442,11 @@ def speed_start(request, data: SpeedStartIn):
     t.save()
     if t.target == SpeedTest.Target.CUSTOMER:
         speedtest.network_check(t, request)
-        speedtest.watch.delay(t.pk)
+        syld.start(speedtest.watch, t.pk)
     else:
         t.status = "ready"
         t.save(update_fields=["status"])
-        speedtest.add_test_login.delay(t.pk, password)
+        syld.start(speedtest.add_test_login, t.pk, password)
     return {**speedtest.out(t), "password": password,
             "valid_minutes": speedtest.TEST_LOGIN_MINUTES if password else None}
 
@@ -462,7 +463,7 @@ def speed_run(request, test_id: int):
     t.status, t.router_note = "running", ""
     t.save(update_fields=["status", "router_note"])
     speedtest.network_check(t, request)
-    speedtest.watch.delay(t.pk)
+    syld.start(speedtest.watch, t.pk)
     return speedtest.out(t)
 
 

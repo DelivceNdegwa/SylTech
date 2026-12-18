@@ -95,7 +95,8 @@ services:
 
   api:
     <<: *backend
-    environment:
+    environment:   # replaces x-backend's map (YAML merges one level), so GO_GATEWAY is repeated here
+      GO_GATEWAY: "1"
       WEB_CONCURRENCY: "2"
       WEB_THREADS: "8"
     healthcheck:
@@ -115,9 +116,9 @@ services:
     command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
     mem_limit: 200m
 
-  # WireGuard hub and the only worker for the `router` queue (it alone can reach routers' tunnel addresses).
-  # The tunnel hubs and router status, in Go (server/, `syld gateway`): WireGuard through netlink and the OpenVPN
-  # hub as its child process. Talks to Postgres directly (one small pool, no pgbouncer).
+  # Everything that talks to routers, in Go (server/, `syld gateway`): the tunnel hubs (WireGuard through netlink,
+  # OpenVPN as its child process), status and health, setups, package sync, the live collector and router jobs.
+  # Talks to Postgres directly (one small pool, no pgbouncer). Django reaches it on port 8090 inside this network.
   router-gateway:
     image: ghcr.io/delivcendegwa/syltech-syld:${IMAGE_TAG:-latest}
     command: ["gateway"]
@@ -137,18 +138,6 @@ services:
     mem_limit: 64m
     restart: unless-stopped
     logging: *logging
-
-  # Router work Go doesn't do yet (verify, hotspot/PPPoE/Wi-Fi setup, the collector, speed tests). One Python
-  # process with threads, inside the gateway's network so it reaches routers through the tunnels.
-  router-worker:
-    <<: *backend
-    network_mode: "service:router-gateway"
-    command: celery -A config worker -l info -Q router -n router@%h --pool threads --concurrency 4
-    depends_on:
-      router-gateway: { condition: service_started }
-      redis: { condition: service_healthy }
-      migrate: { condition: service_completed_successfully }
-    mem_limit: 300m
 
   frontend:
     image: ghcr.io/delivcendegwa/syltech-frontend:${IMAGE_TAG:-latest}

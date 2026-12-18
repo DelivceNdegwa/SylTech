@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"syltech/internal/base"
 )
 
 func TestParsersAndNames(t *testing.T) {
@@ -211,13 +213,13 @@ func TestAHealthySessionIsLiveStateOnlyAndServedToTheDashboard(t *testing.T) {
 	}
 
 	// the dashboard reads it with the token, nobody else
-	srv := httptest.NewServer(n.c.Handler(Token("s3cret")))
+	srv := httptest.NewServer(base.Internal(base.InternalToken("s3cret"), n.c))
 	defer srv.Close()
 	req, _ := http.NewRequest("GET", srv.URL+"/live?router="+n.router.id, nil)
 	if res, _ := http.DefaultClient.Do(req); res.StatusCode != http.StatusForbidden {
 		t.Fatal("no token, no data")
 	}
-	req.Header.Set("X-Syltech-Token", Token("s3cret"))
+	req.Header.Set("X-Syltech-Token", base.InternalToken("s3cret"))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

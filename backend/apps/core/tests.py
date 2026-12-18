@@ -155,3 +155,25 @@ def test_tour_progress_is_remembered(client, free_tier):
     tour = call(client, "get", "/auth/me", user).json()["tour"]
     assert tour["done"] == ["routers", "start"] and tour["seen"]
     assert call(client, "put", "/auth/me/tour", user, {"done": ["<script>"]}).status_code in (400, 422)
+
+
+def test_router_jobs_go_to_syld_with_the_go_gateway(settings):
+    import json
+    from unittest import mock
+
+    from apps.core import syld
+    from apps.routers import tasks
+
+    with mock.patch.object(tasks.apply_wifi, "delay") as delay:
+        syld.start(tasks.apply_wifi, "r1", True)
+    delay.assert_called_once_with("r1", True)  # without Go: Celery, as before
+
+    settings.GO_GATEWAY, settings.SYLD_LIVE_URL = True, "http://syld.test:8090"
+    with mock.patch("apps.core.syld.urlopen") as post:
+        syld.start(tasks.apply_wifi, "r1", True)
+    req = post.call_args.args[0]
+    assert req.full_url == "http://syld.test:8090/run" and req.get_method() == "POST"
+    assert json.loads(req.data) == {"task": "apps.routers.apply_wifi", "args": ["r1", True]}
+    assert req.get_header("X-syltech-token") == syld.token()
+    with mock.patch("apps.core.syld.urlopen", side_effect=OSError("down")):
+        syld.start(tasks.apply_wifi, "r1")  # syld restarting: logged, the request still succeeds

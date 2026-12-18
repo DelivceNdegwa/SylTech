@@ -98,7 +98,11 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "package-sync", 2*time.Second, rs.PackageSyncs)
 	// who's online on every router, once a minute; the dashboard reads it from memory over the internal port
 	lv := &live.Collector{DB: db, Routers: rs}
-	srv := &http.Server{Addr: cfg.LiveAddr, Handler: lv.Handler(live.Token(cfg.SecretKey)), ReadHeaderTimeout: 5 * time.Second}
+	// Django's way in (until the API is in Go): the live picture, and the router jobs it starts
+	mux := http.NewServeMux()
+	mux.Handle("GET /live", lv)
+	mux.Handle("POST /run", routers.Runner{Routers: rs, Ctx: ctx})
+	srv := &http.Server{Addr: cfg.LiveAddr, Handler: base.Internal(base.InternalToken(cfg.SecretKey), mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("live endpoint failed", "err", err)
@@ -107,6 +111,7 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go func() { <-ctx.Done(); _ = srv.Close() }()
 	go base.Every(ctx, "live", time.Minute, lv.CollectAll)
 	go base.Every(ctx, "paid-offline", 5*time.Minute, lv.PaidOffline)
+	go base.Every(ctx, "speedtest-cleanup", time.Minute, rs.RemoveTestLogins)
 	go base.Every(ctx, "prune-issues", 24*time.Hour, lv.Prune)
 	go base.Every(ctx, "prune-samples", time.Hour, rs.PruneSamples)
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)

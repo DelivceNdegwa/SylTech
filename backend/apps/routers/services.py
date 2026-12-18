@@ -4,6 +4,7 @@ from django.utils import timezone
 from django.utils.crypto import get_random_string
 
 from apps.audit import services as audit
+from apps.core import syld
 from apps.core.errors import ApiError, Conflict
 from apps.tenancy import limits
 
@@ -64,9 +65,9 @@ def create_router(*, isp, name: str, site: str, mode: str, connection_type: str 
     from . import tasks
 
     if router.connection == Router.Connection.VPN:
-        transaction.on_commit(lambda: tasks.add_peer.delay(str(router.pk)))
+        transaction.on_commit(lambda: syld.start(tasks.add_peer, str(router.pk)))
     else:
-        transaction.on_commit(lambda: tasks.verify_router.delay(str(router.pk)))
+        transaction.on_commit(lambda: syld.start(tasks.verify_router, str(router.pk)))
     return router
 
 
@@ -88,7 +89,7 @@ def rotate_credentials(router: Router, request=None) -> Router:
         router.save()
         event(router, "rotated", "Credentials replaced. Paste the new setup script.")
         audit.record("router.credentials_rotated", request=request, isp=router.isp, target=router)
-    transaction.on_commit(lambda: tasks.replace_peer.delay(str(router.pk), old_key))
+    transaction.on_commit(lambda: syld.start(tasks.replace_peer, str(router.pk), old_key))
     return router
 
 
@@ -104,9 +105,9 @@ def delete_router(router: Router, request=None) -> None:
 
     transaction.on_commit(forget_near)
     if key:
-        transaction.on_commit(lambda: tasks.remove_peer.delay(key))
+        transaction.on_commit(lambda: syld.start(tasks.remove_peer, key))
     if was_openvpn:  # its login and address file go, and its session is dropped
-        transaction.on_commit(lambda: tasks.sync_openvpn.delay())
+        transaction.on_commit(lambda: syld.start(tasks.sync_openvpn))
 
 
 def set_status(router: Router, status: str, message: str = "", **fields) -> None:
@@ -157,5 +158,5 @@ def set_enabled(router: Router, enabled: bool, request=None) -> Router:
     if enabled:
         from . import tasks
 
-        transaction.on_commit(lambda: tasks.verify_router.delay(str(router.pk)))
+        transaction.on_commit(lambda: syld.start(tasks.verify_router, str(router.pk)))
     return router

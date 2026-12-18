@@ -55,16 +55,16 @@ def states(router_ids) -> list[dict]:
         return []
     if not settings.GO_GATEWAY:
         return list(cache.get_many([state_key(i) for i in router_ids]).values())
-    import hashlib
     import json
     import logging
     from urllib.parse import urlencode
     from urllib.request import Request, urlopen
 
-    token = hashlib.sha256(f"syltech-live:{settings.SECRET_KEY}".encode()).hexdigest()
+    from apps.core.syld import token
+
     url = f"{settings.SYLD_LIVE_URL}/live?" + urlencode([("router", str(i)) for i in router_ids])
     try:
-        with urlopen(Request(url, headers={"X-Syltech-Token": token}), timeout=3) as res:  # noqa: S310 (fixed URL)
+        with urlopen(Request(url, headers={"X-Syltech-Token": token()}), timeout=3) as res:  # noqa: S310 (fixed URL)
             return list(json.load(res).values())
     except (OSError, ValueError) as exc:  # syld restarting: show nobody rather than fail the page
         logging.getLogger(__name__).warning("live picture unavailable: %s", exc)

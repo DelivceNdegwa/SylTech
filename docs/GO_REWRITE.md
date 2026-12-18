@@ -58,8 +58,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      (`packages_changed_at` newer than `packages_synced_at` is the queue), and the live collector. The live picture
      stays in `syld`'s memory; until the API is in Go, Django reads it from `http://router-gateway:8090/live` with
      a token derived from `DJANGO_SECRET_KEY`.
-   - Still in Python (the `router-worker`): Wi-Fi name changes, the router side of speed tests, cutting a session,
-     and escalating router outages.
+   - Router jobs Django starts (Wi-Fi name, verify, cutting a session, speed-test watch and login) go to
+     `POST /run` on the same port with the Celery task's name (`apps/core/syld.py`); jobs `syld`'s loops already
+     do are skipped. The Python `router-worker` is gone. Escalating router outages stays in Python until step 4
+     (it sends SMS and email).
 3. **API:** sign-in (the same cookies and JWT), then the endpoint groups. Contract tests come from the pytest
    suite.
 4. **Money and messages:** M-Pesa and Kopo Kopo, billing, SMS, email, notifications.

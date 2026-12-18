@@ -28,6 +28,7 @@ from ninja import Field, Schema
 from ninja import Router as NinjaRouter
 from ninja.security import HttpBearer
 
+from apps.core import syld
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit, client_ip
 from apps.devices.api import SpeedResultIn
@@ -629,7 +630,7 @@ def speed_test_start(request, sub_id: UUID):
     t.save()
     speedtest.network_check(t, request)
     if t.login:
-        speedtest.watch.delay(t.pk)
+        syld.start(speedtest.watch, t.pk)
     return speedtest.out(t)
 
 

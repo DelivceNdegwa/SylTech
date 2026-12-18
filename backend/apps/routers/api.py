@@ -9,6 +9,7 @@ from ninja import Field, Query, Schema
 from ninja import Router as NinjaRouter
 
 from apps.accounts.auth import get_tenant, jwt_auth
+from apps.core import syld
 from apps.core.errors import NotFound
 from apps.geo import places
 
@@ -184,7 +185,7 @@ def set_wifi(request, router_id: UUID, data: WifiIn):
     obj.wifi_name = name
     from . import tasks
 
-    tasks.apply_wifi.delay(str(obj.pk), data.switch_on)
+    syld.start(tasks.apply_wifi, str(obj.pk), data.switch_on)
     audit.record("router.wifi_changed", request=request, isp=obj.isp, target=obj,
                  payload={"wifi_name": obj.effective_wifi_name, "switch_on": data.switch_on})
     return _detail(obj)
@@ -201,7 +202,7 @@ def apply_wifi_everywhere(request):
     ids = list(Router.objects.filter(isp=ctx.isp, enabled=True, wifi_name="").exclude(
         connection=Router.Connection.DEMO).values_list("id", flat=True)[:500])
     for rid in ids:
-        tasks.apply_wifi.delay(str(rid))
+        syld.start(tasks.apply_wifi, str(rid))
     audit.record("router.wifi_changed", request=request, isp=ctx.isp, target=ctx.isp,
                  payload={"routers": len(ids), "wifi_name": ctx.isp.wifi_name or ctx.isp.name})
     return {"ok": True}
@@ -217,7 +218,7 @@ def retry_hotspot(request, router_id: UUID):
     obj = _get(request, router_id, roles=WRITE_ROLES)
     Router.objects.filter(pk=obj.pk).update(hotspot_state="pending", hotspot_note="")
     obj.hotspot_state, obj.hotspot_note = "pending", ""
-    tasks.setup_hotspot.delay(str(obj.pk))
+    syld.start(tasks.setup_hotspot, str(obj.pk))
     audit.record("router.hotspot_setup", request=request, isp=obj.isp, target=obj)
     return _detail(obj)
 
@@ -233,7 +234,7 @@ def retry_pppoe(request, router_id: UUID):
     obj = _get(request, router_id, roles=WRITE_ROLES)
     Router.objects.filter(pk=obj.pk).update(pppoe_state="pending", pppoe_note="")
     obj.pppoe_state, obj.pppoe_note = "pending", ""
-    tasks.setup_pppoe.delay(str(obj.pk))
+    syld.start(tasks.setup_pppoe, str(obj.pk))
     audit.record("router.pppoe_setup", request=request, isp=obj.isp, target=obj)
     return _detail(obj)
 
@@ -337,7 +338,7 @@ def _use_tunnel(obj: Router, tunnel: str) -> None:
 
     if openvpn.switch_tunnel(obj, tunnel):
         services.event(obj, "tunnel", f"Using {obj.get_tunnel_display()}.")
-        tasks.sync_peers.delay()
+        syld.start(tasks.sync_peers)
 
 
 @router.get("/setup/{token}/{major}.rsc", auth=None)
@@ -365,7 +366,7 @@ def setup_download(request, token: str, major: str):
 @router.post("/{router_id}/check", response=OkOut)
 def check_router(request, router_id: UUID):
     obj = _get(request, router_id)
-    tasks.verify_router.delay(str(obj.pk))
+    syld.start(tasks.verify_router, str(obj.pk))
     return {"ok": True, "queued": True}
 
 
