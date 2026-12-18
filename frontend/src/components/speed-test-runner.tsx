@@ -3,11 +3,10 @@
 import { useState } from "react";
 import { Gauge } from "lucide-react";
 
+import { Speedometer } from "@/components/speedometer";
 import { Alert, Button, cx, Led } from "@/components/ui";
 import { ApiError } from "@/lib/api";
 import { type Measured, mbps, type Progress, runSpeedTest, type SpeedTestOut, verdict } from "@/lib/speedtest";
-
-const PHASE = { latency: "Checking the delay…", download: "Downloading…", upload: "Uploading…", done: "Saving…" };
 
 /** Runs the test on this device and shows the result against the package (burst and steady speed). `start` makes
  * the test on the server (so the router starts watching), `submit` saves what the device measured. */
@@ -18,11 +17,13 @@ export function SpeedTestRunner({ start, submit, refresh, onDone, label = "Start
   const [p, setP] = useState<Progress | null>(null);
   const [result, setResult] = useState<SpeedTestOut | null>(null);
   const [err, setErr] = useState("");
+  const [planOf, setPlanOf] = useState<SpeedTestOut["plan"] | null>(null);
 
   async function go() {
     setErr(""); setResult(null);
     try {
       const t = await start();
+      setPlanOf(t.plan);
       const m = await runSpeedTest(t.plan, setP);
       let done = await submit(t.id, m);
       setResult(done); setP(null);
@@ -40,15 +41,45 @@ export function SpeedTestRunner({ start, submit, refresh, onDone, label = "Start
   }
 
   const running = p !== null;
+  const plan = planOf;
+  // the plan's mark on the dial: download plan while downloading, upload plan while uploading
+  const planMbps = (phase: Progress["phase"]) => {
+    const k = phase === "upload" ? plan?.up_kbps : plan?.down_kbps;
+    return k ? k / 1000 : null;
+  };
+  // one bar for the whole test: delay is quick, download about 60%, upload the rest
+  const step = (x: Progress) => x.phase === "latency" ? 0.04 : x.phase === "download" ? 0.05 + x.fraction * 0.55
+    : x.phase === "upload" ? 0.6 + x.fraction * 0.38 : 1;
   return (
     <div className="flex flex-col gap-4">
-      {!running && <Button onClick={go} disabled={disabled} className="self-start"><Gauge size={16} /> {result ? "Test again" : label}</Button>}
+      {!running && !result && (
+        <div className="panel flex flex-col items-center px-5 py-6">
+          <Speedometer mbps={0} label="ready" />
+          <button type="button" onClick={go} disabled={disabled}
+            className="mt-4 inline-flex h-14 items-center gap-2 rounded-full bg-teal px-8 text-base font-medium text-teal-ink transition hover:bg-teal-hover active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50">
+            <Gauge size={18} /> {label}
+          </button>
+        </div>
+      )}
+      {!running && result && <Button onClick={go} disabled={disabled} className="self-start"><Gauge size={16} /> Test again</Button>}
       {running && (
-        <div className="panel px-5 py-5" aria-live="polite">
-          <p className="label-mono">{PHASE[p.phase]}</p>
-          <p className="readout mt-2 text-4xl text-ink">{p.phase === "download" || p.phase === "upload" ? mbps(p.kbps) : "…"}</p>
-          <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line"><span className="block h-full bg-ink transition-[width] duration-700" style={{ width: `${Math.round(p.fraction * 100)}%` }} /></div>
-          {p.samples.length > 1 && <Spark values={p.samples} />}
+        <div className="panel px-5 py-6" aria-live="polite" data-tour="speed-dial">
+          <Speedometer mbps={p.phase === "download" || p.phase === "upload" ? p.kbps / 1000 : 0}
+            label={p.phase === "upload" ? "upload" : p.phase === "download" ? "download" : p.phase === "latency" ? "checking the delay" : "saving"}
+            tone={p.phase === "upload" ? "ink" : "teal"} planMbps={planMbps(p.phase)} />
+          <div className="mx-auto mt-2 h-1 max-w-[340px] overflow-hidden rounded-full bg-line">
+            <span className="block h-full bg-ink/60 transition-[width] duration-700" style={{ width: `${Math.round(step(p) * 100)}%` }} />
+          </div>
+          <dl className="mx-auto mt-5 grid max-w-[340px] grid-cols-3 gap-2 text-center">
+            {[["Delay", p.latency_ms != null ? `${p.latency_ms} ms` : p.phase === "latency" ? "…" : "—", p.phase === "latency"],
+              ["Download", p.down_kbps != null ? mbps(p.down_kbps) : p.phase === "download" ? mbps(p.kbps) : "—", p.phase === "download"],
+              ["Upload", p.phase === "upload" ? mbps(p.kbps) : "—", p.phase === "upload"]].map(([k, val, on]) => (
+              <div key={k as string}>
+                <dt className={cx("text-xs", on ? "text-ink" : "text-muted")}>{k}</dt>
+                <dd className={cx("mt-0.5 font-mono text-sm tabular-nums", on ? "text-ink" : "text-ink-2")}>{val}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       )}
       {err && <Alert>{err}</Alert>}

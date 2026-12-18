@@ -7,7 +7,8 @@ export type Measured = {
   down_kbps: number; up_kbps: number; peak_down_kbps: number; peak_up_kbps: number;
   latency_ms: number; jitter_ms: number; server: string; down_samples: number[]; up_samples: number[];
 };
-export type Progress = { phase: "latency" | "download" | "upload" | "done"; kbps: number; fraction: number; samples: number[] };
+export type Progress = { phase: "latency" | "download" | "upload" | "done"; kbps: number; fraction: number; samples: number[];
+  latency_ms?: number | null; down_kbps?: number };
 export type SpeedTestOut = {
   id: number; target: "customer" | "package"; kind: string; login: string; status: string; router: string;
   subscriber: { id: string; name: string } | null; package: { id: string; name: string } | null;
@@ -106,8 +107,9 @@ export async function runSpeedTest(plan: Plan | null, onProgress: (p: Progress) 
   }).catch(() => {});
   onProgress({ phase: "latency", kbps: 0, fraction: 0, samples: [] });
   const lat = await latency();
-  const down = await measure(downFor, 6, downWorker, (kbps, i, s) => onProgress({ phase: "download", kbps, fraction: (i + 1) / downFor, samples: [...s] }));
-  const up = await measure(upFor, 4, upWorker, (kbps, i, s) => onProgress({ phase: "upload", kbps, fraction: (i + 1) / upFor, samples: [...s] }));
+  const down = await measure(downFor, 6, downWorker, (kbps, i, s) => onProgress({ phase: "download", kbps, fraction: (i + 1) / downFor, samples: [...s], latency_ms: lat.ms }));
+  const downDone = split(down, burst).sustained;
+  const up = await measure(upFor, 4, upWorker, (kbps, i, s) => onProgress({ phase: "upload", kbps, fraction: (i + 1) / upFor, samples: [...s], latency_ms: lat.ms, down_kbps: downDone }));
   onProgress({ phase: "done", kbps: 0, fraction: 1, samples: [] });
   const d = split(down, burst), u = split(up, burst);
   if (!d.peak) throw new Error("The download didn't start. Check that this device is online, then try again.");

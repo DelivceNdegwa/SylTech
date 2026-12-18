@@ -86,6 +86,8 @@ export const CHAPTERS: Chapter[] = [
       { route: "/speed-test", target: ["speed-target", "header"], mood: "point", title: "Speed test",
         body: "Test a customer, a package or a speed profile. The test runs on the device you're holding against Cloudflare's nearest server, like fast.com, so it matches what customers see. It shows the burst peak (the fast first seconds) against the package's burst, and the steady speed against the plan.",
         tip: "Syltech watches the login on the router during the test. If the router saw no traffic, the device wasn't on that connection. For a package, Syltech makes a 30-minute test login to sign in with." },
+      { route: "/speed-test", target: ["speed-dial", "speed-target"], mood: "point", title: "Watch it run",
+        body: "While the test runs, the dial fills to the speed right now and the amber mark is the plan, first for download, then upload. Below it you see the delay, download and upload as each finishes. The full result, with a bar for every second, stays in Recent tests." },
     ],
   },
   {
