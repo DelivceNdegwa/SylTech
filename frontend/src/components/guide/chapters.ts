@@ -110,7 +110,7 @@ export const CHAPTERS: Chapter[] = [
     id: "customers", section: "subscribers", title: "Customers", blurb: "Add home customers and keep them renewing.", minutes: 1,
     steps: [
       { route: "/subscribers", target: "actions", mood: "point", title: "Add home customers here",
-        body: "Give each customer a Name: it's their username on your router (no spaces). Their full name is optional. PPPoE customers also get a password, and no router to pick: their login goes on every PPPoE router, and Syltech notes which one they connect through. For hotspot customers the name is their password too, and you don't need their phone's MAC address: the first time they sign in on your Wi-Fi with that name, Syltech links that phone to them. Until then their customer account shows them how to connect. Hotspot customers who pay on your Wi-Fi page appear by themselves." },
+        body: "Give each customer a Name: it's their username on your router (no spaces). Their full name is optional. PPPoE customers also get a password, and no router to pick: their login goes on every PPPoE router, and Syltech notes which one they connect through. For hotspot customers the name is their password too, and you don't need their device's MAC address: the first time they sign in on your Wi-Fi with that name, Syltech links that device to them. Until then their customer account shows them how to connect. Hotspot customers who pay on your Wi-Fi page appear by themselves." },
       { route: "/subscribers/new", target: ["sub-name", "header"], mood: "point", title: "Name first, full name optional",
         body: "The Name is the login on your router, so it has no spaces (typing a space adds a dot). If another customer already has it, Syltech adds the next number (john1, john2), and the customer's page shows the name they got. Hotspot: no MAC needed; their first sign-in on the Wi-Fi fills it in, and you'll see it under Device afterwards." },
       { route: "/subscribers", target: ["header"], mood: "wave", title: "Customers have their own account",
@@ -214,7 +214,7 @@ export const CHAPTERS: Chapter[] = [
         body: "One code opens your packages page, the other joins your Wi-Fi by itself. Print a poster for the shop counter, or download the picture for WhatsApp and flyers.",
         tip: "Renamed your Wi-Fi? Print the Wi-Fi code again: it carries the name." },
       { route: "/settings", target: ["wifi-name", "workspace"], mood: "point", title: "Your Wi-Fi name",
-        body: "What customers see in their phone's Wi-Fi list: your business name unless you change it. Press “Update all routers” and Syltech renames the Wi-Fi on each of them. A router can have its own name on its page, for example with the area added.",
+        body: "What customers see in their device's Wi-Fi list: your business name unless you change it. Press “Update all routers” and Syltech renames the Wi-Fi on each of them. A router can have its own name on its page, for example with the area added.",
         tip: "Renaming makes phones see a new network, so customers join it once. Pick a name you'll keep." },
       { route: "/settings/activity", target: ["activity", "settings-tabs"], mood: "point", title: "Who did what",
         body: "Every change your team makes is written down here: routers, packages, customers moved, passwords viewed, sign-ins. Filter by area, person or dates, and download it.",
