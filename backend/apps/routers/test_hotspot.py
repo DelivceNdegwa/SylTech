@@ -31,6 +31,8 @@ class Menu(list):
         row.update({k: v for k, v in kw.items() if k != ".id"})
 
     def remove(self, *ids):
+        if any(r.get("dynamic") for r in self if r.get(".id") in ids):
+            raise TrapError(message="failure: can't remove dynamic object")
         for i in ids:
             self[:] = [r for r in self if r.get(".id") != i]
 
@@ -120,7 +122,9 @@ def test_syltechs_own_hotspot_from_an_earlier_server_is_pointed_at_this_one():
         "ip/hotspot/walled-garden": [{".id": "*w", "dst-host": "50-16-18-94.sslip.io", "comment": hs},
                                      {".id": "*x", "dst-host": "theirs.example"}],
         "ip/hotspot/walled-garden/ip": [{".id": "*i", "action": "accept", "dst-address": "50.16.18.94",
-                                         "comment": hs}],
+                                         "comment": hs},
+                                        {".id": "*d", "dst-host": "50-16-18-94.sslip.io", "comment": hs,
+                                         "dynamic": True}],
         "file": [{".id": "*f", "name": "hotspot/login.html", "contents": "https://50-16-18-94.sslip.io/portal/x"}],
     })
     @contextmanager
@@ -133,7 +137,7 @@ def test_syltechs_own_hotspot_from_an_earlier_server_is_pointed_at_this_one():
     assert "https://new.example/portal/neraband" in api.m["file"][0]["contents"]
     assert "50-16-18-94" not in api.m["file"][0]["contents"]
     assert sorted(r["dst-host"] for r in api.m["ip/hotspot/walled-garden"]) == ["new.example", "theirs.example"]
-    assert [r["dst-address"] for r in api.m["ip/hotspot/walled-garden/ip"]] == ["54.235.246.94"]
+    assert [r.get("dst-address") for r in api.m["ip/hotspot/walled-garden/ip"]] == [None, "54.235.246.94"]
     assert api.m["interface/wireless"][0]["mode"] == "station"  # nothing else touched
 
 

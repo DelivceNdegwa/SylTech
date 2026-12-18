@@ -267,7 +267,8 @@ def _refresh_hotspot(api, portal: str, site_host: str, server_ip: str) -> Hotspo
         for path, key, want in ((("ip", "hotspot", "walled-garden"), "dst-host", site_host),
                                 (("ip", "hotspot", "walled-garden", "ip"), "dst-address", server_ip)):
             p = api.path(*path)
-            mine = [r for r in p if r.get("comment") == HS_COMMENT]
+            # RouterOS lists its own dynamic copies too (same comment, can't be removed): leave those to it
+            mine = [r for r in p if r.get("comment") == HS_COMMENT and str(r.get("dynamic")).lower() != "true"]
             if want and any(r.get(key) == want for r in mine) and len(mine) == 1:
                 continue
             for r in mine:
