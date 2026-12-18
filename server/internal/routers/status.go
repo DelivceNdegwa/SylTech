@@ -20,6 +20,12 @@ const (
 	Error      = "error"
 )
 
+// Set is one more column SetStatus writes. Col is always a constant from this package, never user input.
+type Set struct {
+	Col string
+	Val any
+}
+
 type Store struct {
 	DB *pgxpool.Pool
 }
@@ -27,7 +33,12 @@ type Store struct {
 // SetStatus changes a router's status. When it actually changes it logs an event (if there's a message), opens a
 // downtime record when an online router stops working, and closes it, with a "back online" notice if the ISP
 // was alerted, when it works again. All in one transaction.
-func (s Store) SetStatus(ctx context.Context, id, status, message string) (changed bool, err error) {
+func (s Store) SetStatus(ctx context.Context, id, status, message string, set ...Set) (changed bool, err error) {
+	extra, args := "", []any{id, status}
+	for _, f := range set {
+		args = append(args, f.Val)
+		extra += fmt.Sprintf(", %s = $%d", f.Col, len(args))
+	}
 	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		var old, name, ispID string
 		var enabled bool
@@ -39,9 +50,9 @@ func (s Store) SetStatus(ctx context.Context, id, status, message string) (chang
 		}
 		if status == Online {
 			_, err = tx.Exec(ctx, `UPDATE routers_router SET status = $2, last_error = '', last_seen_at = now(),
-				first_online_at = COALESCE(first_online_at, now()), updated_at = now() WHERE id = $1`, id, status)
+				first_online_at = COALESCE(first_online_at, now()), updated_at = now()`+extra+` WHERE id = $1`, args...)
 		} else {
-			_, err = tx.Exec(ctx, `UPDATE routers_router SET status = $2, updated_at = now() WHERE id = $1`, id, status)
+			_, err = tx.Exec(ctx, `UPDATE routers_router SET status = $2, updated_at = now()`+extra+` WHERE id = $1`, args...)
 		}
 		if err != nil || old == status {
 			return err

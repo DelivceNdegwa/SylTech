@@ -1,6 +1,6 @@
 // syld is Syltech's server in one binary. Roles so far:
 //
-//	syld gateway   the router tunnel hubs (WireGuard + OpenVPN) and router status
+//	syld gateway   the router tunnel hubs (WireGuard + OpenVPN), router status and health checks
 package main
 
 import (
@@ -74,8 +74,19 @@ func gateway(ctx context.Context, cfg base.Config) error {
 			slog.Error("OpenVPN hub failed; RouterOS 6 routers can't connect", "err", err)
 		}
 	}()
-	hub.Up = func(id string) { slog.Info("tunnel up, router to be verified", "router", id) } // verify: next step
+	rs := &routers.Routers{Store: hub.Store, Keys: keys, Timeout: 5 * time.Second, Parallel: 32}
+	hub.Up = func(id string) {
+		go func() {
+			if out, err := rs.Verify(ctx, id); err != nil {
+				slog.Warn("verify failed", "router", id, "err", err)
+			} else {
+				slog.Info("router verified", "router", id, "result", out)
+			}
+		}()
+	}
 
+	go base.Every(ctx, "router-health", time.Minute, rs.Health)
+	go base.Every(ctx, "prune-samples", time.Hour, rs.PruneSamples)
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
 	return nil
 }

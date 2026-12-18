@@ -246,8 +246,9 @@ CELERY_BEAT_SCHEDULE = {
     "devices-prune": {"task": "apps.devices.prune", "schedule": crontab(hour=4, minute=25)},
     "mail-prune": {"task": "apps.mail.prune", "schedule": crontab(hour=4, minute=35)},
 }
-if GO_GATEWAY:  # syld's own 5-second loop does both
-    del CELERY_BEAT_SCHEDULE["routers-poll-handshakes"], CELERY_BEAT_SCHEDULE["routers-sync-peers"]
+if GO_GATEWAY:  # syld does these itself (its own loops)
+    for _name in ("routers-poll-handshakes", "routers-sync-peers", "routers-refresh-health", "routers-prune-samples"):
+        del CELERY_BEAT_SCHEDULE[_name]
 
 # --- i18n / static ----------------------------------------------------------
 LANGUAGE_CODE = "en-us"

@@ -66,6 +66,7 @@ func cleanup(db *pgxpool.Pool, id string) {
 	for _, q := range []string{
 		`DELETE FROM routers_routerevent WHERE router_id = $1`,
 		`DELETE FROM routers_routerincident WHERE router_id = $1`,
+		`DELETE FROM routers_routersample WHERE router_id = $1`,
 		`DELETE FROM notifications_notification WHERE link = '/routers/' || $1`,
 		`DELETE FROM routers_router WHERE id = $1`,
 	} {
