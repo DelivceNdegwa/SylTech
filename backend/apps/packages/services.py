@@ -23,7 +23,12 @@ def _queued_key(router_id) -> str:
 
 def queue_sync(router_ids) -> None:
     """Enqueue one sync per router, skipping routers that already have one waiting."""
+    from django.conf import settings
+
     from . import tasks
+
+    if settings.GO_GATEWAY:  # syld syncs every router whose packages_changed_at moved (callers always bump it)
+        return
 
     for rid in router_ids:
         if cache.add(_queued_key(rid), "1", timeout=120):

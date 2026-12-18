@@ -14,6 +14,7 @@ import (
 
 	"syltech/internal/base"
 	"syltech/internal/fernet"
+	"syltech/internal/keyring"
 	"syltech/internal/routers"
 	"syltech/internal/tunnel"
 )
@@ -40,7 +41,7 @@ func main() {
 }
 
 func gateway(ctx context.Context, cfg base.Config) error {
-	db, err := base.Connect(ctx, cfg.DatabaseURL, 4)
+	db, err := base.Connect(ctx, cfg.DatabaseURL, 8) // tunnels, health, setups and package syncs share it
 	if err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
@@ -75,7 +76,7 @@ func gateway(ctx context.Context, cfg base.Config) error {
 		}
 	}()
 	rs := &routers.Routers{Store: hub.Store, Keys: keys, Timeout: 5 * time.Second, Parallel: 32,
-		Site: routers.Site{URL: cfg.SiteURL, WGPublicEndpoint: cfg.WGPublicEndpoint}}
+		Site: routers.Site{URL: cfg.SiteURL, WGPublicEndpoint: cfg.WGPublicEndpoint}, Ring: &keyring.Ring{DB: db, Master: keys}}
 	hub.Up = func(id string) {
 		go func() {
 			if out, err := rs.Verify(ctx, id); err != nil {
@@ -89,6 +90,8 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "router-health", time.Minute, rs.Health)
 	// hotspot/PPPoE setups marked pending (by verify or the router page) start within a few seconds
 	go base.Every(ctx, "router-setup", 3*time.Second, rs.Setups)
+	// packages and subscribers reach a router within seconds of a change (packages_changed_at is the queue)
+	go base.Every(ctx, "package-sync", 2*time.Second, rs.PackageSyncs)
 	go base.Every(ctx, "prune-samples", time.Hour, rs.PruneSamples)
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
 	return nil

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"syltech/internal/fernet"
+	"syltech/internal/keyring"
 	"syltech/internal/routeros"
 )
 
@@ -24,6 +25,7 @@ type Routers struct {
 	Timeout  time.Duration // per command; also the connect timeout
 	Parallel int
 	Site     Site
+	Ring     *keyring.Ring // per-ISP secrets (subscriber passwords)
 
 	locks sync.Map // router id -> *sync.Mutex
 	slots chan struct{}

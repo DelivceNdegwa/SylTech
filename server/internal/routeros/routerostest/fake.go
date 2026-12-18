@@ -38,7 +38,7 @@ func (f *Router) Put(menu string, row routeros.Row) {
 	defer f.mu.Unlock()
 	f.nextID++
 	if row[".id"] == "" {
-		row[".id"] = "*" + strconv.Itoa(f.nextID)
+		row[".id"] = "*" + strconv.Itoa(1000+f.nextID) // clear of the ids tests preset
 	}
 	f.Menus[menu+"/print"] = append(f.Menus[menu+"/print"], row)
 }
@@ -129,6 +129,16 @@ func (f *Router) serve(conn net.Conn) {
 				}
 			}
 			f.Menus[menu] = rows
+			f.mu.Unlock()
+			reply("!done")
+		case strings.HasSuffix(cmd, "/unset"):
+			menu := strings.TrimSuffix(cmd, "/unset") + "/print"
+			f.mu.Lock()
+			for _, r := range f.Menus[menu] {
+				if r[".id"] == args[".id"] {
+					delete(r, args["value-name"])
+				}
+			}
 			f.mu.Unlock()
 			reply("!done")
 		case strings.HasSuffix(cmd, "/remove"):
