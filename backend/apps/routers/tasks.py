@@ -170,8 +170,9 @@ def verify_router(router_id: str) -> str:
             # One paste is all the ISP does: the hotspot is set up from here, once, the first time it's online.
             Router.objects.filter(pk=router.pk).update(hotspot_state="pending")
             setup_hotspot.apply_async((str(router.pk),), countdown=2)
-        elif router.hotspot_state == "ready" or (came_online and router.hotspot_state == "skipped"
-                                                 and "already has a hotspot" in router.hotspot_note):
+        elif router.hotspot_state == "ready" or (came_online and (
+                (router.hotspot_state == "skipped" and "already has a hotspot" in router.hotspot_note)
+                or (router.hotspot_state == "failed" and "couldn't reach" in router.hotspot_note))):
             # the server's address, domain, the ISP's link or the sign-in template changed since the hotspot was
             # written (or it's Syltech's own hotspot from an earlier server): point it here again, by itself
             if router.mode in (Router.Mode.HOTSPOT, Router.Mode.BOTH) and \
