@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, go-rewrite]
   pull_request:
 
 concurrency:
@@ -110,9 +110,10 @@ jobs:
           docker buildx build --target gateway -t syltech-gateway:ci backend
           docker buildx build --target prod -t syltech-frontend:ci frontend
 
-  # main: build the images here (the server never builds) and push them to GitHub's registry.
+  # main and go-rewrite: build the images here (servers never build) and push them to GitHub's registry.
+  # Only main moves the `latest` tag; go-rewrite images are known by their commit only.
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/go-rewrite')
     needs: [backend, frontend, infra]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -133,7 +134,7 @@ jobs:
           context: backend
           target: runtime
           push: true
-          tags: ghcr.io/delivcendegwa/syltech-api:${{ github.sha }},ghcr.io/delivcendegwa/syltech-api:latest
+          tags: ghcr.io/delivcendegwa/syltech-api:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-api:latest') || '' }}
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
       - name: Gateway image
@@ -142,7 +143,7 @@ jobs:
           context: backend
           target: gateway
           push: true
-          tags: ghcr.io/delivcendegwa/syltech-gateway:${{ github.sha }},ghcr.io/delivcendegwa/syltech-gateway:latest
+          tags: ghcr.io/delivcendegwa/syltech-gateway:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-gateway:latest') || '' }}
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=gateway
       - name: Frontend image
@@ -151,18 +152,18 @@ jobs:
           context: frontend
           target: prod
           push: true
-          tags: ghcr.io/delivcendegwa/syltech-frontend:${{ github.sha }},ghcr.io/delivcendegwa/syltech-frontend:latest
+          tags: ghcr.io/delivcendegwa/syltech-frontend:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-frontend:latest') || '' }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 
-  # main: roll the new images out to the server with Ansible (infra/ansible/deploy.yml).
+  # main goes to the staging server, go-rewrite to the 2 GB test server (infra/ansible/inventory-test.ini).
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/go-rewrite')
     needs: [publish]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: deploy-production
+      group: deploy-${{ github.ref_name }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -183,6 +184,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
           ansible-playbook deploy.yml
+          -i ${{ github.ref == 'refs/heads/main' && 'inventory.ini' || 'inventory-test.ini' }}
           -e image_tag=${{ github.sha }}
           -e ghcr_user=${{ github.actor }}
           -e ghcr_token="$GHCR_TOKEN"

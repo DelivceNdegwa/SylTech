@@ -58,7 +58,7 @@ resource "aws_vpc_security_group_ingress_rule" "wireguard" {
 
 resource "aws_vpc_security_group_ingress_rule" "openvpn" {
   security_group_id = local.security_group_id
-  description       = "RouterOS 6 router tunnels (OpenVPN over TCP)"
+  description       = "RouterOS 6 tunnels (OpenVPN)"
   ip_protocol       = "tcp"
   from_port         = 1194
   to_port           = 1194
