@@ -168,6 +168,11 @@ func chargeText(m gatewayMode, amount int64) (int64, string) {
 
 // Request records a prompt for syld's sender (which sends it within a second). Error codes as Django's.
 func Request(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, phone string, amount int64, reference string, meta map[string]any) (*Started, error) {
+	return RequestBy(ctx, db, debug, isp, purpose, phone, amount, reference, meta, nil)
+}
+
+// RequestBy is Request sent by a staff member (recorded on the payment).
+func RequestBy(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, phone string, amount int64, reference string, meta map[string]any, by *string) (*Started, error) {
 	s, err := ConfigOf(ctx, db, &isp)
 	if err != nil {
 		return nil, err
@@ -189,11 +194,11 @@ func Request(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, ph
 	out := &Started{Token: NewToken(), Amount: billing.Numeric(amount), Charged: text, TestMode: m.test}
 	err = db.QueryRow(ctx, `INSERT INTO payments_mpesatransaction (id, created_at, updated_at, purpose, reference, phone, amount,
 			status, callback_token, merchant_request_id, result_code, failure_reason, gateway, test_mode, config_id, k2_config_id,
-			isp_id, charged_amount, fulfil_error, meta, public_token)
+			isp_id, charged_amount, fulfil_error, meta, public_token, initiated_by_id)
 		VALUES (gen_random_uuid(), now(), now(), $1, $2, $3, $4::numeric, 'queued', $5, '', '', '', $6, $7, $8, $9, $10,
-			$11::numeric, '', $12, $13) RETURNING id::text`,
+			$11::numeric, '', $12, $13, $14) RETURNING id::text`,
 		purpose, cut(reference, 64), phone, billing.Numeric(amount), NewToken(), s.Gateway, m.test, cfg, k2, isp,
-		billing.Numeric(charge), meta, out.Token).Scan(&out.ID)
+		billing.Numeric(charge), meta, out.Token, by).Scan(&out.ID)
 	return out, err
 }
 

@@ -275,6 +275,147 @@ func TestSameAsDjango(t *testing.T) {
 	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM accounts_user WHERE id = $1`, tech) })
 	compareSupport(t, c, db, isp, owner, ownerTok, superTok, supportTok, tok(tech, scopePlatform))
 	compareVouchers(t, c, db, isp, ownerTok)
+	compareSubscribers(t, c, db, isp, ownerTok)
+}
+
+// Customers: the list and its counts every way it filters, details of real customers, and writes made on each
+// side read back on both.
+func compareSubscribers(t *testing.T, c *comparer, db *pgxpool.Pool, isp, tok string) {
+	ctx := context.Background()
+	start := time.Now()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE target_type = 'Subscriber' AND created_at >= $1 AND (target_label LIKE 'Cmp%' OR target_label LIKE 'cmp%')`, start)
+		_, _ = db.Exec(ctx, `DELETE FROM subscribers_subscriber WHERE isp_id = $1 AND created_at >= $2 AND (username ILIKE 'cmp%' OR full_name LIKE 'Cmp%')`, isp, start)
+		_, _ = db.Exec(ctx, `DELETE FROM subscribers_customeraccount a WHERE a.isp_id = $1 AND a.created_at >= $2
+			AND NOT EXISTS (SELECT 1 FROM subscribers_subscriber s WHERE s.account_id = a.id)`, isp, start)
+	})
+	var pppoe, hotspot, grouped, hotPkg, pppPkg, hotRouter string
+	_ = db.QueryRow(ctx, `SELECT id::text FROM subscribers_subscriber WHERE isp_id = $1 AND kind = 'pppoe' ORDER BY created_at LIMIT 1`, isp).Scan(&pppoe)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM subscribers_subscriber WHERE isp_id = $1 AND kind = 'hotspot' ORDER BY created_at LIMIT 1`, isp).Scan(&hotspot)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM subscribers_subscriber WHERE isp_id = $1 AND account_id IS NOT NULL LIMIT 1`, isp).Scan(&grouped)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM packages_package WHERE isp_id = $1 AND kind = 'hotspot' LIMIT 1`, isp).Scan(&hotPkg)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM packages_package WHERE isp_id = $1 AND kind = 'pppoe' LIMIT 1`, isp).Scan(&pppPkg)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM routers_router WHERE isp_id = $1 AND mode IN ('hotspot', 'both') LIMIT 1`, isp).Scan(&hotRouter)
+	for _, p := range []string{"/subscribers", "/subscribers?kind=pppoe", "/subscribers?kind=hotspot&page=2&page_size=5", "/subscribers?state=active",
+		"/subscribers?state=expired", "/subscribers?state=expiring", "/subscribers?state=never", "/subscribers?state=disabled",
+		"/subscribers?state=today", "/subscribers?q=a", "/subscribers?q=0712345678", "/subscribers?q=%25", "/subscribers?router_id=" + hotRouter,
+		"/subscribers?state=bad", "/subscribers?page=0", "/subscribers?page_size=101", "/subscribers/bad",
+		"/subscribers/00000000-0000-0000-0000-000000000000"} {
+		c.same(p, tok, nil)
+	}
+	for _, id := range []string{pppoe, hotspot, grouped} {
+		if id != "" {
+			c.same("/subscribers/"+id, tok, nil)
+		}
+	}
+	type req struct {
+		method, path string
+		body         any
+	}
+	fails := []req{
+		{"POST", "/subscribers", map[string]any{"kind": "cable", "username": "cmp-x"}},
+		{"POST", "/subscribers", map[string]any{"kind": "pppoe", "username": "no spaces allowed"}},
+		{"POST", "/subscribers", map[string]any{"kind": "pppoe", "username": "cmp-x", "phone": "12345"}},
+		{"POST", "/subscribers", map[string]any{"kind": "hotspot", "username": "cmp-x", "mac_address": "zz"}},
+		{"POST", "/subscribers", map[string]any{"kind": "hotspot", "username": "cmp-x", "latitude": 9}},
+		{"POST", "/subscribers", map[string]any{"kind": "hotspot", "username": "cmp-x", "router_id": "00000000-0000-0000-0000-000000000000"}},
+		{"POST", "/subscribers", map[string]any{"kind": "pppoe", "username": "cmp-x", "package_id": "00000000-0000-0000-0000-000000000000"}},
+		{"POST", "/subscribers", map[string]any{"kind": "pppoe", "username": "cmp-x", "same_customer_as": "00000000-0000-0000-0000-000000000000"}},
+	}
+	if pppoe != "" {
+		fails = append(fails, req{"POST", "/subscribers/" + pppoe + "/new-code", nil}, req{"PUT", "/subscribers/" + pppoe + "/location", map[string]any{"latitude": -1.2}},
+			req{"PUT", "/subscribers/" + pppoe + "/expiry", map[string]any{"expires_at": "2099-01-01T00:00:00Z"}},
+			req{"PUT", "/subscribers/" + pppoe + "/expiry", map[string]any{"expires_at": "tomorrow"}},
+			req{"POST", "/subscribers/" + pppoe + "/package", map[string]any{"package_id": "00000000-0000-0000-0000-000000000000"}},
+			req{"POST", "/subscribers/" + pppoe + "/disabled", map[string]any{}},
+			req{"PATCH", "/subscribers/" + pppoe, map[string]any{"username": "x"}})
+		if hotPkg != "" {
+			fails = append(fails, req{"POST", "/subscribers/" + pppoe + "/package", map[string]any{"package_id": hotPkg}},
+				req{"POST", "/subscribers/" + pppoe + "/pay", map[string]any{"package_id": hotPkg}})
+		}
+	}
+	if hotspot != "" {
+		fails = append(fails, req{"POST", "/subscribers/" + hotspot + "/password", nil})
+	}
+	for _, x := range fails {
+		c.sameSend(x.method, x.path, tok, nil, x.body)
+	}
+	ok := func(side, method, path string, body any, want int) map[string]any {
+		t.Helper()
+		base := c.django
+		if side == "go" {
+			base = c.syld
+		}
+		st, b, raw := c.send(base, method, path, tok, nil, body)
+		if st != want {
+			t.Fatalf("%s %s %s: %d %s", side, method, path, st, raw)
+		}
+		m, _ := b.(map[string]any)
+		return m
+	}
+	// a PPPoE customer from Django, pinned on the map; a second service for them from syld (a group of two)
+	body := map[string]any{"kind": "pppoe", "username": "cmp-jane", "full_name": "Cmp Jane", "phone": "0712 000 111", "password": "s3cret-pw",
+		"latitude": -1.28333, "longitude": 36.81667, "location": " Kilimani ", "notes": "gate B"}
+	if pppPkg != "" {
+		body["package_id"] = pppPkg
+	}
+	jane := ok("django", "POST", "/subscribers", body, 201)["id"].(string)
+	jp := "/subscribers/" + jane
+	c.same(jp, tok, nil)
+	c.same("/subscribers?q=cmp-jane", tok, nil)
+	c.sameSend("POST", jp+"/password", tok, nil, nil) // Django's encryption, read by syld
+	second := ok("go", "POST", "/subscribers", map[string]any{"kind": "hotspot", "username": "cmp-jane", "same_customer_as": jane}, 201)
+	if second["username"] != "cmp-jane1" { // taken in any case: the next free one
+		t.Errorf("free username: %v", second["username"])
+	}
+	sp := "/subscribers/" + second["id"].(string)
+	for _, p := range []string{jp, sp, "/subscribers?q=cmp", "/subscribers"} {
+		c.same(p, tok, nil)
+	}
+	ok("go", "PATCH", jp, map[string]any{"full_name": " Cmp Jane W ", "phone": "+254712000222", "notes": nil, "router_id": hotRouter}, 200)
+	c.same(jp, tok, nil)
+	c.sameSend("PATCH", sp, tok, nil, map[string]any{"username": "CMP-JANE"}) // taken, any case
+	ok("django", "PUT", sp+"/location", map[string]any{"latitude": -0.0917, "longitude": 34.768}, 200)
+	c.same(sp, tok, nil)
+	ok("go", "PUT", jp+"/location", map[string]any{"latitude": nil, "longitude": nil, "location": "Moved"}, 200)
+	c.same(jp, tok, nil)
+	if hotPkg != "" {
+		ok("go", "POST", sp+"/package", map[string]any{"package_id": hotPkg, "price": "12.50"}, 200)
+		c.same(sp, tok, nil)
+		ok("django", "POST", sp+"/package", map[string]any{"package_id": hotPkg}, 200) // renewing early adds time after
+		c.same(sp, tok, nil)
+		ok("go", "PUT", sp+"/expiry", map[string]any{"expires_at": "2027-01-15T09:00:00+03:00", "reason": "goodwill"}, 200)
+		c.same(sp, tok, nil)
+	}
+	ok("django", "POST", sp+"/disabled", map[string]any{"disabled": true}, 200)
+	c.same("/subscribers?state=disabled", tok, nil)
+	ok("go", "POST", sp+"/disabled", map[string]any{"disabled": false}, 200)
+	code := ok("go", "POST", sp+"/new-code", nil, 200)["username"].(string)
+	if len(code) != 6 {
+		t.Errorf("new login code %q", code)
+	}
+	c.same(sp, tok, nil)
+	reset := ok("go", "POST", jp+"/password?reset=true", nil, 200)
+	if pw, _ := reset["password"].(string); len(pw) != 10 {
+		t.Errorf("reset password %v", reset)
+	}
+	c.sameSend("POST", jp+"/password", tok, nil, nil) // syld's encryption, read by Django
+	ok("go", "POST", sp+"/separate", nil, 200)
+	c.same(jp, tok, nil)
+	c.same(sp, tok, nil)
+	var accounts int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM subscribers_customeraccount WHERE isp_id = $1 AND created_at >= $2`, isp, start).Scan(&accounts)
+	if accounts != 0 {
+		t.Errorf("a group of one was kept: %d", accounts)
+	}
+	ok("go", "DELETE", sp, nil, 204)
+	ok("django", "DELETE", jp, nil, 204)
+	var left int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM subscribers_subscription WHERE subscriber_id = ANY($1::uuid[])`, []string{jane, second["id"].(string)}).Scan(&left)
+	if left != 0 {
+		t.Errorf("history left behind: %d", left)
+	}
 }
 
 // Vouchers: batches made on each side, read on both (the codes and the printable list included).

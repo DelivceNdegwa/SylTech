@@ -143,6 +143,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
    - **Vouchers moved** (`/vouchers`). New codes are inserted in one statement with `ON CONFLICT DO NOTHING` on the
      (isp, code) unique index; any clash is redrawn (Django looked each draw up first). Staff redeeming a code is
      recorded as done by them.
+   - **Customers moved** (`/subscribers`). Deleting one is a single statement: Postgres takes their history,
+     problems and speed tests with them and unlinks tickets, used vouchers and grouped services (subscribers
+     migration 0014). Adding a customer with a package is one transaction: a package of the wrong kind is refused
+     before anything is made (Django created the customer, then failed). Payment prompts record who sent them.
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down. What only Django needed goes with it, rebuilt nowhere: the Django admin
