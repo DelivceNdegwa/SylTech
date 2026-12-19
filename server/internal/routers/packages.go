@@ -47,6 +47,11 @@ func fmtRate(kbps int) string {
 	return strconv.Itoa(kbps) + "k"
 }
 
+// RateLimit is a speed as RouterOS writes it (what the dashboard shows next to a speed profile).
+func RateLimit(down, up int, burstDown, burstUp, burstSeconds *int) string {
+	return pkg{down: down, up: up, burstDown: burstDown, burstUp: burstUp, burstSeconds: burstSeconds}.rateLimit()
+}
+
 // rateLimit: rx/tx from the router's side = upload/download; with burst, the threshold is 3/4 of the normal rate.
 func (p pkg) rateLimit() string {
 	base := fmtRate(p.up) + "/" + fmtRate(p.down)

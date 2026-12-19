@@ -133,6 +133,9 @@ Each step is a whole area in Go. The matching Python service on the test server 
      reporting a problem). Sessions keep Django's signed format, so customers stay signed in across the switch.
      Sign-in codes live in syld's memory for 10 minutes. Speed tests stay with Django until they move. Sign-in by
      username now uses an index on `upper(username)`.
+   - **Packages and speeds moved** (`/packages`, `/bandwidths`, `/package-sync`). A change marks the ISP's routers
+     out of date in the same transaction; syld's sync loop sends the profiles within seconds. Deleting a package
+     does what Django's on-delete rules did (customers and history keep their record, the link is cleared).
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down.

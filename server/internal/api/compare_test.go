@@ -104,6 +104,22 @@ func diff(path string, a, b any, out *[]string) {
 	}
 }
 
+// Lists Django returned in no particular order (grouped queries drop the model's ordering).
+var unordered = map[string]bool{"/bandwidths": true}
+
+func byID(v any) any {
+	list, ok := v.([]any)
+	if !ok {
+		return v
+	}
+	sort.Slice(list, func(i, j int) bool {
+		a, _ := list[i].(map[string]any)
+		b, _ := list[j].(map[string]any)
+		return fmt.Sprint(a["id"]) < fmt.Sprint(b["id"])
+	})
+	return list
+}
+
 func tokensOnly(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -166,7 +182,10 @@ func (c *comparer) sameSend(method, path, token string, hdr map[string]string, b
 	if ds == 422 { // validation: the same code and the same fields; Pydantic's exact wording isn't part of the contract
 		dv, gv = fieldsOnly(dv), fieldsOnly(gv)
 	}
-	dv, gv = tokensOnly(dv), tokensOnly(gv) // fresh session tokens carry the time they were signed
+	dv, gv = tokensOnly(dv), tokensOnly(gv)         // fresh session tokens carry the time they were signed
+	if unordered[strings.SplitN(path, "?", 2)[0]] { // Django left these unordered; syld sorts them
+		dv, gv = byID(dv), byID(gv)
+	}
 	var out []string
 	diff("", dv, gv, &out)
 	if len(out) > 0 {
@@ -250,6 +269,90 @@ func TestSameAsDjango(t *testing.T) {
 
 	comparePortal(t, c, db)
 	compareCustomer(t, c, s, db)
+	comparePackages(t, c, db, isp, ownerTok)
+}
+
+// Packages and speeds: reads, refusals, and writes made on one side read back the same on both.
+func comparePackages(t *testing.T, c *comparer, db *pgxpool.Pool, isp, tok string) {
+	ctx := context.Background()
+	var pkg, router, bw string
+	_ = db.QueryRow(ctx, `SELECT id::text, bandwidth_id::text FROM packages_package WHERE isp_id = $1 ORDER BY created_at LIMIT 1`, isp).Scan(&pkg, &bw)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM routers_router WHERE isp_id = $1 AND status <> 'online' LIMIT 1`, isp).Scan(&router)
+	for _, p := range []string{"/bandwidths", "/packages", "/packages?kind=hotspot", "/packages?active=false", "/packages?active=yes",
+		"/packages?q=hour", "/packages?q=%25", "/packages?kind=bad", "/packages?active=maybe", "/packages/" + pkg, "/packages/bad",
+		"/packages/00000000-0000-0000-0000-000000000000", "/package-sync"} {
+		c.same(p, tok, nil)
+	}
+	type req struct {
+		method, path string
+		body         any
+	}
+	for _, x := range []req{
+		{"POST", "/bandwidths", map[string]any{"name": "x", "download_kbps": 1000, "upload_kbps": 1000}},
+		{"POST", "/bandwidths", map[string]any{"name": "Cmp speed", "download_kbps": 1000, "upload_kbps": 1000, "burst_seconds": 5}},
+		{"POST", "/bandwidths", map[string]any{"name": "Cmp speed", "download_kbps": 1000, "upload_kbps": 1000, "burst_download_kbps": 900,
+			"burst_upload_kbps": 2000, "burst_seconds": 5}},
+		{"POST", "/bandwidths", map[string]any{"name": "!bad", "download_kbps": 1000, "upload_kbps": 1000}},
+		{"DELETE", "/bandwidths/" + bw, nil},
+		{"POST", "/packages", map[string]any{"kind": "cable", "name": "Cmp", "bandwidth_id": bw, "price": 10, "validity_value": 1, "validity_unit": "days"}},
+		{"POST", "/packages", map[string]any{"kind": "hotspot", "name": "Cmp", "bandwidth_id": bw, "price": "10.123", "validity_value": 1, "validity_unit": "days"}},
+		{"POST", "/packages", map[string]any{"kind": "hotspot", "name": "Cmp", "bandwidth_id": bw, "price": 10, "validity_value": 1, "validity_unit": "weeks"}},
+		{"POST", "/packages", map[string]any{"kind": "hotspot", "name": "Cmp", "bandwidth_id": bw, "price": 10, "validity_value": 1, "validity_unit": "days", "all_routers": false}},
+		{"POST", "/packages", map[string]any{"kind": "hotspot", "name": "Cmp", "bandwidth_id": "00000000-0000-0000-0000-000000000000", "price": 10,
+			"validity_value": 1, "validity_unit": "days"}},
+		{"POST", "/packages", map[string]any{"kind": "hotspot", "name": "Cmp", "bandwidth_id": bw, "price": 10, "validity_value": 1, "validity_unit": "days",
+			"all_routers": false, "router_ids": []string{"00000000-0000-0000-0000-000000000000"}}},
+		{"PUT", "/packages/" + pkg, map[string]any{"kind": "pppoe", "name": "Cmp", "bandwidth_id": bw, "price": 10, "validity_value": 1, "validity_unit": "days"}},
+		{"PATCH", "/packages/" + pkg, map[string]any{}},
+		{"POST", "/package-sync/" + router, nil},
+		{"POST", "/package-sync/00000000-0000-0000-0000-000000000000", nil},
+	} {
+		c.sameSend(x.method, x.path, tok, nil, x.body)
+	}
+	// a speed made by Django, renamed by syld, deleted by Django; the same on both sides throughout
+	auth := tok
+	st, made, _ := c.send(c.django, "POST", "/bandwidths", auth, nil, map[string]any{"name": "Cmp speed", "download_kbps": 3000,
+		"upload_kbps": 1000, "burst_download_kbps": 6000, "burst_upload_kbps": 2000, "burst_seconds": 8})
+	if st != 201 {
+		t.Fatalf("django create: %d %v", st, made)
+	}
+	id := made.(map[string]any)["id"].(string)
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM packages_bandwidth WHERE id = $1`, id) })
+	c.same("/bandwidths", tok, nil)
+	c.sameSend("POST", "/bandwidths", tok, nil, map[string]any{"name": "Cmp speed", "download_kbps": 1000, "upload_kbps": 1000}) // name taken
+	if st, b, raw := c.send(c.syld, "PUT", "/bandwidths/"+id, auth, nil, map[string]any{"name": "Cmp speed 2", "download_kbps": 4000,
+		"upload_kbps": 1500}); st != 200 || b.(map[string]any)["rate_limit"] != "1500k/4M" {
+		t.Fatalf("syld update: %d %s", st, raw)
+	}
+	c.same("/bandwidths", tok, nil)
+	// a package on it, made by syld; read by both; paused by Django; deleted by syld
+	st, made, raw := c.send(c.syld, "POST", "/packages", auth, nil, map[string]any{"kind": "hotspot", "name": "Cmp 2 Hours ", "bandwidth_id": id,
+		"price": 25, "validity_value": 2, "validity_unit": "hours", "address_pool": "ignored", "shared_users": 2})
+	if st != 201 {
+		t.Fatalf("syld create package: %d %s", st, raw)
+	}
+	pid := made.(map[string]any)["id"].(string)
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM packages_package WHERE id = $1`, pid) })
+	c.same("/packages/"+pid, tok, nil)
+	c.same("/packages", tok, nil)
+	c.sameSend("DELETE", "/bandwidths/"+id, tok, nil, nil) // in use
+	if st, _, raw := c.send(c.django, "PATCH", "/packages/"+pid, auth, nil, map[string]any{"is_active": false}); st != 200 {
+		t.Fatalf("django pause: %d %s", st, raw)
+	}
+	c.same("/packages/"+pid, tok, nil)
+	if st, _, raw := c.send(c.syld, "DELETE", "/packages/"+pid, auth, nil, nil); st != 204 {
+		t.Fatalf("syld delete: %d %s", st, raw)
+	}
+	if st, _, raw := c.send(c.django, "DELETE", "/bandwidths/"+id, auth, nil, nil); st != 204 {
+		t.Fatalf("django delete: %d %s", st, raw)
+	}
+	var audits int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM audit_auditlog WHERE target_id = ANY($1) AND action IN ('bandwidth.created', 'bandwidth.updated',
+		'package.created', 'package.deactivated', 'package.deleted', 'bandwidth.deleted')`, []string{id, pid}).Scan(&audits)
+	if audits != 6 {
+		t.Errorf("audit records: %d, want 6", audits)
+	}
+	_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE target_id = ANY($1)`, []string{id, pid})
 }
 
 // A customer's account: sign-in (at a provider and anywhere), the account, a service, vouchers, tickets.
