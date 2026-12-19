@@ -25,6 +25,9 @@ def current() -> dict:
 def forget() -> None:
     global _memo
     _memo = None
+    from apps.core import syld
+
+    syld.forget("mode")
 
 
 def is_test(gateway: str) -> bool:

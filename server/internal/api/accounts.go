@@ -40,6 +40,7 @@ func (s *Server) routes() {
 	s.notificationRoutes()
 	s.geoRoutes()
 	s.activityRoutes()
+	s.portalRoutes()
 }
 
 var ok = map[string]bool{"ok": true}

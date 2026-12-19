@@ -2,8 +2,17 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+// isUniqueViolation: the insert or update met a unique constraint (two requests at once).
+func isUniqueViolation(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505"
+}
 
 type pgxTime = time.Time
 

@@ -131,7 +131,8 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "payment-reconcile", 30*time.Second, sender.Reconcile)
 	go base.Every(ctx, "payment-fulfil", 2*time.Second, pay.Deliver)
 
-	apiSrv := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug,
+	go api.Listen(ctx, db)
+	apiSrv := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug, Debug: cfg.Debug,
 		TrustedOrigins: cfg.TrustedOrigins, SiteURL: cfg.SiteURL, AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
 		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL}, pay).HTTPServer(cfg.APIAddr)
 	go func() {

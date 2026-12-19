@@ -36,7 +36,10 @@ def without_payments() -> bool:
 
 
 def forget_directory() -> None:
+    from apps.core import syld
+
     cache.delete(DIRECTORY_KEY)
+    syld.forget("directory")
 
 
 def listable(isp_ids) -> set:

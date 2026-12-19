@@ -21,6 +21,7 @@ from ninja import Field, Schema
 from ninja import Router as NinjaRouter
 from pydantic import field_validator
 
+from apps.core import syld
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit, client_ip
 from apps.packages.models import Package
@@ -42,6 +43,7 @@ def cache_key(slug: str) -> str:
 
 def forget(slug: str) -> None:
     cache.delete(cache_key(slug))
+    syld.forget(f"portal:{slug}")
 
 
 def _isp(slug: str) -> ISP:
@@ -82,6 +84,7 @@ def near_version() -> int:
 
 
 def forget_near() -> None:
+    syld.forget("near")
     try:
         cache.incr("portal:near:ver")
     except ValueError:

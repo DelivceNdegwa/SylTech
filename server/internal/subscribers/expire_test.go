@@ -18,7 +18,7 @@ func TestExpiredCustomersAreCutOffOnceAndTheirRoutersResync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
 	var router, sub, fresh string
 	if err := db.QueryRow(ctx, `SELECT s.router_id::text FROM subscribers_subscriber s JOIN routers_router r ON r.id = s.router_id WHERE r.connection = 'demo' LIMIT 1`).Scan(&router); err != nil {
 		t.Fatal(err)

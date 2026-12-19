@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -259,7 +260,7 @@ func TestSignIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
 	s := New(db, nil, Config{SigningKey: "jwt-test-key", SecretKey: "test-secret-key", SiteURL: "https://example.test",
 		AccessTTL: 15 * time.Minute, RefreshTTL: 14 * 24 * time.Hour, PlatformAccess: 10 * time.Minute, PlatformRefresh: 8 * time.Hour}, nil)
 	s.handle("GET /isp/current", ispAuth, func(r *Request) (int, any, error) {
@@ -459,7 +460,7 @@ func TestNotificationsAndPrefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
 	s := New(db, nil, Config{SigningKey: "k", SecretKey: "k", AccessTTL: time.Hour, RefreshTTL: time.Hour, PlatformAccess: time.Hour, PlatformRefresh: time.Hour}, nil)
 	srv := httptest.NewServer(s)
 	defer srv.Close()
@@ -528,3 +529,177 @@ func TestNotificationsAndPrefs(t *testing.T) {
 		t.Fatal("an unchanged save was audited")
 	}
 }
+
+// The hotspot portal's writes: a device buys (one customer however many taps), a voucher works once, staff-added
+// customers get their device linked at first sign-in, a receipt finds what was bought, and a change committed in
+// Postgres drops the cached page.
+func TestPortal(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
+	t.Cleanup(cancel)   // the listener lets go of its connection before the pool closes
+	s := New(db, nil, Config{SigningKey: "k", SecretKey: "k", AccessTTL: time.Hour, RefreshTTL: time.Hour, PlatformAccess: time.Hour,
+		PlatformRefresh: time.Hour, Debug: true}, nil)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	go Listen(ctx, db)
+
+	var isp, slug, pkgID, pkgName, price string
+	err = db.QueryRow(ctx, `SELECT i.id::text, i.slug, p.id::text, p.name, p.price::text FROM tenancy_isp i
+		JOIN packages_package p ON p.isp_id = i.id AND p.kind = 'hotspot' AND p.is_active
+		JOIN payments_mpesaconfig c ON c.isp_id = i.id AND `+"c."+`use_prompts
+		WHERE i.status = 'active' AND (i.addons->>'vouchers')::boolean ORDER BY p.price LIMIT 1`).Scan(&isp, &slug, &pkgID, &pkgName, &price)
+	if err != nil {
+		t.Skip("no hotspot ISP with prompts and vouchers: ", err)
+	}
+	stamp := time.Now().UnixNano()
+	mac := fmt.Sprintf("02:%02X:%02X:%02X:%02X:%02X", byte(stamp>>32), byte(stamp>>24), byte(stamp>>16), byte(stamp>>8), byte(stamp))
+	batch := ""
+	var subs []string
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = db.Exec(bg, `DELETE FROM payments_mpesatransaction WHERE meta->>'subscriber_id' = ANY($1)`, subs)
+		_, _ = db.Exec(bg, `DELETE FROM subscribers_voucher WHERE batch_id::text = $1`, batch)
+		_, _ = db.Exec(bg, `DELETE FROM subscribers_voucherbatch WHERE id::text = $1`, batch)
+		_, _ = db.Exec(bg, `DELETE FROM subscribers_subscription WHERE subscriber_id::text = ANY($1)`, subs)
+		_, _ = db.Exec(bg, `DELETE FROM audit_auditlog WHERE target_id = ANY($1)`, subs)
+		_, _ = db.Exec(bg, `DELETE FROM subscribers_subscriber WHERE id::text = ANY($1)`, subs)
+	})
+	c := &client{t: t, base: srv.URL, hc: &http.Client{}}
+	ip := func(n int) []string { return []string{"X-Forwarded-For", fmt.Sprintf("10.9.%d.%d", stamp%200, n)} }
+
+	// buying: two taps at once from one device make one customer, each with its own payment
+	buy := map[string]any{"mac": strings.ToLower(strings.ReplaceAll(mac, ":", "-")), "phone": "0712 345 678", "package_id": pkgID}
+	var wg sync.WaitGroup
+	got := make([]map[string]any, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st, b := c.do("POST", "/portal/"+slug+"/buy", buy, ip(i)...)
+			if st != 202 {
+				t.Errorf("buy: %d %v", st, b)
+			}
+			got[i] = b
+		}()
+	}
+	wg.Wait()
+	var sub, username, phone string
+	var n int
+	_ = db.QueryRow(ctx, `SELECT count(*), min(id::text), min(username), min(phone) FROM subscribers_subscriber WHERE isp_id = $1 AND mac_address = $2`,
+		isp, mac).Scan(&n, &sub, &username, &phone)
+	subs = append(subs, sub)
+	if n != 1 || len(username) != 6 || phone != "254712345678" {
+		t.Fatalf("device: %d customers, code %q, phone %q", n, username, phone)
+	}
+	var status, charged, reference string
+	var test bool
+	_ = db.QueryRow(ctx, `SELECT status, charged_amount::text, test_mode, reference FROM payments_mpesatransaction WHERE id = $1`,
+		got[0]["id"]).Scan(&status, &charged, &test, &reference)
+	if status != "queued" || got[0]["amount"] != price || reference != string([]rune(pkgName)[:min(12, len([]rune(pkgName)))]) {
+		t.Fatalf("payment recorded: %s %s %v %q / %v", status, charged, test, reference, got[0])
+	}
+	if test && got[0]["charged"] != strings.TrimSuffix(charged, ".00") {
+		t.Fatalf("test charge: %v vs %s", got[0]["charged"], charged)
+	}
+	// polling: the right token only
+	if st, _ := c.do("GET", fmt.Sprintf("/portal/%s/payments/%s?token=nope", slug, got[0]["id"]), nil); st != 404 {
+		t.Fatal("a wrong token saw the payment")
+	}
+	if st, b := c.do("GET", fmt.Sprintf("/portal/%s/payments/%s?token=%s", slug, got[0]["id"], got[0]["token"]), nil); st != 200 || b["status"] != "queued" {
+		t.Fatalf("poll: %d %v", st, b)
+	}
+
+	// a voucher works once, for this device
+	_ = db.QueryRow(ctx, `INSERT INTO subscribers_voucherbatch (created_at, updated_at, id, name, count, isp_id, package_id, issued_to, note, purpose, for_phone)
+		VALUES (now(), now(), gen_random_uuid(), 'go-test', 1, $1, $2, '', '', 'sale', '') RETURNING id::text`, isp, pkgID).Scan(&batch)
+	code := fmt.Sprintf("GT%06d", stamp%1000000)
+	if _, err := db.Exec(ctx, `INSERT INTO subscribers_voucher (created_at, updated_at, code, status, isp_id, package_id, batch_id)
+		VALUES (now(), now(), $1, 'unused', $2, $3, $4)`, code, isp, pkgID, batch); err != nil {
+		t.Fatal(err)
+	}
+	st, b := c.do("POST", "/portal/"+slug+"/voucher", map[string]any{"mac": mac, "code": strings.ToLower(code[:4]) + "-" + code[4:]}, ip(3)...)
+	if st != 200 || b["online"] != true || b["username"] != username || b["package"] != pkgName {
+		t.Fatalf("voucher: %d %v", st, b)
+	}
+	if st, b := c.do("POST", "/portal/"+slug+"/voucher", map[string]any{"mac": mac, "code": code}, ip(3)...); st != 400 || b["error"].(map[string]any)["code"] != "voucher_used" {
+		t.Fatalf("voucher twice: %d %v", st, b)
+	}
+	var periods int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM subscribers_subscription WHERE subscriber_id = $1 AND source = 'voucher'`, sub).Scan(&periods)
+	if periods != 1 {
+		t.Fatalf("voucher periods: %d", periods)
+	}
+	// welcome back: the device's page knows it and its code
+	if st, b := c.do("GET", "/portal/"+slug+"/device?mac="+mac, nil, ip(4)...); st != 200 || b["online"] != true || b["username"] != username {
+		t.Fatalf("device: %d %v", st, b)
+	}
+
+	// a customer staff added (no device yet) signs in on a new phone: that phone becomes theirs
+	var staffAdded string
+	staffName := fmt.Sprintf("Go Test %d", stamp%100000)
+	_ = db.QueryRow(ctx, `INSERT INTO subscribers_subscriber (created_at, updated_at, id, kind, full_name, phone, email, location, username,
+			password_enc, mac_address, notes, is_disabled, isp_id, credit, county, subcounty, ward, package_id, expires_at)
+		VALUES (now(), now(), gen_random_uuid(), 'hotspot', '', '', '', '', $2, '', '', '', false, $1, 0, '', '', '', $3, now() + interval '1 hour')
+		RETURNING id::text`, isp, strings.ReplaceAll(staffName, " ", ""), pkgID).Scan(&staffAdded)
+	subs = append(subs, staffAdded)
+	newPhone := strings.Replace(mac, "02:", "06:", 1)
+	st, b = c.do("POST", "/portal/"+slug+"/login", map[string]any{"username": strings.ToUpper(staffName), "mac": newPhone}, ip(5)...)
+	if st != 200 || b["online"] != true {
+		t.Fatalf("login: %d %v", st, b)
+	}
+	var linked string
+	_ = db.QueryRow(ctx, `SELECT mac_address FROM subscribers_subscriber WHERE id = $1`, staffAdded).Scan(&linked)
+	if linked != newPhone {
+		t.Fatalf("device not linked: %q", linked)
+	}
+	// ...but a device whose own package is running never moves
+	st, _ = c.do("POST", "/portal/"+slug+"/login", map[string]any{"username": username, "mac": newPhone}, ip(6)...)
+	if st != 200 {
+		t.Fatal("login with the code")
+	}
+
+	// a receipt finds what was bought
+	if _, err := db.Exec(ctx, `UPDATE payments_mpesatransaction SET status = 'paid', receipt = $2, fulfilled_at = now() WHERE id = $1`,
+		got[1]["id"], fmt.Sprintf("GTX%07d", stamp%10000000)); err != nil {
+		t.Fatal(err)
+	}
+	st, b = c.do("POST", "/portal/"+slug+"/reconnect", map[string]any{"receipt": fmt.Sprintf("gtx %07d", stamp%10000000)}, ip(7)...)
+	if st != 200 || b["username"] != username {
+		t.Fatalf("reconnect: %d %v", st, b)
+	}
+
+	// the cached page is dropped when a change commits (and not before)
+	_, page := c.do("GET", "/portal/"+slug, nil)
+	before := page["isp"].(map[string]any)["support"]
+	tx, _ := db.Begin(ctx)
+	_, _ = tx.Exec(ctx, `UPDATE tenancy_isp SET phone = '+254711000999' WHERE id = $1`, isp)
+	_, _ = tx.Exec(ctx, `SELECT pg_notify('syld_forget', $1)`, "portal:"+slug)
+	time.Sleep(200 * time.Millisecond)
+	if _, p := c.do("GET", "/portal/"+slug, nil); p["isp"].(map[string]any)["support"] != before {
+		t.Fatal("dropped before the change committed")
+	}
+	_ = tx.Rollback(ctx) // nothing changed, nothing heard
+	time.Sleep(200 * time.Millisecond)
+	if _, p := c.do("GET", "/portal/"+slug, nil); p["isp"].(map[string]any)["support"] != before {
+		t.Fatal("a rolled-back change was heard")
+	}
+	_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET phone = phone WHERE id = $1`, isp)
+	_, _ = db.Exec(ctx, `SELECT pg_notify('syld_forget', $1)`, "portal:"+slug)
+	deadline := time.Now().Add(2 * time.Second)
+	for portalPagesHas(slug) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if portalPagesHas(slug) {
+		t.Fatal("a committed change wasn't heard")
+	}
+}
+
+func portalPagesHas(slug string) bool { _, ok := portalPages.get(slug); return ok }

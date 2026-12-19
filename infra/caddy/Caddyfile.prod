@@ -64,11 +64,12 @@
 	}
 
 	# Moved to Go (syld), group by group: signing in (registering a new ISP stays in Django until tenancy moves),
-	# the payment providers' callbacks, alerts, places and the activity logs.
+	# the payment providers' callbacks, alerts, places, the activity logs and the hotspot portal.
 	@syld {
 		path /api/v1/auth/* /api/v1/platform-auth/* /api/v1/payments/mpesa/callback/* /api/v1/payments/kopokopo/callback/* /api/v1/pay/c2b/*
 		path /api/v1/notifications /api/v1/notifications/* /api/v1/geo/*
 		path /api/v1/isp/activity /api/v1/isp/activity/* /api/v1/platform/activity /api/v1/platform/activity/*
+		path /api/v1/portal /api/v1/portal/*
 		not path /api/v1/auth/register-isp
 	}
 	handle @syld {

@@ -17,8 +17,8 @@ import (
 	"syltech/internal/messages"
 )
 
-// pyTime is a time as Python's isoformat wrote it into audit logs: "2026-12-19T10:00:00.123456+00:00".
-func pyTime(t time.Time) string {
+// PyTime is a time as Python's isoformat wrote it into audit logs: "2026-12-19T10:00:00.123456+00:00".
+func PyTime(t time.Time) string {
 	t = t.UTC()
 	if t.Nanosecond()/1000 != 0 {
 		return t.Format("2006-01-02T15:04:05.000000") + "+00:00"
@@ -54,17 +54,17 @@ func addPeriod(start time.Time, unit string, n int) time.Time {
 	return time.Date(year, month, min(start.Day(), last), start.Hour(), start.Minute(), start.Second(), start.Nanosecond(), time.UTC)
 }
 
-type pkg struct {
+type Package struct {
 	ID, Name, Kind, Unit string
 	Value                int
 	Price                int64
 }
 
-func loadPackage(ctx context.Context, q pgx.Tx, isp, id string) (*pkg, error) {
+func LoadPackage(ctx context.Context, q pgx.Tx, isp, id string) (*Package, error) {
 	if !uuidLike(id) {
 		return nil, nil
 	}
-	p := &pkg{}
+	p := &Package{}
 	var price string
 	err := q.QueryRow(ctx, `SELECT id::text, name, kind, validity_unit, validity_value, price::text FROM packages_package
 		WHERE id = $1 AND isp_id = $2`, id, isp).Scan(&p.ID, &p.Name, &p.Kind, &p.Unit, &p.Value, &price)
@@ -80,9 +80,9 @@ func loadPackage(ctx context.Context, q pgx.Tx, isp, id string) (*pkg, error) {
 
 var kindName = map[string]string{"hotspot": "Hotspot", "pppoe": "PPPoE"}
 
-// assignPackage gives a customer a package. Time left on the same package carries on: the new period starts when
+// AssignPackage gives a customer a package. Time left on the same package carries on: the new period starts when
 // it ends, so renewing early never loses days. The customer's routers are marked for a sync.
-func assignPackage(ctx context.Context, q pgx.Tx, sub string, p *pkg, source string, price int64, payment *string) error {
+func AssignPackage(ctx context.Context, q pgx.Tx, sub string, p *Package, source string, price int64, payment *string) error {
 	var isp, kind, label string
 	var current *string
 	var expires *time.Time
@@ -112,7 +112,7 @@ func assignPackage(ctx context.Context, q pgx.Tx, sub string, p *pkg, source str
 		return err
 	}
 	if err := audit(ctx, q, "subscriber.package_assigned", nil, &isp, "Subscriber", sub, label,
-		map[string]any{"package": p.Name, "source": source, "until": pyTime(end)}); err != nil {
+		map[string]any{"package": p.Name, "source": source, "until": PyTime(end)}); err != nil {
 		return err
 	}
 	return routersChanged(ctx, q, sub)
@@ -156,7 +156,7 @@ func fulfilSubscriber(ctx context.Context, p *Payments, q pgx.Tx, t *Tx, later *
 	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM subscribers_subscriber WHERE id = $1 AND isp_id = $2)`, sub, *t.ISP).Scan(&exists); err != nil {
 		return err
 	}
-	pk, err := loadPackage(ctx, q, *t.ISP, pkgID)
+	pk, err := LoadPackage(ctx, q, *t.ISP, pkgID)
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func fulfilSubscriber(ctx context.Context, p *Payments, q pgx.Tx, t *Tx, later *
 	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM subscribers_subscription WHERE payment_id = $1)`, t.ID).Scan(&done); err != nil || done {
 		return err
 	}
-	if err := assignPackage(ctx, q, sub, pk, "payment", t.Amount, &t.ID); err != nil {
+	if err := AssignPackage(ctx, q, sub, pk, "payment", t.Amount, &t.ID); err != nil {
 		return err
 	}
 	p.textReceipt(later, sub, t.ID, t.Amount, t.Receipt)
@@ -337,12 +337,12 @@ func (p *Payments) credit(ctx context.Context, q pgx.Tx, t *Tx, sub string, late
 	balance += t.Amount
 	renewed := 0
 	if pkgID != nil {
-		pk, err := loadPackage(ctx, q, *t.ISP, *pkgID)
+		pk, err := LoadPackage(ctx, q, *t.ISP, *pkgID)
 		if err != nil {
 			return err
 		}
 		for pk != nil && pk.Price > 0 && balance >= pk.Price && renewed < maxPeriods {
-			if err := assignPackage(ctx, q, sub, pk, "payment", pk.Price, &t.ID); err != nil {
+			if err := AssignPackage(ctx, q, sub, pk, "payment", pk.Price, &t.ID); err != nil {
 				return err
 			}
 			balance -= pk.Price

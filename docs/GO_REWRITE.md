@@ -123,6 +123,11 @@ Each step is a whole area in Go. The matching Python service on the test server 
    - **The contract check** (`internal/api/compare_test.go`): the same requests, signed in as the same people, go to
      a running Django and to syld over the same database, and the JSON must match. Every group is checked this way
      before Caddy sends it to syld.
+   - **The hotspot portal moved** (`/portal`: the Wi-Fi page, "internet near you", buying, vouchers, sign-in by
+     code or receipt). Its pages are ready-made JSON in syld's memory. Whoever changes what they show sends
+     `pg_notify('syld_forget', …)` in the same transaction (Django's `apps.core.syld.forget` while it still owns
+     those screens), so a page is dropped exactly when the change commits: no Redis, and no stale window. A new
+     index on `(isp, upper(username))` serves sign-in by code.
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down.

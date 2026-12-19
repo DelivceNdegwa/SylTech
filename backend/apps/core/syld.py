@@ -38,3 +38,14 @@ def start(task, *args) -> None:
             pass
     except OSError as exc:  # syld restarting: the page shows the job didn't happen (e.g. the Wi-Fi isn't updated)
         log.warning("syld didn't take %s: %s", task.name, exc)
+
+
+def forget(what: str) -> None:
+    """Tell syld a cached public answer changed ("portal:<slug>", "near", "directory", "mode"). Sent with
+    pg_notify, so it arrives when the current transaction commits (or at once outside one), never before."""
+    if not settings.GO_GATEWAY:
+        return
+    from django.db import connection
+
+    with connection.cursor() as cur:
+        cur.execute("SELECT pg_notify('syld_forget', %s)", [what])

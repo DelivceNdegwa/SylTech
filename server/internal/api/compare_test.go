@@ -28,8 +28,22 @@ type comparer struct {
 }
 
 func (c *comparer) get(base, path, token string, hdr map[string]string) (int, any, []byte) {
-	req, _ := http.NewRequest("GET", base+"/api/v1"+path, nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	return c.send(base, "GET", path, token, hdr, nil)
+}
+
+func (c *comparer) send(base, method, path, token string, hdr map[string]string, body any) (int, any, []byte) {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = strings.NewReader(string(b))
+	}
+	req, _ := http.NewRequest(method, base+"/api/v1"+path, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	for k, v := range hdr {
 		req.Header.Set(k, v)
 	}
@@ -117,10 +131,15 @@ func short(v any) string {
 
 func (c *comparer) same(path, token string, hdr map[string]string) {
 	c.t.Helper()
-	ds, dv, draw := c.get(c.django, path, token, hdr)
-	gs, gv, graw := c.get(c.syld, path, token, hdr)
+	c.sameSend("GET", path, token, hdr, nil)
+}
+
+func (c *comparer) sameSend(method, path, token string, hdr map[string]string, body any) {
+	c.t.Helper()
+	ds, dv, draw := c.send(c.django, method, path, token, hdr, body)
+	gs, gv, graw := c.send(c.syld, method, path, token, hdr, body)
 	if ds != gs {
-		c.t.Errorf("GET %s: status django %d, go %d\n  django: %.300s\n  go:     %.300s", path, ds, gs, draw, graw)
+		c.t.Errorf("%s %s: status django %d, go %d\n  django: %.300s\n  go:     %.300s", method, path, ds, gs, draw, graw)
 		return
 	}
 	if ds == 422 { // validation: the same code and the same fields; Pydantic's exact wording isn't part of the contract
@@ -129,7 +148,7 @@ func (c *comparer) same(path, token string, hdr map[string]string) {
 	var out []string
 	diff("", dv, gv, &out)
 	if len(out) > 0 {
-		c.t.Errorf("GET %s (%d):\n  %s", path, ds, strings.Join(out, "\n  "))
+		c.t.Errorf("%s %s (%d):\n  %s", method, path, ds, strings.Join(out, "\n  "))
 	}
 }
 
@@ -143,9 +162,9 @@ func TestSameAsDjango(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
 	s := New(db, nil, Config{SigningKey: secret, SecretKey: secret, AccessTTL: time.Hour, RefreshTTL: time.Hour,
-		PlatformAccess: time.Hour, PlatformRefresh: time.Hour}, nil)
+		PlatformAccess: time.Hour, PlatformRefresh: time.Hour, Debug: os.Getenv("COMPARE_DEBUG") != ""}, nil)
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 	c := &comparer{t: t, django: strings.TrimRight(django, "/"), syld: srv.URL}
@@ -198,4 +217,57 @@ func TestSameAsDjango(t *testing.T) {
 	c.same("/notifications/prefs", superTok, assist)
 	c.same("/notifications", "not-a-token", nil)
 	c.same("/isp/activity", superTok, nil) // a console session on the dashboard
+
+	comparePortal(t, c, db)
+}
+
+// The hotspot portal and the public map: reads, and writes that stop before changing anything.
+func comparePortal(t *testing.T, c *comparer, db *pgxpool.Pool) {
+	ctx := context.Background()
+	var slug, mac, user string
+	err := db.QueryRow(ctx, `SELECT i.slug, COALESCE((SELECT mac_address FROM subscribers_subscriber s WHERE s.isp_id = i.id AND s.kind = 'hotspot'
+			AND s.mac_address <> '' ORDER BY s.created_at LIMIT 1), ''),
+			COALESCE((SELECT username FROM subscribers_subscriber s WHERE s.isp_id = i.id AND s.kind = 'hotspot' AND s.username <> '' LIMIT 1), '')
+		FROM tenancy_isp i WHERE i.status = 'active' AND EXISTS (SELECT 1 FROM packages_package p WHERE p.isp_id = i.id AND p.kind = 'hotspot' AND p.is_active)
+		ORDER BY (SELECT count(*) FROM packages_package p WHERE p.isp_id = i.id) DESC LIMIT 1`).Scan(&slug, &mac, &user)
+	if err != nil {
+		t.Logf("no hotspot ISP: %v", err)
+		return
+	}
+	var tx, token string
+	_ = db.QueryRow(ctx, `SELECT t.id::text, t.public_token FROM payments_mpesatransaction t JOIN tenancy_isp i ON i.id = t.isp_id
+		WHERE i.slug = $1 ORDER BY t.created_at DESC LIMIT 1`, slug).Scan(&tx, &token)
+	var lat, lng float64
+	_ = db.QueryRow(ctx, `SELECT round(latitude, 2)::float8, round(longitude, 2)::float8 FROM routers_router WHERE latitude IS NOT NULL AND enabled LIMIT 1`).Scan(&lat, &lng)
+	gets := []string{"/portal?q=a", "/portal?q=" + slug[:3], "/portal?q=net", "/portal/coverage",
+		fmt.Sprintf("/portal/near?lat=%v&lng=%v", lat, lng), "/portal/near?lat=-1.29&lng=36.82", "/portal/near?lat=9&lng=37",
+		"/portal/near?lat=x&lng=37", "/portal/near?lng=37", "/portal/places?q=a",
+		"/portal/" + slug, "/portal/no-such-isp", "/portal/" + slug + "/device?mac=" + mac, "/portal/" + slug + "/device?mac=bad",
+		"/portal/" + slug + "/device?mac=02:00:00:00:00:01", "/portal/" + slug + "/device",
+		"/portal/" + slug + "/payments/" + tx + "?token=" + token, "/portal/" + slug + "/payments/" + tx + "?token=wrong",
+		"/portal/" + slug + "/payments/not-a-uuid", "/portal/" + slug + "/payments/00000000-0000-0000-0000-000000000000"}
+	for _, p := range gets {
+		c.same(p, "", nil)
+	}
+	posts := []struct {
+		path string
+		body any
+	}{
+		{"/portal/" + slug + "/login", map[string]any{"username": "nobody-here"}},
+		{"/portal/" + slug + "/login", map[string]any{"username": "ab"}},
+		{"/portal/" + slug + "/login", map[string]any{"username": strings.ToLower(user)}},
+		{"/portal/no-such-isp/login", map[string]any{"username": "abc"}},
+		{"/portal/" + slug + "/reconnect", map[string]any{"receipt": "ZZZZ 0000 99"}},
+		{"/portal/" + slug + "/reconnect", map[string]any{"receipt": "short"}},
+		{"/portal/" + slug + "/buy", map[string]any{"mac": "bad", "phone": "0712345678", "package_id": "00000000-0000-0000-0000-000000000000"}},
+		{"/portal/" + slug + "/buy", map[string]any{"mac": "02:00:00:00:00:02", "phone": "12", "package_id": "00000000-0000-0000-0000-000000000000"}},
+		{"/portal/" + slug + "/buy", map[string]any{"mac": "02:00:00:00:00:02", "phone": "0712345678", "package_id": "x"}},
+		{"/portal/" + slug + "/buy", map[string]any{"mac": "02:00:00:00:00:02", "phone": "0712345678", "package_id": "00000000-0000-0000-0000-000000000000"}},
+		{"/portal/" + slug + "/pay-direct", map[string]any{"mac": "02:00:00:00:00:02", "phone": "0712345678", "package_id": "00000000-0000-0000-0000-000000000000"}},
+		{"/portal/" + slug + "/voucher", map[string]any{"mac": "02-00-00-00-00-02", "code": "ab"}},
+		{"/portal/no-such-isp/voucher", map[string]any{"mac": "02-00-00-00-00-02", "code": "ABCD-EFGH"}},
+	}
+	for _, p := range posts {
+		c.sameSend("POST", p.path, "", nil, p.body)
+	}
 }

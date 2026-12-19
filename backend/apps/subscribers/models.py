@@ -5,6 +5,7 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Upper
 from django.utils import timezone
 
 from apps.packages.models import Package
@@ -108,6 +109,8 @@ class Subscriber(TenantModel):
                          condition=Q(expired_handled_at__isnull=True, expires_at__isnull=False)),
             models.Index(fields=["isp", "phone"], name="subscriber_isp_phone_idx"),
             models.Index(fields=["isp", "mac_address"], name="subscriber_isp_mac_idx"),
+            # Signing in on the Wi-Fi and new login codes match the username ignoring case.
+            models.Index("isp", Upper("username"), name="subscriber_isp_login_idx"),
         ]
         ordering = ["-created_at"]
 

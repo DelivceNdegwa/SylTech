@@ -56,3 +56,9 @@ func (c *ttlCache[V]) del(k string) {
 	delete(c.m, k)
 	c.mu.Unlock()
 }
+
+func (c *ttlCache[V]) clear() {
+	c.mu.Lock()
+	clear(c.m)
+	c.mu.Unlock()
+}

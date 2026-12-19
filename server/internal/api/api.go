@@ -33,6 +33,7 @@ type Config struct {
 	RefreshTTL      time.Duration
 	PlatformAccess  time.Duration // Syltech's console: shorter
 	PlatformRefresh time.Duration
+	Debug           bool // DJANGO_DEBUG: a development machine (sandbox payment accounts count as live)
 }
 
 // Server holds what handlers share.
@@ -139,6 +140,12 @@ func (s *Server) HTTPServer(addr string) *http.Server {
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
+	if b, ok := body.(rawJSON); ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(b)
+		return
+	}
 	if g, ok := body.(rawGeoJSON); ok {
 		w.Header().Set("Content-Type", "application/geo+json")
 		w.Header().Set("Cache-Control", "private, max-age=86400")
