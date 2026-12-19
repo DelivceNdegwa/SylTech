@@ -109,8 +109,9 @@ class Subscriber(TenantModel):
                          condition=Q(expired_handled_at__isnull=True, expires_at__isnull=False)),
             models.Index(fields=["isp", "phone"], name="subscriber_isp_phone_idx"),
             models.Index(fields=["isp", "mac_address"], name="subscriber_isp_mac_idx"),
-            # Signing in on the Wi-Fi and new login codes match the username ignoring case.
-            models.Index("isp", Upper("username"), name="subscriber_isp_login_idx"),
+            # Signing in (on the Wi-Fi, at one provider or at /account without naming one) and new login codes
+            # match the username ignoring case; usernames are near-unique, so one column serves every lookup.
+            models.Index(Upper("username"), name="subscriber_login_idx"),
         ]
         ordering = ["-created_at"]
 

@@ -75,6 +75,7 @@ type Setup struct {
 type MpesaSetup struct {
 	ID, Kind, Environment, Number string
 	Ready, Direct                 bool
+	Registered                    bool // Safaricom tells Syltech about payments to the number (C2B registered)
 }
 
 type K2Setup struct {
@@ -108,9 +109,9 @@ func ConfigOf(ctx context.Context, q interface {
 	}
 	m := &MpesaSetup{}
 	err = q.QueryRow(ctx, `SELECT id::text, kind, environment, COALESCE(NULLIF(c2b_shortcode, ''), CASE WHEN kind = 'till' THEN till_number ELSE shortcode END),
-			`+MpesaPromptsSQL+`, `+MpesaDirectSQL+`
+			`+MpesaPromptsSQL+`, `+MpesaDirectSQL+`, c2b_registered_at IS NOT NULL
 		FROM payments_mpesaconfig WHERE isp_id IS NOT DISTINCT FROM $1::uuid LIMIT 1`, isp).
-		Scan(&m.ID, &m.Kind, &m.Environment, &m.Number, &m.Ready, &m.Direct)
+		Scan(&m.ID, &m.Kind, &m.Environment, &m.Number, &m.Ready, &m.Direct, &m.Registered)
 	if err == nil {
 		s.Mpesa = m
 	} else if !errors.Is(err, pgx.ErrNoRows) {

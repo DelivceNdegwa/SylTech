@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"syltech/internal/fernet"
+	"syltech/internal/keyring"
 )
 
 // testdata/django.json was made by Django itself (signing.dumps, make_password, the validators, CSRF masking),
@@ -703,3 +706,145 @@ func TestPortal(t *testing.T) {
 }
 
 func portalPagesHas(slug string) bool { _, ok := portalPages.get(slug); return ok }
+
+// A customer's own account: a home password signs in (and only the right one), a session covers the customer's
+// grouped services, a new password ends the old sessions, sign-in codes allow five tries, and reporting a problem
+// lands as a ticket and an alert (once an hour per kind).
+func TestCustomerAccount(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
+	keys, _ := fernet.Parse("cw_0x689RpI-jtRR7oE8h_eQsKImvJapLeSbXpwF4e4=")
+	ring := &keyring.Ring{DB: db, Master: keys}
+	s := New(db, ring, Config{SigningKey: "k", SecretKey: "k", AccessTTL: time.Hour, RefreshTTL: time.Hour, PlatformAccess: time.Hour,
+		PlatformRefresh: time.Hour}, nil)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+
+	var isp, slug string
+	if err := db.QueryRow(ctx, `INSERT INTO tenancy_isp SELECT (jsonb_populate_record(NULL::tenancy_isp, to_jsonb(i) ||
+			jsonb_build_object('id', gen_random_uuid(), 'slug', 'go-cust-' || substr(md5(random()::text), 1, 10), 'name', 'Go Customer Net',
+				'status', 'active', 'addons', '{"vouchers": true}'::jsonb, 'notify_prefs', '{}'::jsonb))).*
+		FROM (SELECT * FROM tenancy_isp LIMIT 1) i RETURNING id::text, slug`).Scan(&isp, &slug); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, q := range []string{`DELETE FROM support_ticket WHERE isp_id = $1`, `DELETE FROM notifications_notification WHERE isp_id = $1`,
+			`DELETE FROM mail_email WHERE isp_id = $1`, `DELETE FROM subscribers_subscriber WHERE isp_id = $1`,
+			`DELETE FROM subscribers_customeraccount WHERE isp_id = $1`, `DELETE FROM security_datakey WHERE isp_id = $1`,
+			`DELETE FROM tenancy_isp WHERE id = $1`} {
+			if _, err := db.Exec(context.Background(), q, isp); err != nil {
+				t.Error(q, err)
+			}
+		}
+	})
+	var account string
+	_ = db.QueryRow(ctx, `INSERT INTO subscribers_customeraccount (created_at, updated_at, id, name, phone, email, isp_id)
+		VALUES (now(), now(), gen_random_uuid(), 'Jane', '', '', $1) RETURNING id::text`, isp).Scan(&account)
+	enc, err := ring.Encrypt(ctx, &isp, "s3cret-Pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(kind, username, passwordEnc string) string {
+		var id string
+		if err := db.QueryRow(ctx, `INSERT INTO subscribers_subscriber (created_at, updated_at, id, kind, full_name, phone, email, location,
+				username, password_enc, mac_address, notes, is_disabled, isp_id, credit, county, subcounty, ward, account_id, expires_at)
+			VALUES (now(), now(), gen_random_uuid(), $2, 'Jane Wanjiku', '254711222333', '', '', $3, $4, '', '', false, $1, 0, '', '', '', $5,
+				now() + interval '3 days') RETURNING id::text`, isp, kind, username, passwordEnc, account).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	home := add("pppoe", "jane-home", enc)
+	add("hotspot", "JNEWIF", "")
+	c := &client{t: t, base: srv.URL, hc: &http.Client{}}
+	ip := []string{"X-Forwarded-For", "10.8.0.9"}
+
+	if st, b := c.do("POST", "/customer/"+slug+"/sign-in", map[string]any{"username": "JANE-home", "password": "wrong"}, ip...); st != 400 ||
+		b["error"].(map[string]any)["code"] != "sign_in_failed" {
+		t.Fatalf("wrong password: %d %v", st, b)
+	}
+	st, b := c.do("POST", "/customer/"+slug+"/sign-in", map[string]any{"username": "JANE-home", "password": "s3cret-Pass"}, ip...)
+	if st != 200 {
+		t.Fatalf("sign in: %d %v", st, b)
+	}
+	tok := b["token"].(string)
+	auth := []string{"Authorization", "Bearer " + tok}
+	st, me := c.do("GET", "/customer/me/account", nil, auth...)
+	if st != 200 || len(me["services"].([]any)) != 2 || me["name"] != "Jane Wanjiku" {
+		t.Fatalf("account: %d %v", st, me)
+	}
+	if st, b := c.do("GET", "/customer/me/services/"+home, nil, auth...); st != 200 || b["service"].(map[string]any)["state"] != "expiring" ||
+		b["network"].(map[string]any)["state"] != "unknown" {
+		t.Fatalf("service: %d %v", st, b)
+	}
+	// anywhere: the Wi-Fi code alone finds the provider
+	if st, b := c.do("POST", "/customer/sign-in", map[string]any{"username": "jnewif"}, ip...); st != 200 || len(b["accounts"].([]any)) != 1 {
+		t.Fatalf("sign in anywhere: %d %v", st, b)
+	}
+
+	// reporting a problem: a ticket and an alert, once an hour per kind
+	report := map[string]any{"service_id": home, "category": "slow", "description": "Very slow since morning", "contact": "0722 000 111"}
+	if st, b := c.do("POST", "/customer/me/tickets", report, auth...); st != 200 || b["title"] != "Slow internet: Jane Wanjiku" {
+		t.Fatalf("report: %d %v", st, b)
+	}
+	if st, b := c.do("POST", "/customer/me/tickets", report, auth...); st != 400 || b["error"].(map[string]any)["code"] != "duplicate" {
+		t.Fatalf("report twice: %d %v", st, b)
+	}
+	var tickets, alerts int
+	var contact string
+	_ = db.QueryRow(ctx, `SELECT count(*), max(contact) FROM support_ticket WHERE isp_id = $1`, isp).Scan(&tickets, &contact)
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM notifications_notification WHERE isp_id = $1 AND kind = 'customer_ticket'`, isp).Scan(&alerts)
+	if tickets != 1 || alerts != 1 || contact != "254722000111" {
+		t.Fatalf("tickets %d, alerts %d, contact %q", tickets, alerts, contact)
+	}
+	if st, b := c.do("GET", "/customer/me/tickets", nil, auth...); st != 200 {
+		t.Fatalf("tickets: %d %v", st, b)
+	}
+	// no payments set up: neither way starts
+	pkgless := map[string]any{"package_id": "00000000-0000-0000-0000-000000000000", "phone": "0711222333"}
+	if st, b := c.do("POST", "/customer/me/services/"+home+"/buy", pkgless, auth...); st != 400 || b["error"].(map[string]any)["code"] != "package_unavailable" {
+		t.Fatalf("buy: %d %v", st, b)
+	}
+
+	// a new password ends the sessions that used the old one
+	enc2, _ := ring.Encrypt(ctx, &isp, "n3w-Pass")
+	_, _ = db.Exec(ctx, `UPDATE subscribers_subscriber SET password_enc = $2 WHERE id = $1`, home, enc2)
+	if st, _ := c.do("GET", "/customer/me/account", nil, auth...); st != 200 {
+		t.Fatal("the Wi-Fi service's session should still stand") // the hotspot service's login didn't change
+	}
+	_, _ = db.Exec(ctx, `UPDATE subscribers_subscriber SET username = 'JNEWIG' WHERE isp_id = $1 AND kind = 'hotspot'`, isp)
+	if st, _ := c.do("GET", "/customer/me/account", nil, auth...); st != 401 {
+		t.Fatal("a session outlived every login it covered")
+	}
+
+	// sign-in codes: five wrong tries and it's gone
+	code := newOTP("t:" + isp)
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	for i := range 5 {
+		err := checkOTP("t:"+isp, wrong)
+		if e, _ := err.(*Error); e == nil || (i < 4 && e.Code != "code_wrong") || (i == 4 && e.Code != "code_expired") {
+			t.Fatalf("try %d: %v", i, err)
+		}
+	}
+	if err := checkOTP("t:"+isp, code); err == nil {
+		t.Fatal("a code worked after five wrong tries")
+	}
+	code = newOTP("t:" + isp)
+	if err := checkOTP("t:"+isp, " "+code+" "); err != nil {
+		t.Fatal("right code refused: ", err)
+	}
+	if err := checkOTP("t:"+isp, code); err == nil {
+		t.Fatal("a code worked twice")
+	}
+}

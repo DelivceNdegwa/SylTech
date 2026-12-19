@@ -103,6 +103,15 @@ func (c *config) ready() bool {
 	return true
 }
 
+// CanSend: the ISP's SMS is switched on, its provider verified and its keys and sender name set.
+func CanSend(ctx context.Context, db DB, isp string) (bool, error) {
+	c, err := loadConfig(ctx, db, isp)
+	if err != nil || c == nil {
+		return false, err
+	}
+	return c.ready(), nil
+}
+
 func loadConfig(ctx context.Context, db DB, isp string) (*config, error) {
 	c := &config{}
 	var headers, params, secretFields, success, secrets []byte

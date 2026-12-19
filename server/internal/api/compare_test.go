@@ -20,6 +20,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"syltech/internal/fernet"
+	"syltech/internal/keyring"
 )
 
 type comparer struct {
@@ -101,6 +104,24 @@ func diff(path string, a, b any, out *[]string) {
 	}
 }
 
+func tokensOnly(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			if s, ok := x.(string); ok && k == "token" && s != "" {
+				t[k] = "<token>"
+			} else {
+				t[k] = tokensOnly(x)
+			}
+		}
+	case []any:
+		for i := range t {
+			t[i] = tokensOnly(t[i])
+		}
+	}
+	return v
+}
+
 func fieldsOnly(v any) any {
 	m, _ := v.(map[string]any)
 	e, _ := m["error"].(map[string]any)
@@ -145,6 +166,7 @@ func (c *comparer) sameSend(method, path, token string, hdr map[string]string, b
 	if ds == 422 { // validation: the same code and the same fields; Pydantic's exact wording isn't part of the contract
 		dv, gv = fieldsOnly(dv), fieldsOnly(gv)
 	}
+	dv, gv = tokensOnly(dv), tokensOnly(gv) // fresh session tokens carry the time they were signed
 	var out []string
 	diff("", dv, gv, &out)
 	if len(out) > 0 {
@@ -163,7 +185,15 @@ func TestSameAsDjango(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
-	s := New(db, nil, Config{SigningKey: secret, SecretKey: secret, AccessTTL: time.Hour, RefreshTTL: time.Hour,
+	var ring *keyring.Ring
+	if k := os.Getenv("COMPARE_FERNET"); k != "" { // local Django's FIELD_ENCRYPTION_KEY: home customers' passwords
+		keys, err := fernet.Parse(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ring = &keyring.Ring{DB: db, Master: keys}
+	}
+	s := New(db, ring, Config{SigningKey: secret, SecretKey: secret, AccessTTL: time.Hour, RefreshTTL: time.Hour,
 		PlatformAccess: time.Hour, PlatformRefresh: time.Hour, Debug: os.Getenv("COMPARE_DEBUG") != ""}, nil)
 	srv := httptest.NewServer(s)
 	defer srv.Close()
@@ -219,6 +249,72 @@ func TestSameAsDjango(t *testing.T) {
 	c.same("/isp/activity", superTok, nil) // a console session on the dashboard
 
 	comparePortal(t, c, db)
+	compareCustomer(t, c, s, db)
+}
+
+// A customer's account: sign-in (at a provider and anywhere), the account, a service, vouchers, tickets.
+func compareCustomer(t *testing.T, c *comparer, s *Server, db *pgxpool.Pool) {
+	ctx := context.Background()
+	type pick struct{ isp, slug, id, username string }
+	var home, spot pick
+	_ = db.QueryRow(ctx, `SELECT s.isp_id::text, i.slug, s.id::text, s.username FROM subscribers_subscriber s JOIN tenancy_isp i ON i.id = s.isp_id
+		WHERE s.kind = 'pppoe' AND i.status = 'active' AND s.username <> '' AND s.password_enc <> '' ORDER BY s.account_id IS NULL, s.created_at LIMIT 1`).
+		Scan(&home.isp, &home.slug, &home.id, &home.username)
+	_ = db.QueryRow(ctx, `SELECT s.isp_id::text, i.slug, s.id::text, s.username FROM subscribers_subscriber s JOIN tenancy_isp i ON i.id = s.isp_id
+		WHERE s.kind = 'hotspot' AND i.status = 'active' AND s.username <> '' ORDER BY s.expires_at DESC NULLS LAST LIMIT 1`).
+		Scan(&spot.isp, &spot.slug, &spot.id, &spot.username)
+	if home.id == "" || spot.id == "" {
+		t.Log("no customers to compare")
+		return
+	}
+	session := func(p pick) string {
+		subs, err := s.custSubs(ctx, custByIDs, p.isp, []string{p.id})
+		if err != nil || len(subs) == 0 {
+			t.Fatal("customer", err)
+		}
+		whole, _ := s.wholeCustomer(ctx, subs[0])
+		return s.custToken(p.isp, whole)["token"].(string)
+	}
+	homeTok, spotTok := session(home), session(spot)
+	for _, p := range []string{"/customer/sign-in-ways", "/customer/" + home.slug, "/customer/no-such-isp"} {
+		c.same(p, "", nil)
+	}
+	for _, tok := range []string{homeTok, spotTok} {
+		for _, p := range []string{"/customer/me/account", "/customer/me/vouchers", "/customer/me/tickets",
+			"/customer/me/payments/00000000-0000-0000-0000-000000000000", "/customer/me/payments/nope",
+			"/customer/me/services/00000000-0000-0000-0000-000000000000", "/customer/me/services/bad"} {
+			c.same(p, tok, nil)
+		}
+	}
+	c.same("/customer/me/services/"+home.id, homeTok, nil)
+	c.same("/customer/me/services/"+spot.id, spotTok, nil)
+	c.same("/customer/me/account", "forged", nil)
+	c.same("/customer/me/account", "", nil)
+	posts := []struct {
+		path, tok string
+		body      any
+	}{
+		{"/customer/accounts", "", map[string]any{"tokens": []string{homeTok, "forged", "", spotTok}}},
+		{"/customer/" + spot.slug + "/sign-in", "", map[string]any{"username": strings.ToLower(spot.username)}},
+		{"/customer/" + home.slug + "/sign-in", "", map[string]any{"username": home.username}},
+		{"/customer/" + home.slug + "/sign-in", "", map[string]any{"username": home.username, "password": "wrong-password"}},
+		{"/customer/" + home.slug + "/sign-in", "", map[string]any{"username": "nobody-at-all"}},
+		{"/customer/sign-in", "", map[string]any{"username": spot.username}},
+		{"/customer/sign-in", "", map[string]any{"username": home.username}},
+		{"/customer/sign-in", "", map[string]any{"username": home.username, "password": "wrong-password"}},
+		{"/customer/sign-in", "", map[string]any{"username": "zz"}},
+		{"/customer/sms-code", "", map[string]any{"phone": "0712345678"}},
+		{"/customer/" + home.slug + "/sms-code/verify", "", map[string]any{"phone": "0712345678", "code": "123"}},
+		{"/customer/me/services/" + home.id + "/buy", homeTok, map[string]any{"package_id": "00000000-0000-0000-0000-000000000000", "phone": "0712345678"}},
+		{"/customer/me/services/" + home.id + "/buy", homeTok, map[string]any{"package_id": "x", "phone": "0712345678"}},
+		{"/customer/me/services/" + home.id + "/buy", homeTok, map[string]any{"package_id": "00000000-0000-0000-0000-000000000000", "phone": "0712345678", "method": "cash"}},
+		{"/customer/me/services/" + home.id + "/voucher", homeTok, map[string]any{"code": "NOPE-NOPE"}},
+		{"/customer/me/tickets", homeTok, map[string]any{"service_id": home.id, "category": "nonsense", "description": "It is slow"}},
+		{"/customer/me/tickets", homeTok, map[string]any{"service_id": spot.id, "category": "slow", "description": "It is slow"}},
+	}
+	for _, p := range posts {
+		c.sameSend("POST", p.path, p.tok, nil, p.body)
+	}
 }
 
 // The hotspot portal and the public map: reads, and writes that stop before changing anything.

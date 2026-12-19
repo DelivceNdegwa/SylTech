@@ -132,9 +132,11 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "payment-fulfil", 2*time.Second, pay.Deliver)
 
 	go api.Listen(ctx, db)
-	apiSrv := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug, Debug: cfg.Debug,
+	apiHandler := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug, Debug: cfg.Debug,
 		TrustedOrigins: cfg.TrustedOrigins, SiteURL: cfg.SiteURL, AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
-		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL}, pay).HTTPServer(cfg.APIAddr)
+		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL}, pay)
+	apiHandler.Live = lv
+	apiSrv := apiHandler.HTTPServer(cfg.APIAddr)
 	go func() {
 		if err := apiSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("API failed", "err", err)

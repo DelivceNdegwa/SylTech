@@ -128,6 +128,11 @@ Each step is a whole area in Go. The matching Python service on the test server 
      `pg_notify('syld_forget', …)` in the same transaction (Django's `apps.core.syld.forget` while it still owns
      those screens), so a page is dropped exactly when the change commits: no Redis, and no stale window. A new
      index on `(isp, upper(username))` serves sign-in by code.
+   - **Customers' accounts moved** (`/customer`: sign-in at a provider or anywhere, by password, Wi-Fi code or SMS
+     code; the account, a service with its live sessions read straight from syld's collector, buying, vouchers,
+     reporting a problem). Sessions keep Django's signed format, so customers stay signed in across the switch.
+     Sign-in codes live in syld's memory for 10 minutes. Speed tests stay with Django until they move. Sign-in by
+     username now uses an index on `upper(username)`.
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down.

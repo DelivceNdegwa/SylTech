@@ -42,6 +42,7 @@ type Server struct {
 	Ring *keyring.Ring
 	Cfg  Config
 	Pay  *payments.Payments // nil: the payment callbacks stay with Django
+	Live LiveStates         // nil: nobody shows as online (tests)
 
 	limits *limiter
 	hashes chan struct{} // one password hash at a time: each takes ~100 MB and already uses every CPU (8 lanes)
