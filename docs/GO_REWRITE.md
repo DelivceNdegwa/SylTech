@@ -72,8 +72,15 @@ Each step is a whole area in Go. The matching Python service on the test server 
      only.
    - `SYLD_OUTBOX=hold` sends nothing at all and marks each message as held. The test server gets it from its
      inventory (`outbox=hold`), because its database is a copy of real data.
-   - Still in Python: payments (STK prompts, reconcile, retry fulfilment), billing `roll_invoices`, trial locks,
-     `expire_due`, key rotation, and incident escalation.
+   - Also in Go (`internal/subscribers`, `internal/billing`, `routers/incidents.go`): the expiry sweep (every
+     5 s; routers re-sync through `packages_changed_at`), outage escalation and its alerts (including the "back
+     online" email), monthly invoices (in whole cents, so totals match Python's Decimal exactly), and trial
+     warnings and locks. The public hotspot pages re-check the ISP's status on each purchase; their cached
+     listing catches up within 5 minutes.
+   - Still in Python: payments (STK prompts, reconcile, retry fulfilment) and key rotation.
+   - Rules for all Go SQL: every value is a `$n` parameter. Spliced column names have their own type
+     (`routers.Column`), so only constants compile. Each poll has a partial index of only its waiting rows,
+     with the statuses written literally so the planner can use it. Paging is keyset on the primary key.
 4. **API:** sign-in (the same cookies and JWT), then the endpoint groups. Contract tests come from the pytest
    suite.
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

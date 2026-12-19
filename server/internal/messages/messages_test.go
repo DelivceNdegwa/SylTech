@@ -231,7 +231,7 @@ func TestDeliverAndDedupe(t *testing.T) {
 	if again, _ := QueueSMS(ctx, w.db, w.isp, "254712345678", "Hello", "action", "", "pay:1", nil); again != 0 {
 		t.Fatal("the same automatic message goes once")
 	}
-	tx := &Texter{DB: w.db, Ring: w.ring}
+	tx := &Texter{DB: w.db, Ring: w.ring, Only: &w.isp}
 	if err := tx.Deliver(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestDeliverAndDedupe(t *testing.T) {
 	}
 	// a holding server (the test server) sends nothing, whatever is set up
 	held, _ := QueueSMS(ctx, w.db, w.isp, "254712345678", "Hello", "action", "", "pay:2", nil)
-	hold := &Texter{DB: w.db, Ring: w.ring, Hold: true}
+	hold := &Texter{DB: w.db, Ring: w.ring, Hold: true, Only: &w.isp}
 	if err := hold.Deliver(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +406,7 @@ func TestTheMailerSendsQueuedEmail(t *testing.T) {
 		t.Fatal("once per person and event")
 	}
 	port, got := fakeSMTP(t)
-	m := &Mailer{DB: w.db, SMTP: SMTP{Host: "127.0.0.1", Port: port, From: "Syltech <no-reply@syltech.co.ke>"}}
+	m := &Mailer{DB: w.db, Only: &isp, SMTP: SMTP{Host: "127.0.0.1", Port: port, From: "Syltech <no-reply@syltech.co.ke>"}}
 	if err := m.Deliver(ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -33,6 +33,8 @@ var Actions = map[string]string{
 var emailSubject = map[string]string{"payment_received": "Payment received", "expiry_reminder": "Your internet package ends soon",
 	"expired": "Your internet package has ended"}
 
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 var placeholder = regexp.MustCompile(`\{\{\s*([a-z_]+)\s*\}\}`)
 
 // Render fills a message's {{placeholders}} (unknown ones become empty).
@@ -54,8 +56,9 @@ func When(t *time.Time) string {
 type Texter struct {
 	DB    *pgxpool.Pool
 	Ring  *keyring.Ring
-	Debug bool // development: the demo provider "sends" to /dev/phone
-	Hold  bool // SYLD_OUTBOX=hold (the test server, a copy of real data): nothing is sent to anyone
+	Debug bool    // development: the demo provider "sends" to /dev/phone
+	Hold  bool    // SYLD_OUTBOX=hold (the test server, a copy of real data): nothing is sent to anyone
+	Only  *string // tests: one ISP's messages only
 	Site  string
 
 	mu      sync.Mutex
@@ -144,7 +147,7 @@ func loadConfig(ctx context.Context, db DB, isp string) (*config, error) {
 // backoff (10 s, 30 s, 90 s, 4.5 minutes), then the message is marked failed.
 func (t *Texter) Deliver(ctx context.Context) error {
 	rows, err := t.DB.Query(ctx, `SELECT id FROM sms_message WHERE status = 'queued' AND broadcast_id IS NULL
-		AND created_at > now() - interval '2 days' ORDER BY id LIMIT 100`)
+		AND created_at > now() - interval '2 days' AND ($1::uuid IS NULL OR isp_id = $1::uuid) ORDER BY id LIMIT 100`, t.Only)
 	if err != nil {
 		return err
 	}
@@ -419,20 +422,20 @@ func (t *Texter) each(ctx context.Context, query, action, prefix string) error {
 // Broadcasts starts every broadcast waiting to go out (run every few seconds); each runs in its own goroutine.
 // The first run also resumes those a restart cut short (one syld sends, so "sending" with nobody on it is orphaned).
 func (t *Texter) Broadcasts(ctx context.Context) error {
-	states := []string{"queued"}
 	t.mu.Lock()
-	if !t.resumed {
-		t.resumed, states = true, []string{"queued", "sending"}
-	}
+	resume := !t.resumed
+	t.resumed = true
 	t.mu.Unlock()
-	rows, err := t.DB.Query(ctx, `SELECT id FROM sms_broadcast WHERE status = ANY($1) ORDER BY id LIMIT 10`, states)
+	// literal statuses, so the planner uses the small partial index (broadcast_pending_idx)
+	rows, err := t.DB.Query(ctx, `SELECT id, status FROM sms_broadcast WHERE status IN ('queued', 'sending') ORDER BY id LIMIT 10`)
 	if err != nil {
 		return err
 	}
 	var ids []int64
 	for rows.Next() {
 		var id int64
-		if rows.Scan(&id) == nil {
+		var status string
+		if rows.Scan(&id, &status) == nil && (status == "queued" || resume) {
 			ids = append(ids, id)
 		}
 	}
@@ -471,12 +474,13 @@ func (t *Texter) broadcast(ctx context.Context, id int64) error {
 		JOIN tenancy_isp i ON i.id = b.isp_id WHERE b.id = $1`, id).Scan(&isp, &body, &audience, &label, &ispName, &ispPhone); err != nil {
 		return err
 	}
-	where, args := Audience(isp, audience)
+	a := ParseAudience(audience)
 	seen := map[string]bool{}
-	last := ""
+	last := "00000000-0000-0000-0000-000000000000"
 	for {
-		page, err := t.DB.Query(ctx, CustomerSelect+`WHERE `+where+` AND s.id::text > $`+itoa(int64(len(args)+1))+
-			` ORDER BY s.id::text LIMIT 200`, append(args, last)...)
+		// keyset paging on the primary key: each page is an index range, however far in
+		page, err := t.DB.Query(ctx, audienceQuery+` AND s.id > $6::uuid ORDER BY s.id LIMIT 200`,
+			isp, a.Kind, a.State, a.RouterID, a.PackageID, last)
 		if err != nil {
 			return err
 		}
@@ -519,11 +523,8 @@ func (t *Texter) broadcast(ctx context.Context, id int64) error {
 			if err != nil {
 				return err
 			}
-			field := "failed"
-			if out == "sent" {
-				field = "sent"
-			}
-			if _, err := t.DB.Exec(ctx, `UPDATE sms_broadcast SET `+field+` = `+field+` + 1 WHERE id = $1`, id); err != nil {
+			if _, err := t.DB.Exec(ctx, `UPDATE sms_broadcast SET sent = sent + CASE WHEN $2 THEN 1 ELSE 0 END,
+				failed = failed + CASE WHEN $2 THEN 0 ELSE 1 END WHERE id = $1`, id, out == "sent"); err != nil {
 				return err
 			}
 		}
@@ -553,41 +554,35 @@ func (t *Texter) broadcast(ctx context.Context, id int64) error {
 	return AlertISP(ctx, t.DB, isp, "Syltech: your broadcast to "+label+" is done: "+summary+".", fmt.Sprintf("bdone:%d", id))
 }
 
-// Audience is the SQL for who a broadcast reaches (apps/sms/services.py audience_qs): customers with a phone, on a
-// package that allows broadcasts, matching the filters.
-func Audience(isp string, raw []byte) (string, []any) {
-	var a struct {
-		Kind, State         string
-		RouterID, PackageID string
-	}
+// AudienceFilter is who a broadcast reaches (apps/sms/services.py audience_qs).
+type AudienceFilter struct{ Kind, State, RouterID, PackageID string }
+
+// ParseAudience reads the saved filters; anything unexpected is ignored.
+func ParseAudience(raw []byte) AudienceFilter {
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)
 	str := func(k string) string { s, _ := m[k].(string); return s }
-	a.Kind, a.State, a.RouterID, a.PackageID = str("kind"), str("state"), str("router_id"), str("package_id")
+	id := func(k string) string { // a router or package id, or nothing: never anything else
+		if s := str(k); uuidRe.MatchString(s) {
+			return s
+		}
+		return ""
+	}
+	a := AudienceFilter{Kind: str("kind"), State: str("state"), RouterID: id("router_id"), PackageID: id("package_id")}
 	if a.State == "" {
 		a.State = "active"
 	}
-	args := []any{isp}
-	w := `s.isp_id = $1 AND NOT s.is_disabled AND p.allow_broadcasts AND s.phone <> ''`
-	if a.Kind == "pppoe" || a.Kind == "hotspot" {
-		args = append(args, a.Kind)
-		w += ` AND s.kind = $` + itoa(int64(len(args)))
-	}
-	switch a.State {
-	case "active":
-		w += ` AND s.expires_at > now()`
-	case "expiring":
-		w += ` AND s.expires_at > now() AND s.expires_at <= now() + interval '3 days'`
-	case "expired":
-		w += ` AND s.expires_at <= now() AND s.expires_at > now() - interval '30 days'`
-	}
-	if a.RouterID != "" {
-		args = append(args, a.RouterID)
-		w += ` AND (s.router_id = $` + itoa(int64(len(args))) + `::uuid OR (s.kind = 'hotspot' AND s.router_id IS NULL))`
-	}
-	if a.PackageID != "" {
-		args = append(args, a.PackageID)
-		w += ` AND s.package_id = $` + itoa(int64(len(args))) + `::uuid`
-	}
-	return w, args
+	return a
 }
+
+// audienceQuery: customers with a phone, on a package that allows broadcasts, matching the filters. One fixed
+// statement; every filter is a parameter ($1 ISP, $2 kind, $3 state, $4 router, $5 package; ” = any).
+const audienceQuery = CustomerSelect + `WHERE s.isp_id = $1 AND NOT s.is_disabled AND p.allow_broadcasts AND s.phone <> ''
+	AND ($2::text NOT IN ('pppoe', 'hotspot') OR s.kind = $2::text)
+	AND CASE $3::text
+		WHEN 'active' THEN s.expires_at > now()
+		WHEN 'expiring' THEN s.expires_at > now() AND s.expires_at <= now() + interval '3 days'
+		WHEN 'expired' THEN s.expires_at <= now() AND s.expires_at > now() - interval '30 days'
+		ELSE true END
+	AND ($4::text = '' OR s.router_id = NULLIF($4::text, '')::uuid OR (s.kind = 'hotspot' AND s.router_id IS NULL))
+	AND ($5::text = '' OR s.package_id = NULLIF($5::text, '')::uuid)`

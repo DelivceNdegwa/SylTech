@@ -228,7 +228,7 @@ func (rs *Routers) setup(ctx context.Context, id string) error {
 }
 
 // record saves a setup's outcome (hotspot_state/note or pppoe_state/note) and logs it as a router event.
-func (rs *Routers) record(ctx context.Context, id, kind string, res Result, more ...Set) error {
+func (rs *Routers) record(ctx context.Context, id string, kind Column, res Result, more ...Set) error {
 	return pgx.BeginFunc(ctx, rs.Store.DB, func(tx pgx.Tx) error {
 		args := []any{id, res.State, truncate(res.Note, 255)}
 		extra := ""
@@ -236,7 +236,7 @@ func (rs *Routers) record(ctx context.Context, id, kind string, res Result, more
 			args = append(args, f.Val)
 			extra += fmt.Sprintf(", %s = $%d", f.Col, len(args))
 		}
-		if _, err := tx.Exec(ctx, `UPDATE routers_router SET `+kind+`_state = $2, `+kind+`_note = $3`+extra+` WHERE id = $1`, args...); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE routers_router SET `+string(kind)+`_state = $2, `+string(kind)+`_note = $3`+extra+` WHERE id = $1`, args...); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO routers_routerevent (router_id, kind, message, created_at) VALUES ($1, $2, $3, now())`,

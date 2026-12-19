@@ -2,7 +2,7 @@
 //
 //	syld gateway   the router tunnel hubs (WireGuard + OpenVPN), router status, health checks, hotspot and
 //	               PPPoE setup, packages and subscribers on routers, the live picture of who is online, and
-//	               the messages: email, SMS (and broadcasts) and the notifications' old-row cleanup
+//	               the messages (email, SMS, broadcasts), customer expiry, outage alerts, invoices and trials
 package main
 
 import (
@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"syltech/internal/base"
+	"syltech/internal/billing"
 	"syltech/internal/fernet"
 	"syltech/internal/keyring"
 	"syltech/internal/live"
 	"syltech/internal/messages"
 	"syltech/internal/routers"
+	"syltech/internal/subscribers"
 	"syltech/internal/tunnel"
 )
 
@@ -56,7 +58,7 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	if err != nil {
 		return fmt.Errorf("FIELD_ENCRYPTION_KEY: %w", err)
 	}
-	hub := &routers.Hub{Store: routers.Store{DB: db}, Keys: keys}
+	hub := &routers.Hub{Store: routers.Store{DB: db, SiteURL: cfg.SiteURL}, Keys: keys}
 
 	if cfg.WGPrivateKey != "" {
 		wg, err := tunnel.OpenWireGuard()
@@ -130,6 +132,14 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "broadcasts", 3*time.Second, sms.Broadcasts)
 	go base.Every(ctx, "expiry-reminders", time.Hour, sms.ExpiryReminders)
 	go base.Every(ctx, "prune-messages", 24*time.Hour, func(ctx context.Context) error { return messages.Prune(ctx, db) })
+
+	// customers whose time ran out are cut off within seconds (their routers re-sync); outages escalate
+	go base.Every(ctx, "expiry", 5*time.Second, (&subscribers.Expiry{DB: db, Text: sms}).Run)
+	go base.Every(ctx, "escalate-outages", time.Minute, hub.Store.Escalate)
+	go base.Every(ctx, "prune-outages", 24*time.Hour, hub.Store.PruneIncidents)
+	// what ISPs pay Syltech: invoices opened and closed, trials warned and locked
+	go base.Every(ctx, "invoices", time.Hour, (&billing.Invoices{DB: db, Site: cfg.SiteURL}).Roll)
+	go base.Every(ctx, "trials", time.Minute, (&billing.Trials{DB: db, Site: cfg.SiteURL}).Run)
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
 	return nil
 }

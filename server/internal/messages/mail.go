@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"syltech/internal/base"
 )
 
 // Held is the note on messages a holding server (SYLD_OUTBOX=hold) didn't send.
@@ -32,10 +32,7 @@ const Held = "Not sent: this server holds all messages (SYLD_OUTBOX=hold)."
 var Nairobi = time.FixedZone("EAT", 3*3600)
 
 // DB is what queueing needs: the pool or an open transaction.
-type DB interface {
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
+type DB = base.DB
 
 // SMTP is any transactional provider's SMTP (Brevo, Mailgun, SES...). With no Host, emails are only logged:
 // development and the test server, which must never mail real people.
@@ -117,7 +114,8 @@ func QueueEmail(ctx context.Context, db DB, e Email) (bool, error) {
 type Mailer struct {
 	DB   *pgxpool.Pool
 	SMTP SMTP
-	Hold bool // SYLD_OUTBOX=hold: nothing is sent to anyone
+	Hold bool    // SYLD_OUTBOX=hold: nothing is sent to anyone
+	Only *string // tests: one ISP's emails only
 
 	mu    sync.Mutex
 	tries map[int64]try
@@ -133,7 +131,7 @@ const mailTries = 5
 // Deliver sends what's queued (run every few seconds).
 func (m *Mailer) Deliver(ctx context.Context) error {
 	rows, err := m.DB.Query(ctx, `SELECT id, "to", subject, text, html FROM mail_email WHERE status = 'queued'
-		AND created_at > now() - interval '2 days' ORDER BY id LIMIT 50`)
+		AND created_at > now() - interval '2 days' AND ($1::uuid IS NULL OR isp_id = $1::uuid) ORDER BY id LIMIT 50`, m.Only)
 	if err != nil {
 		return err
 	}

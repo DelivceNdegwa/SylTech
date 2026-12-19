@@ -10,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"syltech/internal/messages"
 )
 
 const (
@@ -20,14 +22,19 @@ const (
 	Error      = "error"
 )
 
-// Set is one more column SetStatus writes. Col is always a constant from this package, never user input.
+// Column is a column name spliced into SQL. It's a distinct type so that only constants written in this package
+// can become one: a string variable (say, from a request) doesn't compile. Values always go as $n parameters.
+type Column string
+
+// Set is one more column SetStatus writes.
 type Set struct {
-	Col string
+	Col Column
 	Val any
 }
 
 type Store struct {
-	DB *pgxpool.Pool
+	DB      *pgxpool.Pool
+	SiteURL string // for links in emails
 }
 
 // SetStatus changes a router's status. When it actually changes it logs an event (if there's a message), opens a
@@ -95,12 +102,8 @@ func (s Store) SetStatus(ctx context.Context, id, status, message string, set ..
 			if err != nil || notified == "" {
 				return err
 			}
-			// TODO(step 4): email the team as Django's notify() does; the bell entry is enough on the test server.
-			_, err = tx.Exec(ctx, `INSERT INTO notifications_notification
-					(isp_id, kind, severity, title, body, link, created_at)
-				VALUES ($1, 'router_up', 'info', left($2, 140), left($3, 280), left($4, 200), now())`,
-				ispID, name+" is back online", "It was down for "+Human(time.Since(started))+".", "/routers/"+id)
-			return err
+			return messages.Notify(ctx, tx, s.SiteURL, messages.Notification{ISP: ispID, Kind: "router_up", Severity: "info",
+				Title: name + " is back online", Body: "It was down for " + Human(time.Since(started)) + ".", Link: "/routers/" + id})
 		}
 		return nil
 	})

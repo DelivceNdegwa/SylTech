@@ -32,6 +32,8 @@ class Email(models.Model):
         indexes = [
             models.Index(fields=["isp", "-created_at"], name="email_isp_created_idx"),
             models.Index(fields=["created_at"], name="email_created_idx"),
+            # the sender polls for queued emails every few seconds: an index of only those stays tiny
+            models.Index(fields=["id"], name="email_queued_idx", condition=Q(status="queued")),
         ]
 
     def __str__(self) -> str:

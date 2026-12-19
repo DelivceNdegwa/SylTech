@@ -143,7 +143,10 @@ class Broadcast(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        indexes = [models.Index(fields=["isp", "-id"], name="broadcast_isp_idx")]
+        indexes = [models.Index(fields=["isp", "-id"], name="broadcast_isp_idx"),
+                   # broadcasts waiting to start (polled every few seconds)
+                   models.Index(fields=["id"], name="broadcast_pending_idx",
+                                condition=Q(status__in=["queued", "sending"]))]
 
     def __str__(self) -> str:
         return f"Broadcast {self.pk}"
@@ -185,6 +188,8 @@ class Message(models.Model):
             models.Index(fields=["isp", "-id"], name="smsmsg_isp_idx"),
             models.Index(fields=["isp", "sent_at"], name="smsmsg_isp_sent_idx", condition=Q(status="sent")),
             models.Index(fields=["created_at"], name="smsmsg_created_idx"),
+            # the sender polls for queued messages every few seconds: an index of only those stays tiny
+            models.Index(fields=["id"], name="smsmsg_queued_idx", condition=Q(status="queued")),
         ]
         constraints = [models.UniqueConstraint(fields=["isp", "dedupe"], condition=~Q(dedupe=""),
                                                name="smsmsg_dedupe")]
