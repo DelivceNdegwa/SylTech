@@ -103,8 +103,21 @@ Each step is a whole area in Go. The matching Python service on the test server 
    - Rate limits live in memory (one process; no Redis) and key on the address Caddy saw. Django keyed on the
      first `X-Forwarded-For` entry, which a client can forge to dodge the limits.
    - Each request has read, header and body limits, and a panic answers 500 instead of killing the server.
-   - Next: the endpoint groups, then payments as one piece (callbacks, prompts, reconcile, fulfilment). Contract
-     tests come from the pytest suite.
+   - **Payments moved whole** (`server/internal/payments`): sending prompts (Daraja and Kopo Kopo), the providers'
+     callbacks, paybill and till payments (C2B), reconciling quiet prompts, and fulfilment (a customer's package,
+     paybill credit and renewals, matching a waiting till payment, ISP invoices and the end of a free trial).
+     Django's screens only record a payment row and syld picks it up within a second, so a prompt is never sent
+     twice and a payment never delivered twice. **The Celery worker and beat containers are gone.**
+     - Each outcome is recorded once, under a row lock, however it arrives (callback, status query, retry).
+       Receipts are unique. A delivery that fails keeps its error for staff and is retried every 3 minutes; money
+       is never dropped.
+     - Prompts go out in parallel (8 at a time), so one slow provider doesn't hold up the others. Decrypted keys
+       and access tokens stay in memory only while payments flow (dropped after 15 idle minutes).
+     - New safety: a prompt waiting more than 5 minutes is failed instead of sent, so a backlog can never ring a
+       customer's phone for an old purchase. With `SYLD_OUTBOX=hold` no provider is contacted at all.
+     - Two partial indexes (`mpesatx_awaiting_idx`, `mpesatx_unfulfilled_idx`) keep the polls index-only.
+   - Next: the remaining endpoint groups (Django keeps the payment settings screens until then). Contract tests
+     come from the pytest suite.
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down.
 

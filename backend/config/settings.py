@@ -253,7 +253,8 @@ if GO_GATEWAY:  # syld does these itself (its own loops)
                   "packages-pending-syncs", "devices-collect", "devices-prune",
                   "sms-expiry-reminders", "sms-prune", "mail-prune", "notifications-prune",
                   "subscribers-expire-due", "routers-escalate-incidents", "routers-prune-incidents",
-                  "billing-roll-invoices", "tenancy-lock-ended-trials", "security-rotate-keys"):
+                  "billing-roll-invoices", "tenancy-lock-ended-trials", "security-rotate-keys",
+                  "payments-reconcile-prompts", "payments-retry-fulfilment"):
         del CELERY_BEAT_SCHEDULE[_name]
 
 # --- i18n / static ----------------------------------------------------------

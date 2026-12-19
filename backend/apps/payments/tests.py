@@ -413,3 +413,23 @@ def test_prompt_reference_and_description_are_plain_letters_and_digits():
     assert _plain("Customer pays ISP", 13, "Payment") == "CustomerpaysI"
     assert _plain("  &%$ ", 12, "Syltech") == "Syltech"
     assert _plain("Wi-Fi ñ 1hr", 12, "x") == "WiFi1hr"
+
+
+@pytest.mark.django_db
+def test_with_syld_payments_are_only_recorded(owner, settings, monkeypatch, django_capture_on_commit_callbacks):
+    """syld sends every queued prompt and delivers every paid payment itself: Django must not do either as well
+    (a prompt sent twice rings the phone twice; a payment delivered twice gives two packages)."""
+    _, isp = owner
+    cfg = services.save_config(isp=isp, data={"environment": "sandbox", "kind": "paybill", "shortcode": "174379"},
+                               secrets={"consumer_key": KEY, "consumer_secret": SECRET, "passkey": PASSKEY})
+    settings.GO_GATEWAY = True
+    monkeypatch.setattr(tasks.send_prompt, "delay", mock.Mock(side_effect=AssertionError("sent by Celery")))
+    monkeypatch.setitem(services.FULFILMENT, "test", mock.Mock(side_effect=AssertionError("delivered by Django")))
+    with django_capture_on_commit_callbacks(execute=True):
+        tx = services.request_payment(isp=isp, purpose="test", phone="254712345678", amount=Decimal("10"), cfg=cfg)
+    assert tx.status == "queued"
+    MpesaTransaction.objects.filter(pk=tx.pk).update(status="prompted", checkout_request_id="ws_SYLD")
+    with django_capture_on_commit_callbacks(execute=True):
+        done = services.apply_result(tx.pk, code="0", desc="", meta={"MpesaReceiptNumber": "TSYLD1", "Amount": 10})
+    done.refresh_from_db()
+    assert done.status == "paid" and done.fulfilled_at is None  # left for syld

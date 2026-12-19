@@ -122,9 +122,12 @@ def set_expiry(sub: Subscriber, expires_at, *, reason: str = "", user=None, requ
                               "reason": reason[:200]})
         changed(sub)
     if expires_at <= now:
+        from django.conf import settings
+
         from .tasks import expire_due
 
-        transaction.on_commit(lambda: expire_due.delay())
+        if not settings.GO_GATEWAY:  # syld's expiry loop ends it within seconds
+            transaction.on_commit(lambda: expire_due.delay())
     return sub
 
 

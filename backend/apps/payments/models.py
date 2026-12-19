@@ -252,6 +252,10 @@ class MpesaTransaction(TimeStampedModel):
             models.Index(fields=["created_at"], name="mpesatx_pending_idx",
                          condition=Q(status__in=["queued", "prompted"])),
             models.Index(fields=["purpose", "reference"], name="mpesatx_purpose_ref_idx"),
+            # syld's polls: customers who said they'd pay at the till, and paid payments not yet delivered
+            models.Index(fields=["created_at"], name="mpesatx_awaiting_idx", condition=Q(status="awaiting")),
+            models.Index(fields=["paid_at"], name="mpesatx_unfulfilled_idx",
+                         condition=Q(status="paid", fulfilled_at__isnull=True)),
         ]
         ordering = ["-created_at"]
 

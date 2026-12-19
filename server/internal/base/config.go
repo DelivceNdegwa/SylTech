@@ -33,6 +33,7 @@ type Config struct {
 	Debug                                      bool // DJANGO_DEBUG: development (demo SMS provider)
 	Hold                                       bool // SYLD_OUTBOX=hold: send no SMS or email at all (the test server)
 
+	PublicURL                                                    string   // PUBLIC_BASE_URL: where payment providers send their callbacks
 	APIAddr                                                      string   // the public API (Caddy sends the moved endpoint groups here)
 	SigningKey                                                   string   // JWT_SIGNING_KEY, else DJANGO_SECRET_KEY
 	TrustedOrigins                                               []string // DJANGO_CSRF_TRUSTED_ORIGINS
@@ -109,6 +110,7 @@ func Load() Config {
 		Debug:        envBool("DJANGO_DEBUG", false),
 		Hold:         strings.EqualFold(os.Getenv("SYLD_OUTBOX"), "hold"),
 
+		PublicURL:          env("PUBLIC_BASE_URL", "https://example.invalid"),
 		APIAddr:            env("SYLD_API_ADDR", ":8091"),
 		SigningKey:         env("JWT_SIGNING_KEY", os.Getenv("DJANGO_SECRET_KEY")),
 		TrustedOrigins:     list("DJANGO_CSRF_TRUSTED_ORIGINS", "http://localhost:8088"),

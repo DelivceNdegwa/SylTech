@@ -36,6 +36,7 @@ func (s *Server) routes() {
 	s.handle("GET /auth/csrf", public, s.csrf)
 	s.handle("PATCH /auth/me", ispAuth, s.updateMe)
 	s.handle("POST /auth/password-check", public, s.passwordCheck)
+	s.paymentRoutes()
 }
 
 var ok = map[string]bool{"ok": true}

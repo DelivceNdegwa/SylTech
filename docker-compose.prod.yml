@@ -106,15 +106,7 @@ services:
       retries: 10
     mem_limit: 700m
 
-  worker:
-    <<: *backend
-    command: celery -A config worker -l info -Q default,payments,notify --concurrency 2 --max-tasks-per-child 500
-    mem_limit: 500m
-
-  beat:
-    <<: *backend
-    command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
-    mem_limit: 200m
+  # No Celery worker or beat: every background job, payments included, runs in syld (router-gateway below).
 
   # Everything that talks to routers, in Go (server/, `syld gateway`): the tunnel hubs (WireGuard through netlink,
   # OpenVPN as its child process), status and health, setups, package sync, the live collector and router jobs.

@@ -24,6 +24,7 @@ import (
 	"syltech/internal/keyring"
 	"syltech/internal/live"
 	"syltech/internal/messages"
+	"syltech/internal/payments"
 	"syltech/internal/routers"
 	"syltech/internal/subscribers"
 	"syltech/internal/tunnel"
@@ -122,9 +123,17 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	if cfg.SecretKey == "" || cfg.SigningKey == "" {
 		return errors.New("DJANGO_SECRET_KEY must be set")
 	}
+	// payments: prompts, the providers' callbacks, reconciling, and delivering what was paid for
+	pay := &payments.Payments{DB: db, Vault: &payments.Vault{Ring: rs.Ring}, Site: cfg.SiteURL, Base: cfg.PublicURL,
+		Debug: cfg.Debug, Hold: cfg.Hold}
+	sender := pay.Sender()
+	go base.Every(ctx, "payment-prompts", time.Second, sender.Send)
+	go base.Every(ctx, "payment-reconcile", 30*time.Second, sender.Reconcile)
+	go base.Every(ctx, "payment-fulfil", 2*time.Second, pay.Deliver)
+
 	apiSrv := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug,
 		TrustedOrigins: cfg.TrustedOrigins, SiteURL: cfg.SiteURL, AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
-		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL}).HTTPServer(cfg.APIAddr)
+		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL}, pay).HTTPServer(cfg.APIAddr)
 	go func() {
 		if err := apiSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("API failed", "err", err)

@@ -132,7 +132,8 @@ def request_payment(*, isp, purpose: str, phone: str, amount: Decimal, reference
         k2_config=cfg if gateway == Gateway.KOPOKOPO else None, isp=isp, purpose=purpose,
         reference=reference, phone=phone, amount=amount, charged_amount=charge, test_mode=test_mode,
         initiated_by=user, meta=meta or {})
-    transaction.on_commit(lambda: tasks.send_prompt.delay(str(tx.pk)))
+    if not settings.GO_GATEWAY:  # syld sends every queued prompt within a second
+        transaction.on_commit(lambda: tasks.send_prompt.delay(str(tx.pk)))
     return tx
 
 
@@ -236,6 +237,9 @@ def register_failure(purpose: str, handler) -> None:
 
 def fulfil(tx_id) -> None:
     import logging
+
+    if settings.GO_GATEWAY:  # syld delivers every paid payment within seconds (and retries failed deliveries)
+        return
 
     with transaction.atomic():
         tx = MpesaTransaction.objects.select_for_update().get(pk=tx_id)

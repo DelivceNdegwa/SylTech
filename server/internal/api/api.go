@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"syltech/internal/keyring"
+	"syltech/internal/payments"
 )
 
 // Config is what the API needs from syld's settings.
@@ -39,14 +40,15 @@ type Server struct {
 	DB   *pgxpool.Pool
 	Ring *keyring.Ring
 	Cfg  Config
+	Pay  *payments.Payments // nil: the payment callbacks stay with Django
 
 	limits *limiter
 	hashes chan struct{} // one password hash at a time: each takes ~100 MB and already uses every CPU (8 lanes)
 	mux    *http.ServeMux
 }
 
-func New(db *pgxpool.Pool, ring *keyring.Ring, cfg Config) *Server {
-	s := &Server{DB: db, Ring: ring, Cfg: cfg, limits: newLimiter(), hashes: make(chan struct{}, 1), mux: http.NewServeMux()}
+func New(db *pgxpool.Pool, ring *keyring.Ring, cfg Config, pay *payments.Payments) *Server {
+	s := &Server{DB: db, Ring: ring, Cfg: cfg, Pay: pay, limits: newLimiter(), hashes: make(chan struct{}, 1), mux: http.NewServeMux()}
 	s.routes()
 	return s
 }

@@ -41,7 +41,7 @@ func load(t *testing.T) vectors {
 
 func testServer() *Server {
 	return New(nil, nil, Config{SigningKey: "jwt-test-key", SecretKey: "test-secret-key", AccessTTL: 15 * time.Minute,
-		RefreshTTL: 14 * 24 * time.Hour, PlatformAccess: 10 * time.Minute, PlatformRefresh: 8 * time.Hour})
+		RefreshTTL: 14 * 24 * time.Hour, PlatformAccess: 10 * time.Minute, PlatformRefresh: 8 * time.Hour}, nil)
 }
 
 func TestDjangoFormats(t *testing.T) {
@@ -261,7 +261,7 @@ func TestSignIn(t *testing.T) {
 	}
 	defer db.Close()
 	s := New(db, nil, Config{SigningKey: "jwt-test-key", SecretKey: "test-secret-key", SiteURL: "https://example.test",
-		AccessTTL: 15 * time.Minute, RefreshTTL: 14 * 24 * time.Hour, PlatformAccess: 10 * time.Minute, PlatformRefresh: 8 * time.Hour})
+		AccessTTL: 15 * time.Minute, RefreshTTL: 14 * 24 * time.Hour, PlatformAccess: 10 * time.Minute, PlatformRefresh: 8 * time.Hour}, nil)
 	s.handle("GET /isp/current", ispAuth, func(r *Request) (int, any, error) {
 		ten, err := s.tenant(r)
 		if err != nil {
