@@ -8,6 +8,7 @@ from ninja import Router as NinjaRouter
 
 from apps.accounts.auth import platform_auth
 from apps.audit import services as audit
+from apps.core import syld
 from apps.core.errors import ApiError, NotFound
 from apps.core.ratelimit import check_rate_limit
 
@@ -102,7 +103,7 @@ class Queued(Schema):
 @router.post("/rotate-now", response={202: Queued})
 def rotate_now(request):
     check_rate_limit("rotate-all", str(request.auth.pk), limit=3, window_seconds=600)
-    tasks.rotate_now.delay(all_owners=True, actor_id=str(request.auth.pk))
+    syld.start(tasks.rotate_now, None, True, str(request.auth.pk))  # (isp_id, all_owners, actor_id)
     return 202, {"queued": True}
 
 
@@ -113,7 +114,7 @@ def rotate_isp(request, isp_id: UUID):
     if not ISP.objects.filter(pk=isp_id).exists():
         raise NotFound("ISP not found.")
     check_rate_limit("rotate-isp", str(request.auth.pk), limit=20, window_seconds=600)
-    tasks.rotate_now.delay(isp_id=str(isp_id), actor_id=str(request.auth.pk))
+    syld.start(tasks.rotate_now, str(isp_id), False, str(request.auth.pk))
     return 202, {"queued": True}
 
 

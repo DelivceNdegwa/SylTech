@@ -152,8 +152,9 @@ def test_platform_security_api(client, two_isps, platform_admin, monkeypatch):
     nxt = datetime.fromisoformat(res.json()["next_rotation_at"].replace("Z", "+00:00")).astimezone(NBO)
     assert (nxt.hour, nxt.minute) == (2, 30)
     assert call(client, "post", "/platform/security/rotate-now", platform_admin).status_code == 202
-    tasks.rotate_now.delay.assert_called_with(all_owners=True, actor_id=str(platform_admin.pk))
+    tasks.rotate_now.delay.assert_called_with(None, True, str(platform_admin.pk))
     assert call(client, "post", f"/platform/security/rotate/{a.pk}", platform_admin).status_code == 202
+    tasks.rotate_now.delay.assert_called_with(str(a.pk), False, str(platform_admin.pk))
     owner, _ = make_isp(a.tier, email="x@x.co.ke", name="X Net")
     assert call(client, "get", "/platform/security", owner).status_code == 401  # ISPs can't see it
     assert "ck-AAA" not in json.dumps(body)
@@ -210,3 +211,16 @@ def test_a_failed_rotation_changes_nothing(two_isps):
     assert keyring.active_key(a.pk).pk == old_key.pk  # still the active key, nothing retired
     assert MpesaConfig.objects.get(isp=a).passkey_enc == cfg.passkey_enc
     assert keyring.decrypt(cfg.passkey_enc) == "pk-CCC-333"
+
+
+def test_with_syld_rotate_now_goes_to_it(client, platform_admin, settings):
+    import hashlib
+    import io
+
+    settings.GO_GATEWAY, settings.SYLD_LIVE_URL = True, "http://syld.test:8090"
+    with mock.patch("apps.core.syld.urlopen", return_value=io.BytesIO(b"")) as post:
+        assert call(client, "post", "/platform/security/rotate-now", platform_admin).status_code == 202
+    req = post.call_args.args[0]
+    assert req.full_url == "http://syld.test:8090/run"
+    assert json.loads(req.data) == {"task": "apps.security.rotate_now", "args": [None, True, str(platform_admin.pk)]}
+    assert req.get_header("X-syltech-token") == hashlib.sha256(f"syltech-live:{settings.SECRET_KEY}".encode()).hexdigest()

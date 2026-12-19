@@ -17,7 +17,11 @@ import (
 type Runner struct {
 	Routers *Routers
 	Ctx     context.Context // syld's: jobs stop with it
+	Others  map[string]Job  // jobs from other parts of syld, by task name
 }
+
+// Job turns a task's arguments into the work to do (or an error for bad arguments).
+type Job func(args []json.RawMessage) (func(context.Context) error, error)
 
 func (h Runner) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -88,6 +92,9 @@ func (h Runner) job(task string, args []json.RawMessage) (func(context.Context) 
 			return nil, err
 		}
 		return func(ctx context.Context) error { return rs.AddTestLogin(ctx, n, s1) }, nil
+	}
+	if j, ok := h.Others[task]; ok {
+		return j(args)
 	}
 	return nil, fmt.Errorf("unknown task %q", task)
 }

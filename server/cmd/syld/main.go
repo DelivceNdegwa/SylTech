@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -105,7 +106,9 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	// Django's way in (until the API is in Go): the live picture, and the router jobs it starts
 	mux := http.NewServeMux()
 	mux.Handle("GET /live", lv)
-	mux.Handle("POST /run", routers.Runner{Routers: rs, Ctx: ctx})
+	mux.Handle("POST /run", routers.Runner{Routers: rs, Ctx: ctx, Others: map[string]routers.Job{
+		"apps.security.rotate_now": rotateNow(rs.Ring),
+	}})
 	srv := &http.Server{Addr: cfg.LiveAddr, Handler: base.Internal(base.InternalToken(cfg.SecretKey), mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -140,6 +143,35 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	// what ISPs pay Syltech: invoices opened and closed, trials warned and locked
 	go base.Every(ctx, "invoices", time.Hour, (&billing.Invoices{DB: db, Site: cfg.SiteURL}).Roll)
 	go base.Every(ctx, "trials", time.Minute, (&billing.Trials{DB: db, Site: cfg.SiteURL}).Run)
+	// data keys: scheduled rotation, and retired keys destroyed after their day of grace
+	go base.Every(ctx, "key-rotation", 5*time.Minute, rs.Ring.Scheduled)
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
 	return nil
+}
+
+// rotateNow: an admin's "rotate now" (args: ISP id or null, all owners, the admin's id).
+func rotateNow(ring *keyring.Ring) routers.Job {
+	return func(args []json.RawMessage) (func(context.Context) error, error) {
+		var isp, actor *string
+		var all bool
+		for i, into := range []any{&isp, &all, &actor} {
+			if i < len(args) {
+				if err := json.Unmarshal(args[i], into); err != nil {
+					return nil, fmt.Errorf("rotate_now: argument %d: %w", i, err)
+				}
+			}
+		}
+		if !all && isp == nil {
+			return nil, errors.New("rotate_now: an ISP or all owners")
+		}
+		return func(ctx context.Context) error {
+			if all {
+				done, failed, err := ring.RotateAll(ctx, "manual", actor)
+				slog.Info("key rotation", "rotated", done, "failed", failed)
+				return err
+			}
+			_, err := ring.RotateOwner(ctx, isp, "manual", actor)
+			return err
+		}, nil
+	}
 }

@@ -77,7 +77,14 @@ Each step is a whole area in Go. The matching Python service on the test server 
      online" email), monthly invoices (in whole cents, so totals match Python's Decimal exactly), and trial
      warnings and locks. The public hotspot pages re-check the ISP's status on each purchase; their cached
      listing catches up within 5 minutes.
-   - Still in Python: payments (STK prompts, reconcile, retry fulfilment) and key rotation.
+   - Key rotation is in Go too (`keyring/rotate.go`): scheduled and "rotate now" (through `POST /run`), one
+     transaction per owner with batched updates, and retired keys destroyed after 24 hours once anything still
+     on them has been moved.
+   - Payments stay in Python until the API step, deliberately. A payment's result and its fulfilment run the
+     same code whether they come from M-Pesa's callback (an API endpoint) or from the reconcile job. Moving only
+     the jobs would leave two copies of the money logic running side by side, so payments move as a whole:
+     callbacks, prompts, reconcile and fulfilment. Until then, beat runs just `reconcile_prompts` and
+     `retry_fulfilment`.
    - Rules for all Go SQL: every value is a `$n` parameter. Spliced column names have their own type
      (`routers.Column`), so only constants compile. Each poll has a partial index of only its waiting rows,
      with the statuses written literally so the planner can use it. Paging is keyset on the primary key.
