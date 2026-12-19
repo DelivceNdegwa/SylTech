@@ -144,6 +144,26 @@ Each step is a whole area in Go. The matching Python service on the test server 
    its volume, Django's own tables (sessions, contenttypes, admin log, migration history), Redis and pgbouncer.
    Signed links and customer sessions keep Django's format only until then.
 
+## Observability (after the switch)
+
+Built into `syld`, not a separate stack: OpenTelemetry needs a collector plus a store and a viewer (Prometheus,
+Grafana, Tempo: hundreds of MB and their own upkeep). What we need fits in the binary:
+
+- **Samples every 15 s**, from the standard library and the kernel: syld's own memory, goroutines and GC
+  (`runtime/metrics`), the server's CPU, memory and disk (`/proc`, read-only), each container's memory
+  (cgroup files), Postgres connections and slow queries. The last hour stays in memory; one row a minute goes to
+  Postgres, kept 30 days (a few MB).
+- **Crashes**: every panic is recovered with its stack trace and recorded; a restart after a crash is recorded
+  at start-up (the previous run left no clean-exit mark).
+- **A Health page in the platform console** (the same link, staff sign-in, super admins and tech): charts,
+  crashes, slow requests and errors by endpoint.
+- **Alerts** by email and SMS to Syltech staff: memory or disk over 85%, CPU over 90% for 5 minutes, a crash,
+  Postgres unreachable, a router fleet going offline at once. One alert per problem, then a "resolved" message.
+- **When syld itself is down** it can't raise an alarm, so a free outside check pings `/api/v1/health` every
+  minute and alerts if it stops answering.
+- If we ever want Grafana or another tool, syld can expose the same numbers in the Prometheus/OpenTelemetry
+  format on an internal port; nothing above depends on it.
+
 ## Checks at every step
 
 - `docker stats` and `free -m` on the test server.
