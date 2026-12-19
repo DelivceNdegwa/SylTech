@@ -125,6 +125,7 @@ services:
     env_file: .env
     environment:
       PGHOST: postgres
+      GOMEMLIMIT: 160MiB   # the GC works harder near this and hands memory back after a sign-in
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun]   # OpenVPN hub for RouterOS 6 routers
     sysctls:
@@ -135,7 +136,7 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
-    mem_limit: 64m
+    mem_limit: 192m   # a password check (Argon2id) needs ~100 MB for a moment; the rest of syld uses ~15 MB
     restart: unless-stopped
     logging: *logging
 

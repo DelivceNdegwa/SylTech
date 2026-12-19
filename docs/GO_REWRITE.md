@@ -88,8 +88,23 @@ Each step is a whole area in Go. The matching Python service on the test server 
    - Rules for all Go SQL: every value is a `$n` parameter. Spliced column names have their own type
      (`routers.Column`), so only constants compile. Each poll has a partial index of only its waiting rows,
      with the statuses written literally so the planner can use it. Paging is keyset on the primary key.
-4. **API:** sign-in (the same cookies and JWT), then the endpoint groups. Contract tests come from the pytest
-   suite.
+4. **API** (`server/internal/api`, port 8091): Caddy sends each group to `syld` once it has moved, so both run
+   side by side and a group can be moved back by deleting its route. The JSON contract doesn't change.
+   - **Sign-in moved first** (`/auth/*` and `/platform-auth/*`, apart from `register-isp`): login, refresh,
+     logout, me, tour, invitations, password reset and the password checklist. It uses the same cookies, JWTs,
+     CSRF token, signed links and password hashes as Django, so nobody is signed out by the move. Tests check
+     this against values made by Django itself (`testdata/django.json`).
+   - Standard library only, apart from `golang.org/x/crypto/argon2`. Tokens are HMAC-SHA256: checking one takes
+     microseconds. The algorithm is fixed, never read from the token. Every request still reads the user, so
+     "sign out everywhere" and removed staff take effect at once.
+   - Passwords stay Argon2id at Django's strength (100 MB, 2 passes, 8 lanes). The cost is the protection, so
+     it isn't lowered. Instead one hash runs at a time; it already uses every CPU. Older PBKDF2 hashes are
+     upgraded at the next sign-in. A sign-in to an unknown email does the same work, so timing reveals nothing.
+   - Rate limits live in memory (one process; no Redis) and key on the address Caddy saw. Django keyed on the
+     first `X-Forwarded-For` entry, which a client can forge to dodge the limits.
+   - Each request has read, header and body limits, and a panic answers 500 instead of killing the server.
+   - Next: the endpoint groups, then payments as one piece (callbacks, prompts, reconcile, fulfilment). Contract
+     tests come from the pytest suite.
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down.
 

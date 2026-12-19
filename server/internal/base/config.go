@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -31,6 +32,23 @@ type Config struct {
 	SMTPStartTLS                               bool
 	Debug                                      bool // DJANGO_DEBUG: development (demo SMS provider)
 	Hold                                       bool // SYLD_OUTBOX=hold: send no SMS or email at all (the test server)
+
+	APIAddr                                                      string   // the public API (Caddy sends the moved endpoint groups here)
+	SigningKey                                                   string   // JWT_SIGNING_KEY, else DJANGO_SECRET_KEY
+	TrustedOrigins                                               []string // DJANGO_CSRF_TRUSTED_ORIGINS
+	AccessTTL, RefreshTTL, PlatformAccessTTL, PlatformRefreshTTL time.Duration
+}
+
+func seconds(k string, def int) time.Duration { return time.Duration(envInt(k, def)) * time.Second }
+
+func list(k, def string) []string {
+	var out []string
+	for _, v := range strings.Split(env(k, def), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func envBool(k string, def bool) bool {
@@ -90,5 +108,13 @@ func Load() Config {
 		MailFrom:     env("DEFAULT_FROM_EMAIL", "Syltech <no-reply@syltech.co.ke>"),
 		Debug:        envBool("DJANGO_DEBUG", false),
 		Hold:         strings.EqualFold(os.Getenv("SYLD_OUTBOX"), "hold"),
+
+		APIAddr:            env("SYLD_API_ADDR", ":8091"),
+		SigningKey:         env("JWT_SIGNING_KEY", os.Getenv("DJANGO_SECRET_KEY")),
+		TrustedOrigins:     list("DJANGO_CSRF_TRUSTED_ORIGINS", "http://localhost:8088"),
+		AccessTTL:          seconds("JWT_ACCESS_TTL_SECONDS", 900),
+		RefreshTTL:         seconds("JWT_REFRESH_TTL_SECONDS", 14*24*3600),
+		PlatformAccessTTL:  seconds("PLATFORM_ACCESS_TTL_SECONDS", 600),
+		PlatformRefreshTTL: seconds("PLATFORM_REFRESH_TTL_SECONDS", 8*3600),
 	}
 }

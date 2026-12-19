@@ -1,0 +1,194 @@
+// Package api is Syltech's HTTP API (/api/v1), the same JSON contract the dashboard and customer pages use
+// (apps/*/api.py in Django). It moves here a group of endpoints at a time; Caddy sends each moved group to syld.
+//
+// Every response is JSON. Errors have one shape: {"error": {"code", "message", "details"}}. Every value reaching
+// SQL is a $n parameter.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"syltech/internal/keyring"
+)
+
+// Config is what the API needs from syld's settings.
+type Config struct {
+	SigningKey      string        // JWT_SIGNING_KEY (else DJANGO_SECRET_KEY): signs session tokens
+	SecretKey       string        // DJANGO_SECRET_KEY: signs invitation and reset links
+	Secure          bool          // cookies only over HTTPS (off in development)
+	TrustedOrigins  []string      // DJANGO_CSRF_TRUSTED_ORIGINS
+	SiteURL         string        // links in emails
+	AccessTTL       time.Duration // ISP dashboard
+	RefreshTTL      time.Duration
+	PlatformAccess  time.Duration // Syltech's console: shorter
+	PlatformRefresh time.Duration
+}
+
+// Server holds what handlers share.
+type Server struct {
+	DB   *pgxpool.Pool
+	Ring *keyring.Ring
+	Cfg  Config
+
+	limits *limiter
+	hashes chan struct{} // one password hash at a time: each takes ~100 MB and already uses every CPU (8 lanes)
+	mux    *http.ServeMux
+}
+
+func New(db *pgxpool.Pool, ring *keyring.Ring, cfg Config) *Server {
+	s := &Server{DB: db, Ring: ring, Cfg: cfg, limits: newLimiter(), hashes: make(chan struct{}, 1), mux: http.NewServeMux()}
+	s.routes()
+	return s
+}
+
+// Error is an API error: status, code and message, with optional details.
+type Error struct {
+	Status  int
+	Code    string
+	Message string
+	Details map[string]any
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func Fail(status int, code, message string) *Error {
+	return &Error{Status: status, Code: code, Message: message}
+}
+
+func (e *Error) With(details map[string]any) *Error { e.Details = details; return e }
+
+var (
+	errSignIn = func() *Error { return Fail(401, "not_authenticated", "Please sign in.") }
+)
+
+// handler is an endpoint: it returns the status and body, or an error.
+type handler func(r *Request) (int, any, error)
+
+// Request is one call: the HTTP request, the response (for cookies) and who is calling.
+type Request struct {
+	*http.Request
+	W    http.ResponseWriter
+	User *User
+	Ten  *Tenant
+	srv  *Server
+	ip   string
+}
+
+// handle registers an endpoint under /api/v1. Auth decides who may call it.
+func (s *Server) handle(pattern string, auth authKind, h handler) {
+	method, path, _ := strings.Cut(pattern, " ")
+	s.mux.HandleFunc(method+" /api/v1"+path, func(w http.ResponseWriter, hr *http.Request) {
+		r := &Request{Request: hr, W: w, srv: s, ip: clientIP(hr)}
+		status, body, err := s.run(r, auth, h)
+		if err != nil {
+			var e *Error
+			if !errors.As(err, &e) {
+				if !errors.Is(err, context.Canceled) {
+					slog.Error("api", "path", hr.URL.Path, "err", err)
+				}
+				e = Fail(500, "server_error", "Something went wrong on our side. Please try again.")
+			}
+			if e.Details == nil {
+				e.Details = map[string]any{}
+			}
+			writeJSON(w, e.Status, map[string]any{"error": map[string]any{"code": e.Code, "message": e.Message, "details": e.Details}})
+			return
+		}
+		writeJSON(w, status, body)
+	})
+}
+
+func (s *Server) run(r *Request, auth authKind, h handler) (status int, body any, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("api panic", "path", r.URL.Path, "panic", p)
+			err = errors.New("panic")
+		}
+	}()
+	if err := s.authenticate(r, auth); err != nil {
+		return 0, nil, err
+	}
+	return h(r)
+}
+
+// ServeHTTP: security headers on everything, then the routes.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "same-origin")
+	s.mux.ServeHTTP(w, r)
+}
+
+// HTTPServer is the public listener, with limits that stop slow or oversized clients from holding connections.
+func (s *Server) HTTPServer(addr string) *http.Server {
+	return &http.Server{Addr: addr, Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 32 << 10}
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if body != nil {
+		_ = json.NewEncoder(w).Encode(body)
+	}
+}
+
+// decode reads a JSON body (at most 64 KB) into v. Unknown fields are ignored, as before.
+func (r *Request) decode(v any) error {
+	body := http.MaxBytesReader(r.W, r.Body, 64<<10)
+	if err := json.NewDecoder(body).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return Fail(413, "too_large", "That's too much data.")
+		}
+		return invalid("non_field", "Send valid JSON.")
+	}
+	return nil
+}
+
+// invalid is a 422 for one field, the shape the dashboard's forms read.
+func invalid(field, message string) *Error {
+	return Fail(422, "validation_error", message).With(map[string]any{"fields": map[string]string{field: message}})
+}
+
+// clientIP: the caller's address. Behind Caddy (on the Docker network) the last X-Forwarded-For entry is the one
+// Caddy added; a client can't forge it. Anywhere else the header is ignored.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && (ip.IsPrivate() || ip.IsLoopback()) {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			parts := strings.Split(xff, ",")
+			if last := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(last) != nil {
+				return last
+			}
+		}
+	}
+	return host
+}
+
+// Time is a timestamp as the API has always written it: UTC, microseconds when there are any, "Z".
+type Time time.Time
+
+func (t Time) MarshalJSON() ([]byte, error) {
+	u := time.Time(t).UTC()
+	layout := "2006-01-02T15:04:05Z"
+	if u.Nanosecond()/1000 != 0 {
+		layout = "2006-01-02T15:04:05.000000Z"
+	}
+	return []byte(`"` + u.Format(layout) + `"`), nil
+}

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"syltech/internal/api"
 	"syltech/internal/base"
 	"syltech/internal/billing"
 	"syltech/internal/fernet"
@@ -116,6 +117,25 @@ func gateway(ctx context.Context, cfg base.Config) error {
 		}
 	}()
 	go func() { <-ctx.Done(); _ = srv.Close() }()
+
+	// the public API: Caddy sends each endpoint group here once it has moved from Django
+	if cfg.SecretKey == "" || cfg.SigningKey == "" {
+		return errors.New("DJANGO_SECRET_KEY must be set")
+	}
+	apiSrv := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug,
+		TrustedOrigins: cfg.TrustedOrigins, SiteURL: cfg.SiteURL, AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
+		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL}).HTTPServer(cfg.APIAddr)
+	go func() {
+		if err := apiSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("API failed", "err", err)
+		}
+	}()
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = apiSrv.Shutdown(sctx) // finish requests in flight
+	}()
 	go base.Every(ctx, "live", time.Minute, lv.CollectAll)
 	go base.Every(ctx, "paid-offline", 5*time.Minute, lv.PaidOffline)
 	go base.Every(ctx, "speedtest-cleanup", time.Minute, rs.RemoveTestLogins)

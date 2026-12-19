@@ -63,6 +63,21 @@
 		file_server
 	}
 
+	# Moved to Go (syld): signing in, both sides. Registering a new ISP stays in Django until tenancy moves.
+	@syld {
+		path /api/v1/auth/* /api/v1/platform-auth/*
+		not path /api/v1/auth/register-isp
+	}
+	handle @syld {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy router-gateway:8091 {
+			import api_tuning
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
 	@backend path /api/* /django-admin/*
 	handle @backend {
 		request_body {

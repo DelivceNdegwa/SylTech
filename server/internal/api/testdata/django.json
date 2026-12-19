@@ -1,0 +1,68 @@
+{
+ "invite": "eyJ1IjoiMGI2ZjJjMWUtNWQwYS00YzM5LTlhN2UtMmYxZDNiNGM1ZDZlIiwidiI6MywicyI6ImlzcCJ9:1xewTW:iLHLYTtrDvrtFQ-1tzEjLyKneABcExa_yiA6G2OuCfc",
+ "big": ".eJyrVipVslIySDJLM0o2TNU1TTFI1DVJNrbUtUw0T9U1SjNMMU4ySTZNMUtV0lEqU7Iy1lEqBmrILC4A8guArMRRQDRQqgUA8EWDNw:1xewTW:2K16BsEML6C7bLcrVKuMuVjkuBy_hltiLUJktagzRJg",
+ "argon": "argon2$argon2id$v=19$m=102400,t=2,p=8$bGVaR2kzUmFKUktjYmdWQjFGcEhOQw$cbHZ6+EJ2queGpRCM9w9uZ3IK3pwB7OjBHQ4TOQ1EcI",
+ "pbkdf2": "pbkdf2_sha256$1000$saltsalt12$DoXynufRaYyRBD0I1/APk7z+QxM7/dNgeCpDGlhrDMI=",
+ "masked": "Oa1YklVh1WY1XhFhBjATagss3ZbaAjvJOb31oq1o958c9uTwRAScuBOProBB2MZe",
+ "cases": [
+  {
+   "pw": "jane.doe@example",
+   "email": "jane.doe@example.com",
+   "name": "Jane Doe",
+   "msgs": [
+    "The password is too similar to the email."
+   ],
+   "personal": false
+  },
+  {
+   "pw": "Kilimanjaro#2026",
+   "email": "jane@example.com",
+   "name": "Jane Doe",
+   "msgs": [],
+   "personal": true
+  },
+  {
+   "pw": "password",
+   "email": "a@b.co",
+   "name": "",
+   "msgs": [
+    "This password is too common."
+   ],
+   "personal": true
+  },
+  {
+   "pw": "12345678901",
+   "email": "x@y.co",
+   "name": "X Y",
+   "msgs": [
+    "This password is too common.",
+    "This password is entirely numeric."
+   ],
+   "personal": true
+  },
+  {
+   "pw": "janedoe12",
+   "email": "jane.doe@x.co",
+   "name": "Jane Doe",
+   "msgs": [],
+   "personal": false
+  },
+  {
+   "pw": "wanjiku",
+   "email": "wanjiku@net.ke",
+   "name": "Wanjiku Kamau",
+   "msgs": [
+    "The password is too similar to the email.",
+    "This password is too short. It must contain at least 8 characters."
+   ],
+   "personal": false
+  },
+  {
+   "pw": "Wanjiku Kamau!",
+   "email": "w@net.ke",
+   "name": "Wanjiku Kamau",
+   "msgs": [],
+   "personal": false
+  }
+ ]
+}
