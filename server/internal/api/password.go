@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ func (s *Server) hashPassword(ctx context.Context, password string) (string, err
 		return "", err
 	}
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	<-s.hashes
+	s.release()
 	return fmt.Sprintf("argon2$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads,
 		std.EncodeToString(salt), std.EncodeToString(key)), nil
 }
@@ -61,6 +62,14 @@ func (s *Server) slot(ctx context.Context) error {
 	case <-ctx.Done():
 		return Fail(503, "busy", "We're busy for a moment. Please try again.")
 	}
+}
+
+// release frees the slot and hands the hash's ~100 MB back to the system at once. Go would otherwise keep it
+// reserved for the next hash; sign-ins are rare, so an idle syld stays small. With so little else on the heap this
+// costs about a millisecond, and it runs after the answer is on its way.
+func (s *Server) release() {
+	<-s.hashes
+	go debug.FreeOSMemory()
 }
 
 // checkPassword reports whether the password matches, and whether the hash should be upgraded.
@@ -99,7 +108,7 @@ func (s *Server) checkPassword(ctx context.Context, password, encoded string) (o
 			return false, false, err
 		}
 		got := argon2.IDKey([]byte(password), salt, t, m, p, uint32(len(want)))
-		<-s.hashes
+		s.release()
 		ok := subtle.ConstantTimeCompare(got, want) == 1
 		return ok, ok && (m != argonMemory || t != argonTime || p != argonThreads), nil
 	case "pbkdf2_sha256":
