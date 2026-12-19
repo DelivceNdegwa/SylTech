@@ -328,6 +328,7 @@ const (
 	public   authKind = iota // anyone
 	ispAuth                  // the ISP dashboard's session (or Syltech staff assisting an ISP)
 	platAuth                 // Syltech's console
+	anyAuth                  // either (shared tools like the maps); no section rules
 )
 
 var errCSRF = func() *Error { return Fail(403, "csrf_failed", "CSRF check failed. Refresh the page and try again.") }
@@ -335,6 +336,32 @@ var errCSRF = func() *Error { return Fail(403, "csrf_failed", "CSRF check failed
 // authenticate resolves the caller for endpoints that need one.
 func (s *Server) authenticate(r *Request, kind authKind) error {
 	if kind == public {
+		return nil
+	}
+	if kind == anyAuth {
+		if err := s.authenticate(r, ispAuth); err == nil {
+			return nil
+		} else if e, ok := err.(*Error); !ok || e.Code != "not_authenticated" {
+			return err
+		}
+		r.User = nil
+		var u *User
+		var err error
+		if t, ok := r.bearer(); ok {
+			u, err = s.fromToken(r, t, scopePlatform)
+		} else {
+			u, err = s.fromToken(r, r.cookie(scopes[scopePlatform].access), scopePlatform)
+			if err == nil && u != nil && !safeMethod(r.Method) && !s.csrfOK(r) {
+				return errCSRF()
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if u == nil {
+			return errSignIn()
+		}
+		r.User = u
 		return nil
 	}
 	sc := scopeISP

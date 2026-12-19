@@ -27,6 +27,7 @@ class Notification(models.Model):
             models.Index(fields=["isp", "-created_at"], name="notif_isp_created_idx"),
             models.Index(fields=["isp"], condition=Q(read_at__isnull=True), name="notif_isp_unread_idx"),
             models.Index(fields=["created_at"], name="notif_created_idx"),  # pruning
+            models.Index(fields=["isp", "-id"], name="notif_isp_id_idx"),  # the bell's pages (keyset on the id)
         ]
 
     def __str__(self) -> str:

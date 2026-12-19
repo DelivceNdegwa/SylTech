@@ -1,0 +1,201 @@
+package api
+
+// The contract check: the same requests, signed in as the same people, sent to Django and to syld over the same
+// database, must get the same JSON. Run it with a Django on DJANGO_URL whose DJANGO_SECRET_KEY is COMPARE_SECRET:
+//
+//	DJANGO_URL=http://127.0.0.1:18000 COMPARE_SECRET=... TEST_DATABASE_URL=... go test -run TestSameAsDjango ./internal/api/
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type comparer struct {
+	t            *testing.T
+	django, syld string
+}
+
+func (c *comparer) get(base, path, token string, hdr map[string]string) (int, any, []byte) {
+	req, _ := http.NewRequest("GET", base+"/api/v1"+path, nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var v any
+	_ = json.Unmarshal(raw, &v)
+	return resp.StatusCode, v, raw
+}
+
+// diff lists where two JSON values differ (at most a few, with their paths).
+func diff(path string, a, b any, out *[]string) {
+	if len(*out) > 8 {
+		return
+	}
+	switch x := a.(type) {
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		if !ok {
+			*out = append(*out, fmt.Sprintf("%s: %T vs %T", path, a, b))
+			return
+		}
+		keys := map[string]bool{}
+		for k := range x {
+			keys[k] = true
+		}
+		for k := range y {
+			keys[k] = true
+		}
+		sorted := make([]string, 0, len(keys))
+		for k := range keys {
+			sorted = append(sorted, k)
+		}
+		sort.Strings(sorted)
+		for _, k := range sorted {
+			diff(path+"."+k, x[k], y[k], out)
+		}
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			*out = append(*out, fmt.Sprintf("%s: %d items vs %v", path, len(x), describe(b)))
+			return
+		}
+		for i := range x {
+			diff(fmt.Sprintf("%s[%d]", path, i), x[i], y[i], out)
+		}
+	default:
+		if !reflect.DeepEqual(a, b) {
+			*out = append(*out, fmt.Sprintf("%s: django %v, go %v", path, short(a), short(b)))
+		}
+	}
+}
+
+func fieldsOnly(v any) any {
+	m, _ := v.(map[string]any)
+	e, _ := m["error"].(map[string]any)
+	d, _ := e["details"].(map[string]any)
+	f, _ := d["fields"].(map[string]any)
+	keys := []string{}
+	for k := range f {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return map[string]any{"code": e["code"], "fields": strings.Join(keys, ",")}
+}
+
+func describe(v any) string {
+	if l, ok := v.([]any); ok {
+		return fmt.Sprintf("%d items", len(l))
+	}
+	return fmt.Sprintf("%T", v)
+}
+
+func short(v any) string {
+	s := fmt.Sprint(v)
+	if len(s) > 80 {
+		s = s[:80] + "…"
+	}
+	return s
+}
+
+func (c *comparer) same(path, token string, hdr map[string]string) {
+	c.t.Helper()
+	ds, dv, draw := c.get(c.django, path, token, hdr)
+	gs, gv, graw := c.get(c.syld, path, token, hdr)
+	if ds != gs {
+		c.t.Errorf("GET %s: status django %d, go %d\n  django: %.300s\n  go:     %.300s", path, ds, gs, draw, graw)
+		return
+	}
+	if ds == 422 { // validation: the same code and the same fields; Pydantic's exact wording isn't part of the contract
+		dv, gv = fieldsOnly(dv), fieldsOnly(gv)
+	}
+	var out []string
+	diff("", dv, gv, &out)
+	if len(out) > 0 {
+		c.t.Errorf("GET %s (%d):\n  %s", path, ds, strings.Join(out, "\n  "))
+	}
+}
+
+func TestSameAsDjango(t *testing.T) {
+	django, secret, dsn := os.Getenv("DJANGO_URL"), os.Getenv("COMPARE_SECRET"), os.Getenv("TEST_DATABASE_URL")
+	if django == "" || secret == "" || dsn == "" {
+		t.Skip("DJANGO_URL, COMPARE_SECRET and TEST_DATABASE_URL are needed")
+	}
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := New(db, nil, Config{SigningKey: secret, SecretKey: secret, AccessTTL: time.Hour, RefreshTTL: time.Hour,
+		PlatformAccess: time.Hour, PlatformRefresh: time.Hour}, nil)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	c := &comparer{t: t, django: strings.TrimRight(django, "/"), syld: srv.URL}
+
+	// the ISP with the most history, an owner of it, and a platform super admin
+	var isp string
+	if err := db.QueryRow(ctx, `SELECT isp_id::text FROM audit_auditlog WHERE isp_id IS NOT NULL GROUP BY isp_id ORDER BY count(*) DESC LIMIT 1`).Scan(&isp); err != nil {
+		t.Skip("no activity in the test database")
+	}
+	stamp := time.Now().UnixNano()
+	insert := `INSERT INTO accounts_user (id, email, full_name, phone, password, is_active, is_staff, is_platform_admin,
+		is_superuser, platform_role, token_version, tour, date_joined) VALUES (gen_random_uuid(), $1, $2, '', '!', true, false,
+		$3, false, $4, 0, '{}', now()) RETURNING id::text`
+	var owner, super, support string
+	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-owner-%d@example.test", stamp), "Compare Owner", false, "").Scan(&owner)
+	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-super-%d@example.test", stamp), "Compare Super", true, "super_admin").Scan(&super)
+	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-support-%d@example.test", stamp), "Compare Support", true, "support").Scan(&support)
+	_, err = db.Exec(ctx, `INSERT INTO tenancy_membership (id, created_at, updated_at, role, is_active, isp_id, user_id)
+		VALUES ((SELECT COALESCE(max(id), 0) + 1 FROM tenancy_membership), now(), now(), 'owner', true, $1, $2)`, isp, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ids := []string{owner, super, support}
+		_, _ = db.Exec(ctx, `DELETE FROM tenancy_membership WHERE user_id = ANY($1::uuid[])`, ids)
+		_, _ = db.Exec(ctx, `DELETE FROM accounts_user WHERE id = ANY($1::uuid[])`, ids)
+	})
+	tok := func(id, sc string) string {
+		now := time.Now().Unix()
+		return s.sign(claims{Sub: id, Typ: "access", Scp: sc, Ver: 0, Iat: now, Exp: now + 600, Jti: fmt.Sprint(stamp)})
+	}
+	ownerTok, superTok, supportTok := tok(owner, scopeISP), tok(super, scopePlatform), tok(support, scopePlatform)
+	assist := map[string]string{"X-Assist-ISP": isp}
+
+	for _, p := range []string{"/notifications", "/notifications?limit=2", "/notifications?unread=true&limit=50",
+		"/notifications?limit=0", "/notifications?limit=500", "/notifications/unread", "/notifications/prefs",
+		"/isp/activity", "/isp/activity?page=2&page_size=10", "/isp/activity?category=customers", "/isp/activity?category=nope",
+		"/isp/activity?q=router", "/isp/activity?q=%25", "/isp/activity?since=2026-01-01&until=2026-12-31",
+		"/isp/activity?page_size=5", "/isp/activity?actor=not-a-uuid", "/isp/activity/people",
+		"/geo/counties", "/geo/counties/Nope/wards.geojson", "/geo/search?q=a",
+		"/geo/reverse?lat=-1.1&lng=37.01", "/geo/reverse?lat=-1.2921&lng=36.8219", "/geo/reverse?lat=9&lng=37", "/geo/reverse?lat=x&lng=37",
+		"/geo/counties.geojson", "/geo/counties/Kiambu/wards.geojson", "/geo/counties/kiambu/wards.geojson", "/geo/search?q=Juja"} {
+		c.same(p, ownerTok, nil)
+	}
+	for _, p := range []string{"/platform/activity", "/platform/activity?isp=" + isp, "/platform/activity?category=sign_in",
+		"/platform/activity/people", "/geo/counties"} {
+		c.same(p, superTok, nil)
+	}
+	c.same("/platform/activity", supportTok, nil) // not their section
+	c.same("/notifications/prefs", superTok, assist)
+	c.same("/notifications", "not-a-token", nil)
+	c.same("/isp/activity", superTok, nil) // a console session on the dashboard
+}

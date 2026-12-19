@@ -116,8 +116,14 @@ Each step is a whole area in Go. The matching Python service on the test server 
      - New safety: a prompt waiting more than 5 minutes is failed instead of sent, so a backlog can never ring a
        customer's phone for an old purchase. With `SYLD_OUTBOX=hold` no provider is contacted at all.
      - Two partial indexes (`mpesatx_awaiting_idx`, `mpesatx_unfulfilled_idx`) keep the polls index-only.
-   - Next: the remaining endpoint groups (Django keeps the payment settings screens until then). Contract tests
-     come from the pytest suite.
+   - **Alerts, places and activity logs moved** (`/notifications`, `/geo`, `/isp/activity`, `/platform/activity`).
+     The bell's unread count is read from a partial index instead of a Redis copy, so it is never stale (Django's
+     copy wasn't cleared when syld raised an alert). Place searches are cached in syld's memory (capped). The Kenya
+     ward map is compressed into the binary and read on first use.
+   - **The contract check** (`internal/api/compare_test.go`): the same requests, signed in as the same people, go to
+     a running Django and to syld over the same database, and the JSON must match. Every group is checked this way
+     before Caddy sends it to syld.
+   - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down.
 

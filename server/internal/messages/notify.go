@@ -26,6 +26,25 @@ var events = map[string]event{
 	"support_reply":   {[]string{"owner", "admin"}, false, ""},
 }
 
+// EventOrder and EventLabels: the alerts as the Settings → Notifications page lists them.
+var EventOrder = []string{"router_down", "router_up", "broadcast_done", "invoice_due", "invoice_paid", "trial_ending",
+	"trial_ended", "customer_ticket", "support_reply"}
+
+var EventLabels = map[string]string{
+	"router_down":     "A router is down (urgent outages only)",
+	"router_up":       "A router is back online",
+	"broadcast_done":  "A broadcast finished sending",
+	"invoice_due":     "Your Syltech invoice is ready",
+	"invoice_paid":    "Payment to Syltech received",
+	"trial_ending":    "Your free trial is ending",
+	"trial_ended":     "Your free trial has ended",
+	"customer_ticket": "A customer reported a problem from their account",
+	"support_reply":   "Syltech replied to a support request",
+}
+
+// EventRoles: who on the team an alert concerns.
+func EventRoles(kind string) []string { return events[kind].roles }
+
 var rank = map[string]int{"info": 0, "low": 1, "high": 2, "critical": 3}
 
 // Prefs is an ISP's saved choices ({"router_down": true, ..., "customer_email": true}) with the defaults filled in.

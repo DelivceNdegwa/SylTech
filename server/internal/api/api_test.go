@@ -448,3 +448,83 @@ func TestSignIn(t *testing.T) {
 		t.Fatalf("audit rows: %d", audits)
 	}
 }
+
+func TestNotificationsAndPrefs(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	db, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := New(db, nil, Config{SigningKey: "k", SecretKey: "k", AccessTTL: time.Hour, RefreshTTL: time.Hour, PlatformAccess: time.Hour, PlatformRefresh: time.Hour}, nil)
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	var isp string
+	if err := db.QueryRow(ctx, `SELECT id::text FROM tenancy_isp WHERE status = 'active' AND (paid_at IS NOT NULL OR trial_ends_at IS NULL OR trial_ends_at > now()) ORDER BY id LIMIT 1`).Scan(&isp); err != nil {
+		t.Skip("no active ISP")
+	}
+	var prefsBefore []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(notify_prefs, '{}') FROM tenancy_isp WHERE id = $1`, isp).Scan(&prefsBefore)
+	var user string
+	_ = db.QueryRow(ctx, `INSERT INTO accounts_user (id, email, full_name, phone, password, is_active, is_staff, is_platform_admin, is_superuser,
+		platform_role, token_version, tour, date_joined) VALUES (gen_random_uuid(), $1, 'N Test', '', '!', true, false, false, false, '', 0, '{}', now())
+		RETURNING id::text`, fmt.Sprintf("notif-%d@example.test", time.Now().UnixNano())).Scan(&user)
+	_, _ = db.Exec(ctx, `INSERT INTO tenancy_membership (id, created_at, updated_at, role, is_active, isp_id, user_id)
+		VALUES ((SELECT COALESCE(max(id), 0) + 1 FROM tenancy_membership), now(), now(), 'admin', true, $1, $2)`, isp, user)
+	var first int64
+	_ = db.QueryRow(ctx, `INSERT INTO notifications_notification (kind, severity, title, body, link, created_at, isp_id)
+		SELECT 'router_up', 'info', 'go-notif ' || g, '', '', now(), $1 FROM generate_series(1, 5) g RETURNING id`, isp).Scan(&first)
+	t.Cleanup(func() {
+		_, _ = db.Exec(ctx, `DELETE FROM notifications_notification WHERE isp_id = $1 AND title LIKE 'go-notif %'`, isp)
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET notify_prefs = $2 WHERE id = $1`, isp, prefsBefore)
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE actor_id = $1`, user)
+		_, _ = db.Exec(ctx, `DELETE FROM tenancy_membership WHERE user_id = $1`, user)
+		_, _ = db.Exec(ctx, `DELETE FROM accounts_user WHERE id = $1`, user)
+	})
+	now := time.Now().Unix()
+	c := &client{t: t, base: srv.URL, hc: &http.Client{}}
+	auth := []string{"Authorization", "Bearer " + s.sign(claims{Sub: user, Typ: "access", Scp: scopeISP, Iat: now, Exp: now + 600, Jti: "n"}), "X-ISP-ID", isp}
+
+	_, b := c.do("GET", "/notifications/unread", nil, auth...)
+	before := int(b["unread"].(float64))
+	// keyset pages: two at a time, no overlap
+	_, p1 := c.do("GET", "/notifications?limit=2&unread=true", nil, auth...)
+	next := int64(p1["next"].(float64))
+	_, p2 := c.do("GET", fmt.Sprintf("/notifications?limit=2&unread=true&before=%d", next), nil, auth...)
+	if p1["items"].([]any)[1].(map[string]any)["id"].(float64) != float64(next) || p2["items"].([]any)[0].(map[string]any)["id"].(float64) >= float64(next) {
+		t.Fatalf("pages overlap: %v / %v", p1, p2)
+	}
+	ids := []int64{}
+	for _, it := range p1["items"].([]any) {
+		ids = append(ids, int64(it.(map[string]any)["id"].(float64)))
+	}
+	if st, b := c.do("POST", "/notifications/read", map[string]any{"ids": ids}, auth...); st != 200 || int(b["unread"].(float64)) != min(before, 100)-2 {
+		t.Fatalf("mark read: %d %v (before %d)", st, b, before)
+	}
+	if st, b := c.do("POST", "/notifications/read", map[string]any{"all": true}, auth...); st != 200 || b["unread"].(float64) != 0 {
+		t.Fatalf("mark all: %d %v", st, b)
+	}
+	// settings: unknown keys ignored, a change is audited
+	_, cur := c.do("GET", "/notifications/prefs", nil, auth...)
+	flip := !(cur["events"].([]any)[1].(map[string]any)["email"].(bool))
+	st, b := c.do("PUT", "/notifications/prefs", map[string]any{"email": map[string]bool{"router_up": flip, "nonsense": true}}, auth...)
+	if st != 200 || b["events"].([]any)[1].(map[string]any)["email"] != flip || b["events"].([]any)[0].(map[string]any)["key"] != "router_down" {
+		t.Fatalf("prefs: %d %v", st, b)
+	}
+	var audits int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM audit_auditlog WHERE actor_id = $1 AND action = 'isp.notify_prefs'`, user).Scan(&audits)
+	if audits != 1 {
+		t.Fatalf("audit rows: %d", audits)
+	}
+	if st, _ := c.do("PUT", "/notifications/prefs", map[string]any{"email": map[string]bool{"router_up": flip}}, auth...); st != 200 {
+		t.Fatal("unchanged prefs")
+	}
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM audit_auditlog WHERE actor_id = $1 AND action = 'isp.notify_prefs'`, user).Scan(&audits)
+	if audits != 1 {
+		t.Fatal("an unchanged save was audited")
+	}
+}

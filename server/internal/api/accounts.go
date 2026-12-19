@@ -37,6 +37,9 @@ func (s *Server) routes() {
 	s.handle("PATCH /auth/me", ispAuth, s.updateMe)
 	s.handle("POST /auth/password-check", public, s.passwordCheck)
 	s.paymentRoutes()
+	s.notificationRoutes()
+	s.geoRoutes()
+	s.activityRoutes()
 }
 
 var ok = map[string]bool{"ok": true}

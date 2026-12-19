@@ -139,6 +139,13 @@ func (s *Server) HTTPServer(addr string) *http.Server {
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
+	if g, ok := body.(rawGeoJSON); ok {
+		w.Header().Set("Content-Type", "application/geo+json")
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.WriteHeader(status)
+		_, _ = w.Write(g)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if body != nil {
