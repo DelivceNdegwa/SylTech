@@ -162,8 +162,10 @@ Grafana, Tempo: hundreds of MB and their own upkeep). What we need fits in the b
   crashes, slow requests and errors by endpoint.
 - **Alerts** by email and SMS to Syltech staff: memory or disk over 85%, CPU over 90% for 5 minutes, a crash,
   Postgres unreachable, a router fleet going offline at once. One alert per problem, then a "resolved" message.
-- **When syld itself is down** it can't raise an alarm, so a free outside check pings `/api/v1/health` every
-  minute and alerts if it stops answering.
+- **When syld itself fails**: a crash is written down as it happens and Docker restarts syld at once (the alert
+  goes out when it's back); a Docker health check restarts it if it hangs without crashing.
+- **When the whole server is down** nothing on it can raise an alarm, so two checks run outside it: a free uptime
+  service pings `/api/v1/health` every minute, and an AWS CloudWatch alarm watches the instance's status checks.
 - If we ever want Grafana or another tool, syld can expose the same numbers in the Prometheus/OpenTelemetry
   format on an internal port; nothing above depends on it.
 
