@@ -723,17 +723,9 @@ func (s *Server) deletePackage(r *Request) (int, any, error) {
 		if err := s.auditIn(r, q, "package.deleted", &t.ISP.ID, "Package", p.ID, p.Name, map[string]any{"name": p.Name, "kind": p.Kind}); err != nil {
 			return err
 		}
-		// what Django's on_delete rules did: history keeps the name, links are cleared
-		for _, stmt := range []string{
-			`UPDATE subscribers_subscriber SET package_id = NULL WHERE package_id = $1`,
-			`UPDATE subscribers_subscription SET package_id = NULL WHERE package_id = $1`,
-			`UPDATE devices_speedtest SET package_id = NULL WHERE package_id = $1`,
-			`DELETE FROM packages_package_routers WHERE package_id = $1`,
-			`DELETE FROM packages_package WHERE id = $1`,
-		} {
-			if _, err := q.Exec(r.Context(), stmt, p.ID); err != nil {
-				return err
-			}
+		// Postgres clears the links (customers and history keep the package's name) and its router list
+		if _, err := q.Exec(r.Context(), `DELETE FROM packages_package WHERE id = $1`, p.ID); err != nil {
+			return err
 		}
 		return s.packagesChanged(r.Context(), q, t.ISP)
 	})

@@ -134,11 +134,15 @@ Each step is a whole area in Go. The matching Python service on the test server 
      Sign-in codes live in syld's memory for 10 minutes. Speed tests stay with Django until they move. Sign-in by
      username now uses an index on `upper(username)`.
    - **Packages and speeds moved** (`/packages`, `/bandwidths`, `/package-sync`). A change marks the ISP's routers
-     out of date in the same transaction; syld's sync loop sends the profiles within seconds. Deleting a package
-     does what Django's on-delete rules did (customers and history keep their record, the link is cleared).
+     out of date in the same transaction; syld's sync loop sends the profiles within seconds. Delete rules live in
+     Postgres (`ON DELETE SET NULL / CASCADE` on the foreign keys, packages migration 0004), so deleting a package
+     is one statement; Django only emulated them in Python.
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
-   server runs `syld` and is resized down.
+   server runs `syld` and is resized down. What only Django needed goes with it, rebuilt nowhere: the Django admin
+   (`/django-admin`; the platform console covers staff work, agreed 2026-12-20) with Caddy's `/static` route and
+   its volume, Django's own tables (sessions, contenttypes, admin log, migration history), Redis and pgbouncer.
+   Signed links and customer sessions keep Django's format only until then.
 
 ## Checks at every step
 
