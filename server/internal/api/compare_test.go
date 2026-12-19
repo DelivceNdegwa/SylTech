@@ -105,7 +105,7 @@ func diff(path string, a, b any, out *[]string) {
 }
 
 // Lists Django returned in no particular order (grouped queries drop the model's ordering).
-var unordered = map[string]bool{"/bandwidths": true}
+var unordered = map[string]bool{"/bandwidths": true, "/vouchers/batches": true}
 
 func byID(v any) any {
 	list, ok := v.([]any)
@@ -274,6 +274,105 @@ func TestSameAsDjango(t *testing.T) {
 	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-tech-%d@example.test", stamp), "Compare Tech", true, "tech").Scan(&tech)
 	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM accounts_user WHERE id = $1`, tech) })
 	compareSupport(t, c, db, isp, owner, ownerTok, superTok, supportTok, tok(tech, scopePlatform))
+	compareVouchers(t, c, db, isp, ownerTok)
+}
+
+// Vouchers: batches made on each side, read on both (the codes and the printable list included).
+func compareVouchers(t *testing.T, c *comparer, db *pgxpool.Pool, isp, tok string) {
+	ctx := context.Background()
+	var addons []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(addons, '{}') FROM tenancy_isp WHERE id = $1`, isp).Scan(&addons)
+	var pkg, kind, otherSub string
+	_ = db.QueryRow(ctx, `SELECT id::text, kind FROM packages_package WHERE isp_id = $1 ORDER BY created_at LIMIT 1`, isp).Scan(&pkg, &kind)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM subscribers_subscriber WHERE isp_id = $1 AND kind <> $2 LIMIT 1`, isp, kind).Scan(&otherSub)
+	if pkg == "" {
+		t.Log("no packages: vouchers not compared")
+		return
+	}
+	start := time.Now()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = $2 WHERE id = $1`, isp, addons)
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE target_type = 'VoucherBatch' AND target_id IN
+			(SELECT id::text FROM subscribers_voucherbatch WHERE isp_id = $1 AND created_at >= $2)`, isp, start)
+		_, _ = db.Exec(ctx, `DELETE FROM subscribers_voucher WHERE batch_id IN (SELECT id FROM subscribers_voucherbatch WHERE isp_id = $1 AND created_at >= $2)`, isp, start)
+		_, _ = db.Exec(ctx, `DELETE FROM subscribers_voucherbatch WHERE isp_id = $1 AND created_at >= $2`, isp, start)
+	})
+	switched := func(on bool) {
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = COALESCE(addons, '{}') || jsonb_build_object('vouchers', $2::boolean) WHERE id = $1`, isp, on)
+	}
+	sendBoth := func(method, path string, body any) {
+		t.Helper()
+		c.sameSend(method, path, tok, nil, body)
+	}
+	switched(false)
+	sendBoth("POST", "/vouchers/batches", map[string]any{"package_id": pkg, "count": 2})
+	sendBoth("POST", "/vouchers/redeem", map[string]any{"code": "ABCD-EFGH", "subscriber_id": "00000000-0000-0000-0000-000000000000"})
+	switched(true)
+	for _, p := range []string{"/vouchers/batches", "/vouchers/batches/bad/codes", "/vouchers/batches/00000000-0000-0000-0000-000000000000/codes"} {
+		c.same(p, tok, nil)
+	}
+	for _, body := range []map[string]any{
+		{"package_id": pkg, "count": 0}, {"package_id": pkg, "count": 1001}, {"package_id": "00000000-0000-0000-0000-000000000000", "count": 2},
+		{"package_id": pkg, "count": 2, "valid_until": "2020-01-01T00:00:00Z"}, {"count": 2},
+	} {
+		sendBoth("POST", "/vouchers/batches", body)
+	}
+	for _, body := range []map[string]any{
+		{"package_id": pkg, "purpose": "sale"}, {"package_id": pkg, "purpose": "goodwill", "note": "  "}, {"package_id": pkg, "purpose": "gift"},
+		{"package_id": pkg, "amount_received": -1},
+	} {
+		sendBoth("POST", "/vouchers/issue", body)
+	}
+	sendBoth("POST", "/vouchers/redeem", map[string]any{"code": "ab", "subscriber_id": otherSub})
+	if otherSub != "" {
+		sendBoth("POST", "/vouchers/redeem", map[string]any{"code": "NOPE-NOPE", "subscriber_id": otherSub})
+	}
+	// a printed batch from Django; a cash code and a second batch from syld; the first voided by syld
+	st, made, raw := c.send(c.django, "POST", "/vouchers/batches", tok, nil, map[string]any{"package_id": pkg, "count": 3, "valid_until": "2030-01-01T10:00:00+03:00"})
+	if st != 201 {
+		t.Fatalf("django batch: %d %s", st, raw)
+	}
+	first := made.(map[string]any)["id"].(string)
+	view := func(id string) {
+		t.Helper()
+		for _, p := range []string{"/vouchers/batches", "/vouchers/batches/" + id + "/codes", "/vouchers/batches/" + id + "/codes?page=2&page_size=2"} {
+			c.same(p, tok, nil)
+		}
+		ds, _, draw := c.get(c.django, "/vouchers/batches/"+id+"/codes.csv", tok, nil)
+		gs, _, graw := c.get(c.syld, "/vouchers/batches/"+id+"/codes.csv", tok, nil)
+		if ds != gs || string(draw) != string(graw) {
+			t.Errorf("codes.csv: django %d %q, syld %d %q", ds, draw, gs, graw)
+		}
+	}
+	view(first)
+	st, made, raw = c.send(c.syld, "POST", "/vouchers/issue", tok, nil, map[string]any{"package_id": pkg, "amount_received": "30", "issued_to": "0712 345 678", "note": "paid at the shop"})
+	if st != 201 {
+		t.Fatalf("syld issue: %d %s", st, raw)
+	}
+	if code, _ := made.(map[string]any)["code"].(string); len(code) != 8 {
+		t.Errorf("issued code %q", code)
+	}
+	view(made.(map[string]any)["batch"].(map[string]any)["id"].(string))
+	var forPhone string
+	_ = db.QueryRow(ctx, `SELECT for_phone FROM subscribers_voucherbatch WHERE id = $1`, made.(map[string]any)["batch"].(map[string]any)["id"]).Scan(&forPhone)
+	if forPhone != "254712345678" {
+		t.Errorf("for_phone %q", forPhone)
+	}
+	if st, _, raw := c.send(c.syld, "POST", "/vouchers/batches/"+first+"/void", tok, nil, nil); st != 200 {
+		t.Fatalf("syld void: %d %s", st, raw)
+	}
+	view(first)
+	st, made, raw = c.send(c.syld, "POST", "/vouchers/batches", tok, nil, map[string]any{"package_id": pkg, "count": 250})
+	if st != 201 {
+		t.Fatalf("syld batch: %d %s", st, raw)
+	}
+	view(made.(map[string]any)["id"].(string))
+	var distinct int
+	_ = db.QueryRow(ctx, `SELECT count(DISTINCT code) FROM subscribers_voucher WHERE batch_id = $1`, made.(map[string]any)["id"]).Scan(&distinct)
+	if distinct != 250 {
+		t.Errorf("codes made: %d, want 250", distinct)
+	}
 }
 
 // Tickets on both sides: each write made by one, every read compared on both.

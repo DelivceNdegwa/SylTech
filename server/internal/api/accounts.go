@@ -44,6 +44,7 @@ func (s *Server) routes() {
 	s.customerRoutes()
 	s.packageRoutes()
 	s.supportRoutes()
+	s.voucherRoutes()
 }
 
 var ok = map[string]bool{"ok": true}

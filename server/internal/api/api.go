@@ -140,7 +140,21 @@ func (s *Server) HTTPServer(addr string) *http.Server {
 		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 32 << 10}
 }
 
+// download is a file sent as an attachment (never cached: vouchers and exports are as good as cash).
+type download struct {
+	Name, Type string
+	Data       []byte
+}
+
 func writeJSON(w http.ResponseWriter, status int, body any) {
+	if d, ok := body.(download); ok {
+		w.Header().Set("Content-Type", d.Type)
+		w.Header().Set("Content-Disposition", `attachment; filename="`+d.Name+`"`)
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		_, _ = w.Write(d.Data)
+		return
+	}
 	if b, ok := body.(rawJSON); ok {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

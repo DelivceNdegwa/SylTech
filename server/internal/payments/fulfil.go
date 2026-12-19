@@ -83,6 +83,11 @@ var kindName = map[string]string{"hotspot": "Hotspot", "pppoe": "PPPoE"}
 // AssignPackage gives a customer a package. Time left on the same package carries on: the new period starts when
 // it ends, so renewing early never loses days. The customer's routers are marked for a sync.
 func AssignPackage(ctx context.Context, q pgx.Tx, sub string, p *Package, source string, price int64, payment *string) error {
+	return AssignPackageBy(ctx, q, sub, p, source, price, payment, nil)
+}
+
+// AssignPackageBy is AssignPackage done by a staff member (recorded as who did it).
+func AssignPackageBy(ctx context.Context, q pgx.Tx, sub string, p *Package, source string, price int64, payment, actor *string) error {
 	var isp, kind, label string
 	var current *string
 	var expires *time.Time
@@ -103,15 +108,15 @@ func AssignPackage(ctx context.Context, q pgx.Tx, sub string, p *Package, source
 	end := addPeriod(start, p.Unit, p.Value)
 	if _, err := q.Exec(ctx, `INSERT INTO subscribers_subscription (id, created_at, updated_at, package_name, price, starts_at,
 			expires_at, source, created_by_id, isp_id, package_id, payment_id, subscriber_id)
-		VALUES (gen_random_uuid(), now(), now(), $1, $2::numeric, $3, $4, $5, NULL, $6, $7, $8, $9)`,
-		p.Name, billing.Numeric(price), start, end, source, isp, p.ID, payment, sub); err != nil {
+		VALUES (gen_random_uuid(), now(), now(), $1, $2::numeric, $3, $4, $5, $10, $6, $7, $8, $9)`,
+		p.Name, billing.Numeric(price), start, end, source, isp, p.ID, payment, sub, actor); err != nil {
 		return err
 	}
 	if _, err := q.Exec(ctx, `UPDATE subscribers_subscriber SET package_id = $2, expires_at = $3, expired_handled_at = NULL,
 		updated_at = now() WHERE id = $1`, sub, p.ID, end); err != nil {
 		return err
 	}
-	if err := audit(ctx, q, "subscriber.package_assigned", nil, &isp, "Subscriber", sub, label,
+	if err := audit(ctx, q, "subscriber.package_assigned", actor, &isp, "Subscriber", sub, label,
 		map[string]any{"package": p.Name, "source": source, "until": PyTime(end)}); err != nil {
 		return err
 	}

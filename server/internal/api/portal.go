@@ -836,7 +836,7 @@ func (s *Server) portalVoucher(r *Request) (int, any, error) {
 		return 0, nil, Fail(400, "vouchers_disabled", "Vouchers are off for your business. Switch them on in Settings → General.")
 	}
 	code := strings.NewReplacer("-", "", " ", "").Replace(strings.ToUpper(strings.TrimSpace(*in.Code)))
-	if err := s.redeem(r.Context(), isp.ID, code, sub); err != nil {
+	if err := s.redeem(r.Context(), isp.ID, code, sub, nil); err != nil {
 		return 0, nil, err
 	}
 	h, err := s.loadSub(r.Context(), subByID, sub)
@@ -849,7 +849,7 @@ func (s *Server) portalVoucher(r *Request) (int, any, error) {
 var kindLabel = map[string]string{"hotspot": "Hotspot", "pppoe": "PPPoE"}
 
 // redeem uses a voucher for a customer. Each code works once: checked and used in one locked step.
-func (s *Server) redeem(ctx context.Context, isp, code, sub string) error {
+func (s *Server) redeem(ctx context.Context, isp, code, sub string, actor *string) error {
 	field := map[string]any{"field": "code"}
 	return pgx.BeginFunc(ctx, s.DB, func(q pgx.Tx) error {
 		var id, vstatus, pkgID, pkgKind, subKind string
@@ -883,7 +883,7 @@ func (s *Server) redeem(ctx context.Context, isp, code, sub string) error {
 		if err != nil {
 			return err
 		}
-		if err := payments.AssignPackage(ctx, q, sub, p, "voucher", cents, nil); err != nil {
+		if err := payments.AssignPackageBy(ctx, q, sub, p, "voucher", cents, nil, actor); err != nil {
 			return err
 		}
 		_, err = q.Exec(ctx, `UPDATE subscribers_voucher SET status = 'used', used_by_id = $2, used_at = now(), updated_at = now() WHERE id = $1`, id, sub)

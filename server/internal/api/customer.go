@@ -1274,7 +1274,7 @@ func (s *Server) custVoucher(r *Request) (int, any, error) {
 		return 0, nil, Fail(400, "vouchers_disabled", "Vouchers are off for your business. Switch them on in Settings → General.")
 	}
 	code := strings.NewReplacer("-", "", " ", "").Replace(strings.ToUpper(strings.TrimSpace(*in.Code)))
-	if err := s.redeem(r.Context(), cs.isp.ID, code, sub.ID); err != nil {
+	if err := s.redeem(r.Context(), cs.isp.ID, code, sub.ID, nil); err != nil {
 		return 0, nil, err
 	}
 	var name string
