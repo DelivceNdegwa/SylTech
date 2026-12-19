@@ -50,6 +50,9 @@ type Email struct {
 	ISP                                      *string
 }
 
+// Cut keeps the first n characters (not bytes).
+func Cut(s string, n int) string { return cut(s, n) }
+
 func cut(s string, n int) string {
 	if r := []rune(s); len(r) > n {
 		return string(r[:n])

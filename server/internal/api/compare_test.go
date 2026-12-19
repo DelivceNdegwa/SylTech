@@ -270,6 +270,135 @@ func TestSameAsDjango(t *testing.T) {
 	comparePortal(t, c, db)
 	compareCustomer(t, c, s, db)
 	comparePackages(t, c, db, isp, ownerTok)
+	var tech string
+	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-tech-%d@example.test", stamp), "Compare Tech", true, "tech").Scan(&tech)
+	t.Cleanup(func() { _, _ = db.Exec(context.Background(), `DELETE FROM accounts_user WHERE id = $1`, tech) })
+	compareSupport(t, c, db, isp, owner, ownerTok, superTok, supportTok, tok(tech, scopePlatform))
+}
+
+// Tickets on both sides: each write made by one, every read compared on both.
+func compareSupport(t *testing.T, c *comparer, db *pgxpool.Pool, isp, owner, ownerTok, superTok, supportTok, techTok string) {
+	ctx := context.Background()
+	var tickets, requests []int64
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM support_ticketnote WHERE ticket_id = ANY($1)`, tickets)
+		_, _ = db.Exec(ctx, `DELETE FROM support_ticket WHERE id = ANY($1)`, tickets)
+		_, _ = db.Exec(ctx, `DELETE FROM support_platformticketnote WHERE ticket_id = ANY($1)`, requests)
+		_, _ = db.Exec(ctx, `DELETE FROM support_platformticket WHERE id = ANY($1)`, requests)
+		for _, id := range requests {
+			_, _ = db.Exec(ctx, `DELETE FROM mail_email WHERE dedupe LIKE $1 OR dedupe LIKE $2 OR dedupe LIKE 'notif:%' AND subject LIKE 'Syltech replied: Cmp%'`,
+				fmt.Sprintf("pt:%d:%%", id), fmt.Sprintf("ptr:%d:%%", id))
+			_, _ = db.Exec(ctx, `DELETE FROM notifications_notification WHERE isp_id = $1 AND link = $2`, isp, fmt.Sprintf("/tickets/syltech?t=%d", id))
+			_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE target_type = 'PlatformTicket' AND target_id = $1`, fmt.Sprint(id))
+		}
+	})
+	ok := func(side, method, path, tok string, body any, want int) map[string]any {
+		t.Helper()
+		base := c.django
+		if side == "go" {
+			base = c.syld
+		}
+		st, b, raw := c.send(base, method, path, tok, nil, body)
+		if st != want {
+			t.Fatalf("%s %s %s: %d %s", side, method, path, st, raw)
+		}
+		m, _ := b.(map[string]any)
+		return m
+	}
+	for _, p := range []string{"/tickets", "/tickets?status=all", "/tickets/stats", "/tickets/stats?days=91", "/tickets/team/members",
+		"/tickets/bad", "/tickets/999999999", "/tickets?status=bad", "/tickets?limit=0", "/isp/support", "/isp/support/1x"} {
+		c.same(p, ownerTok, nil)
+	}
+	for _, x := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/tickets", map[string]any{"title": "ab"}},
+		{"POST", "/tickets", map[string]any{"title": "Fine title", "category": "x"}},
+		{"POST", "/tickets", map[string]any{"title": "Fine title", "subscriber_id": "00000000-0000-0000-0000-000000000000"}},
+		{"POST", "/tickets", map[string]any{"title": "Fine title", "router_id": "00000000-0000-0000-0000-000000000000"}},
+		{"POST", "/isp/support", map[string]any{"title": "abc"}},
+		{"PATCH", "/tickets/999999999", map[string]any{"status": "resolved"}},
+		{"POST", "/tickets/999999999/notes", map[string]any{"body": "x"}},
+	} {
+		c.sameSend(x.method, x.path, ownerTok, nil, x.body)
+	}
+	// a customer ticket: opened by Django, worked on by syld, resolved by Django, a note from syld
+	id := int64(ok("django", "POST", "/tickets", ownerTok, map[string]any{"title": "Cmp no internet", "category": "no_internet",
+		"priority": "high", "contact": " 0712 "}, 201)["id"].(float64))
+	tickets = append(tickets, id)
+	tp := fmt.Sprintf("/tickets/%d", id)
+	for _, p := range []string{tp, "/tickets", "/tickets?q=Cmp", fmt.Sprintf("/tickets?q=%%23%d", id), "/tickets?page=1&limit=1", "/tickets?limit=1",
+		"/tickets?category=no_internet", "/tickets/stats"} {
+		c.same(p, ownerTok, nil)
+	}
+	c.sameSend("PATCH", tp, ownerTok, nil, map[string]any{"assignee_id": "00000000-0000-0000-0000-000000000000"})
+	ok("go", "PATCH", tp, ownerTok, map[string]any{"status": "in_progress", "note": " On it ", "assignee_id": owner, "title": " Cmp no internet at all "}, 200)
+	c.same(tp, ownerTok, nil)
+	ok("django", "PATCH", tp, ownerTok, map[string]any{"status": "resolved", "priority": "low"}, 200)
+	c.same(tp, ownerTok, nil)
+	ok("go", "PATCH", tp, ownerTok, map[string]any{"status": "resolved", "note": "Checked again"}, 200) // same status: a plain note
+	ok("go", "POST", tp+"/notes", ownerTok, map[string]any{"body": " Called back "}, 200)
+	ok("go", "PATCH", tp, ownerTok, map[string]any{"assignee_id": nil}, 200)
+	for _, p := range []string{tp, "/tickets?status=resolved", "/tickets/stats"} {
+		c.same(p, ownerTok, nil)
+	}
+	if st, _, raw := c.send(c.syld, "POST", "/tickets", ownerTok, nil, map[string]any{"title": "Cmp from syld"}); st != 201 {
+		t.Fatalf("syld open: %d %s", st, raw)
+	} else {
+		var gid int64
+		_ = db.QueryRow(ctx, `SELECT max(id) FROM support_ticket WHERE isp_id = $1`, isp).Scan(&gid)
+		tickets = append(tickets, gid)
+		c.same(fmt.Sprintf("/tickets/%d", gid), ownerTok, nil)
+	}
+	// a request to Syltech: the network team's, so tech staff don't see it until it's forwarded to them
+	rid := int64(ok("django", "POST", "/isp/support", ownerTok, map[string]any{"title": "Cmp router down", "category": "routers",
+		"description": "Since 9", "context": map[string]any{"router": "R1", "n": 2}}, 201)["id"].(float64))
+	requests = append(requests, rid)
+	ip, pp := fmt.Sprintf("/isp/support/%d", rid), fmt.Sprintf("/platform/inbox/%d", rid)
+	view := func() {
+		t.Helper()
+		c.same(ip, ownerTok, nil)
+		c.same("/isp/support?status=all", ownerTok, nil)
+		for _, tok := range []string{superTok, supportTok, techTok} {
+			c.same(pp, tok, nil)
+			c.same("/platform/inbox/stats", tok, nil)
+			c.same("/platform/inbox?status=all&q=Cmp", tok, nil)
+		}
+		c.same("/platform/inbox?team=mine", supportTok, nil)
+		c.same(fmt.Sprintf("/platform/inbox?q=%d", rid), superTok, nil)
+		c.same("/platform/inbox?page=1&limit=2", superTok, nil)
+	}
+	view()
+	c.sameSend("PATCH", pp, techTok, nil, map[string]any{"team": "finance"}) // not theirs to see
+	ok("go", "POST", pp+"/reply", supportTok, map[string]any{"body": "Looking now"}, 200)
+	view()
+	ok("django", "POST", pp+"/reply", superTok, map[string]any{"body": "Staff only", "internal": true}, 200)
+	view()
+	ok("go", "PATCH", pp, supportTok, map[string]any{"team": "tech", "priority": "high"}, 200)
+	view()
+	c.sameSend("PATCH", pp, techTok, nil, map[string]any{"team": "finance"}) // only support forwards
+	ok("django", "PATCH", pp, techTok, map[string]any{"assign": "me", "status": "resolved"}, 200)
+	view()
+	ok("go", "POST", ip+"/reply", ownerTok, map[string]any{"body": "It's back"}, 200)
+	view()
+	// handed back to support and unassigned: tech no longer sees it, so the answer is a 404 (Django's too)
+	ok("go", "PATCH", pp, techTok, map[string]any{"assign": "nobody", "team": "support", "status": "waiting"}, 404)
+	view()
+	gid := int64(ok("go", "POST", "/isp/support", ownerTok, map[string]any{"title": "Cmp sms failing", "category": "sms"}, 201)["id"].(float64))
+	requests = append(requests, gid)
+	c.same(fmt.Sprintf("/isp/support/%d", gid), ownerTok, nil)
+	c.same(fmt.Sprintf("/platform/inbox/%d", gid), techTok, nil)
+	var emails, alerts int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM mail_email WHERE dedupe LIKE $1`, fmt.Sprintf("pt:%d:%%", gid)).Scan(&emails)
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM notifications_notification WHERE isp_id = $1 AND link = $2`, isp,
+		fmt.Sprintf("/tickets/syltech?t=%d", rid)).Scan(&alerts)
+	var staff int // the SMS request goes to tech; support and super admins hear of everything
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM accounts_user WHERE is_platform_admin AND is_active AND platform_role IN ('tech', 'support', 'super_admin')`).Scan(&staff)
+	if emails != staff || alerts != 2 { // alerts: a reply (syld) and a resolved (Django)
+		t.Errorf("staff emails %d (want %d), ISP alerts %d (want 2)", emails, staff, alerts)
+	}
 }
 
 // Packages and speeds: reads, refusals, and writes made on one side read back the same on both.

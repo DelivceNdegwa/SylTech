@@ -137,6 +137,9 @@ Each step is a whole area in Go. The matching Python service on the test server 
      out of date in the same transaction; syld's sync loop sends the profiles within seconds. Delete rules live in
      Postgres (`ON DELETE SET NULL / CASCADE` on the foreign keys, packages migration 0004), so deleting a package
      is one statement; Django only emulated them in Python.
+   - **Tickets moved** (`/tickets`, `/isp/support`, `/platform/inbox`). Staff emails and the ISP's alerts are
+     written in the same transaction as the change (Django sent them after commit), so a rolled-back change
+     never tells anyone; the inbox update locks the ticket row, so two staff changing it at once can't race.
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down. What only Django needed goes with it, rebuilt nowhere: the Django admin
