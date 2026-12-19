@@ -50,6 +50,13 @@
       when: not envfile.stat.exists
       no_log: true
 
+    - name: Hold all outgoing SMS and email (servers whose inventory sets outbox=hold, e.g. the test server)
+      ansible.builtin.lineinfile:
+        path: "{{ app_dir }}/.env"
+        regexp: "^SYLD_OUTBOX="
+        line: "SYLD_OUTBOX={{ outbox }}"
+      when: outbox is defined
+
     - name: Pull the images (registry login only for the pull)
       ansible.builtin.shell: |
         set -e

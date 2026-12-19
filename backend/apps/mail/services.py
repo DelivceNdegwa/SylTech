@@ -27,6 +27,8 @@ def send(*, to: str, subject: str, title: str, lines: list[str], kind: str, isp_
                 html=render.html(title=title, lines=lines, button=button, footer=footer)[:40000])
     except IntegrityError:
         return None  # already sent to this person for this event
+    if settings.GO_GATEWAY:  # syld sends every queued email within seconds
+        return e
     from .tasks import deliver
 
     transaction.on_commit(lambda: deliver.delay(e.pk))

@@ -1,7 +1,8 @@
 // syld is Syltech's server in one binary. Roles so far:
 //
 //	syld gateway   the router tunnel hubs (WireGuard + OpenVPN), router status, health checks, hotspot and
-//	               PPPoE setup, packages and subscribers on routers, and the live picture of who is online
+//	               PPPoE setup, packages and subscribers on routers, the live picture of who is online, and
+//	               the messages: email, SMS (and broadcasts) and the notifications' old-row cleanup
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 	"syltech/internal/fernet"
 	"syltech/internal/keyring"
 	"syltech/internal/live"
+	"syltech/internal/messages"
 	"syltech/internal/routers"
 	"syltech/internal/tunnel"
 )
@@ -114,6 +116,20 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "speedtest-cleanup", time.Minute, rs.RemoveTestLogins)
 	go base.Every(ctx, "prune-issues", 24*time.Hour, lv.Prune)
 	go base.Every(ctx, "prune-samples", time.Hour, rs.PruneSamples)
+
+	// messages: the rows marked queued are the to-do list, picked up within a few seconds
+	ring := rs.Ring
+	if cfg.Hold {
+		slog.Warn("SYLD_OUTBOX=hold: no SMS or email will be sent")
+	}
+	mail := &messages.Mailer{DB: db, Hold: cfg.Hold, SMTP: messages.SMTP{Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
+		Password: cfg.SMTPPassword, From: cfg.MailFrom, StartTLS: cfg.SMTPStartTLS}}
+	sms := &messages.Texter{DB: db, Ring: ring, Debug: cfg.Debug, Hold: cfg.Hold, Site: cfg.SiteURL}
+	go base.Every(ctx, "email", 3*time.Second, mail.Deliver)
+	go base.Every(ctx, "sms", 3*time.Second, sms.Deliver)
+	go base.Every(ctx, "broadcasts", 3*time.Second, sms.Broadcasts)
+	go base.Every(ctx, "expiry-reminders", time.Hour, sms.ExpiryReminders)
+	go base.Every(ctx, "prune-messages", 24*time.Hour, func(ctx context.Context) error { return messages.Prune(ctx, db) })
 	base.Every(ctx, "tunnels", 5*time.Second, hub.Tick)
 	return nil
 }

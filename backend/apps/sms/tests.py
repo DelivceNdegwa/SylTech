@@ -244,3 +244,22 @@ def test_parse_curl_endpoint(client, admin):
     r = client.post("/api/v1/platform/sms/parse-curl", data={"command": "curl https://a.example.com/s -d 'to=1&msg=x'"},
                     content_type="application/json", HTTP_AUTHORIZATION=bearer(admin)["Authorization"])
     assert r.status_code == 200 and r.json()["params"] == {"to": "1", "msg": "x"}, r.content
+
+
+def test_with_syld_messages_and_broadcasts_are_only_recorded(client, isp_ready, settings, monkeypatch,
+                                                             django_capture_on_commit_callbacks):
+    """syld sends every queued row itself; Django must not hand it to Celery as well (it would go twice)."""
+    from apps.mail import services as mail
+    from apps.mail import tasks as mail_tasks
+
+    user, isp, _ = isp_ready
+    _customers(isp)
+    settings.GO_GATEWAY = True
+    for task in (tasks.deliver, tasks.run_broadcast, mail_tasks.deliver):
+        monkeypatch.setattr(task, "delay", mock.Mock(side_effect=AssertionError("sent by Celery")))
+    with django_capture_on_commit_callbacks(execute=True):
+        m = services.queue(isp.pk, to="254712345678", body="Hello", purpose="action", dedupe="pay:9")
+        e = mail.send(to="jane@example.com", subject="Hi", title="Hi", lines=["x"], kind="t", isp_id=isp.pk)
+        r = call(client, "post", "/isp/sms/broadcasts", user, {"audience": {}, "body": "Hi {{name}}"})
+    assert r.status_code == 201 and m.status == "queued" and e.status == "queued"
+    assert Broadcast.objects.get().status == "queued"

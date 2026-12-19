@@ -5,6 +5,7 @@ web request or a database transaction."""
 import re
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -133,7 +134,7 @@ def queue(isp_id, *, to: str, body: str, purpose: str, action: str = "", dedupe:
                                        action=action, dedupe=dedupe[:80], broadcast=broadcast)
     except IntegrityError:
         return None  # already sent this automatic message
-    if send:
+    if send and not settings.GO_GATEWAY:  # with syld, it sends every queued message within seconds
         from . import tasks
 
         transaction.on_commit(lambda: tasks.deliver.delay(m.pk))
@@ -273,5 +274,6 @@ def start_broadcast(isp, *, body: str, audience: dict, label: str, user) -> Broa
     with transaction.atomic():
         b = Broadcast.objects.create(isp=isp, body=body, audience=audience, audience_label=label[:160], total=total,
                                      created_by=user)
-        transaction.on_commit(lambda: tasks.run_broadcast.delay(b.pk))
+        if not settings.GO_GATEWAY:  # syld starts queued broadcasts within seconds
+            transaction.on_commit(lambda: tasks.run_broadcast.delay(b.pk))
     return b

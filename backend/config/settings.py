@@ -250,7 +250,8 @@ CELERY_BEAT_SCHEDULE = {
 }
 if GO_GATEWAY:  # syld does these itself (its own loops)
     for _name in ("routers-poll-handshakes", "routers-sync-peers", "routers-refresh-health", "routers-prune-samples",
-                  "packages-pending-syncs", "devices-collect", "devices-prune"):
+                  "packages-pending-syncs", "devices-collect", "devices-prune",
+                  "sms-expiry-reminders", "sms-prune", "mail-prune", "notifications-prune"):
         del CELERY_BEAT_SCHEDULE[_name]
 
 # --- i18n / static ----------------------------------------------------------

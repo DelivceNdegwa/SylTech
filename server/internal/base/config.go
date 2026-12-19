@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -24,6 +25,22 @@ type Config struct {
 
 	SecretKey string // DJANGO_SECRET_KEY: the live endpoint's token is derived from it
 	LiveAddr  string // where the dashboard reads the live picture (inside the Docker network only)
+
+	SMTPHost, SMTPUser, SMTPPassword, MailFrom string // EMAIL_*: any provider's SMTP; no host = emails only logged
+	SMTPPort                                   int
+	SMTPStartTLS                               bool
+	Debug                                      bool // DJANGO_DEBUG: development (demo SMS provider)
+	Hold                                       bool // SYLD_OUTBOX=hold: send no SMS or email at all (the test server)
+}
+
+func envBool(k string, def bool) bool {
+	switch strings.ToLower(os.Getenv(k)) {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return def
 }
 
 func env(k, def string) string {
@@ -64,5 +81,14 @@ func Load() Config {
 		WGPublicEndpoint: os.Getenv("WG_PUBLIC_ENDPOINT"),
 		SecretKey:        os.Getenv("DJANGO_SECRET_KEY"),
 		LiveAddr:         env("SYLD_LIVE_ADDR", ":8090"),
+
+		SMTPHost:     os.Getenv("EMAIL_HOST"),
+		SMTPPort:     envInt("EMAIL_PORT", 587),
+		SMTPUser:     os.Getenv("EMAIL_HOST_USER"),
+		SMTPPassword: os.Getenv("EMAIL_HOST_PASSWORD"),
+		SMTPStartTLS: envBool("EMAIL_USE_TLS", true),
+		MailFrom:     env("DEFAULT_FROM_EMAIL", "Syltech <no-reply@syltech.co.ke>"),
+		Debug:        envBool("DJANGO_DEBUG", false),
+		Hold:         strings.EqualFold(os.Getenv("SYLD_OUTBOX"), "hold"),
 	}
 }

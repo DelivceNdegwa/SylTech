@@ -60,16 +60,27 @@ Each step is a whole area in Go. The matching Python service on the test server 
      a token derived from `DJANGO_SECRET_KEY`.
    - Router jobs Django starts (Wi-Fi name, verify, cutting a session, speed-test watch and login) go to
      `POST /run` on the same port with the Celery task's name (`apps/core/syld.py`); jobs `syld`'s loops already
-     do are skipped. The Python `router-worker` is gone. Escalating router outages stays in Python until step 4
+     do are skipped. The Python `router-worker` is gone. Escalating router outages stays in Python until step 3
      (it sends SMS and email).
-3. **API:** sign-in (the same cookies and JWT), then the endpoint groups. Contract tests come from the pytest
+3. **Background jobs** (before the API, so the Celery `worker` and `beat` containers go first):
+   - In Go now: messages (`internal/messages`). Email goes out by SMTP from `mail_email` rows with status
+     `queued`; SMS goes through each ISP's provider template from `sms_message` rows; broadcasts are started from
+     `sms_broadcast` rows (a restart resumes them, since dedupe keys skip phones already done). Also hourly expiry
+     reminders and the daily pruning of emails, SMS and notifications. Django only records the rows. Retries are
+     kept in memory, and the dedupe keys match Python's, so nothing goes out twice during the changeover. Only
+     the standard library is used (`net/smtp`, `net/http`); provider requests are dialled to public addresses
+     only.
+   - `SYLD_OUTBOX=hold` sends nothing at all and marks each message as held. The test server gets it from its
+     inventory (`outbox=hold`), because its database is a copy of real data.
+   - Still in Python: payments (STK prompts, reconcile, retry fulfilment), billing `roll_invoices`, trial locks,
+     `expire_due`, key rotation, and incident escalation.
+4. **API:** sign-in (the same cookies and JWT), then the endpoint groups. Contract tests come from the pytest
    suite.
-4. **Money and messages:** M-Pesa and Kopo Kopo, billing, SMS, email, notifications.
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down.
 
 ## Checks at every step
 
 - `docker stats` and `free -m` on the test server.
-- The test server's database is a copy: its encryption keys are destroyed there, so it can't send real SMS, run
-  real payments or sign in to real routers.
+- The test server's database is a copy: its encryption keys are destroyed there and its outbox is held, so it
+  can't send real SMS or email, run real payments or sign in to real routers.
