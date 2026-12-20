@@ -166,6 +166,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      record are one transaction (Django queued the email after the fact). Demoting or removing a super admin locks
      the other super admins' rows, so two people can't remove each other at once. Role names now match Django's
      ("Administrator", "Customer support"), which also fixes the invitation page already in syld.
+   - **Platform security moved** (`/platform/security/*`). "Rotate now" is a goroutine with a ten-minute
+     deadline (no job queue). A payment mode change and its audit record commit together with
+     `pg_notify('syld_forget', 'mode')`, so the next payment reads the new mode. The settings row is made on first
+     use, as before.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

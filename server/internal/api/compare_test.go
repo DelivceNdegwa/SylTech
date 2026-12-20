@@ -288,6 +288,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareDevices(t, c, s, db, isp, ownerTok)
 	compareAnalytics(t, c, ownerTok)
 	compareTeam(t, c, db, isp, owner, super, ownerTok, superTok, supportTok)
+	compareSecurity(t, c, db, superTok, supportTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1428,4 +1429,70 @@ func compareTeam(t *testing.T, c *comparer, db *pgxpool.Pool, isp, owner, super,
 	both("POST", "/platform/staff/"+sid+"/link", superTok, nil, "token", "date_joined")
 	c.sameSend("POST", "/platform/staff/"+owner+"/link", superTok, nil, nil)
 	c.same("/platform/staff", superTok, nil)
+}
+
+// Platform → Security: the schedule, the SMS sign-in switch and the payment mode, read and changed on both;
+// the settings row is put back as it was.
+func compareSecurity(t *testing.T, c *comparer, db *pgxpool.Pool, superTok, supportTok string) {
+	ctx := context.Background()
+	var saved []byte // the row as it was (none on a fresh database)
+	_ = db.QueryRow(ctx, `SELECT row_to_json(s) FROM security_securitysettings s WHERE id = 1`).Scan(&saved)
+	start := time.Now()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE action LIKE 'security.%' AND action <> 'security.key_rotated' AND created_at >= $1`, start)
+		_, _ = db.Exec(ctx, `DELETE FROM security_securitysettings`)
+		if saved != nil {
+			_, _ = db.Exec(ctx, `INSERT INTO security_securitysettings SELECT * FROM json_populate_record(NULL::security_securitysettings, $1)`, saved)
+		}
+	})
+	// the first read makes the row: syld's alone, then Django's, which the rest compares from
+	_, _ = db.Exec(ctx, `DELETE FROM security_securitysettings`)
+	if st, v, _ := c.get(c.syld, "/platform/security", superTok, nil); st != 200 || v.(map[string]any)["rotation_period"] != "monthly" ||
+		v.(map[string]any)["next_rotation_at"] == nil {
+		t.Errorf("syld's first read: %d %v", st, short(v))
+	}
+	_, _ = db.Exec(ctx, `DELETE FROM security_securitysettings`)
+	_, _, _ = c.get(c.django, "/platform/security", superTok, nil)
+	c.same("/platform/security", superTok, nil)
+	c.same("/platform/security", supportTok, nil) // not their section
+	c.same("/platform/security/customer-sign-in", superTok, nil)
+	c.same("/platform/security/payment-mode", superTok, nil)
+	c.same("/platform/security/payment-mode", supportTok, nil)
+	for _, b := range []any{map[string]any{}, map[string]any{"rotation_period": "hourly", "rotation_time": "25:00"},
+		map[string]any{"rotation_period": "weekly", "rotation_time": "4"}} {
+		c.sameSend("PUT", "/platform/security", superTok, nil, b)
+	}
+	for _, b := range []any{map[string]any{"rotation_period": "weekly", "rotation_time": "04:30:15"},
+		map[string]any{"rotation_period": "off", "rotation_time": "02:00"}, map[string]any{"rotation_period": "daily", "rotation_time": "23:59"}} {
+		ds, dv, _ := c.send(c.django, "PUT", "/platform/security", superTok, nil, b)
+		gs, gv, _ := c.send(c.syld, "PUT", "/platform/security", superTok, nil, b)
+		c.alike("PUT /platform/security", ds, gs, dv, gv)
+	}
+	c.sameSend("PUT", "/platform/security", supportTok, nil, map[string]any{"rotation_period": "daily", "rotation_time": "01:00"})
+	for _, b := range []any{map[string]any{}, map[string]any{"sms": true}, map[string]any{"sms": true}, map[string]any{"sms": false}} {
+		ds, dv, _ := c.send(c.django, "PUT", "/platform/security/customer-sign-in", superTok, nil, b)
+		gs, gv, _ := c.send(c.syld, "PUT", "/platform/security/customer-sign-in", superTok, nil, b)
+		c.alike("PUT customer-sign-in", ds, gs, dv, gv)
+	}
+	var mode string
+	_ = db.QueryRow(ctx, `SELECT mode_mpesa FROM security_securitysettings WHERE id = 1`).Scan(&mode)
+	other := map[string]string{"dev": "prod", "prod": "dev"}[mode]
+	for _, b := range []any{map[string]any{}, map[string]any{"gateway": "airtel", "mode": "test", "test_charge": 0},
+		map[string]any{"gateway": "mpesa", "mode": other}, map[string]any{"gateway": "mpesa", "mode": other, "confirm": "yes"},
+		map[string]any{"gateway": "kopokopo", "mode": "dev", "test_charge": 101}} {
+		c.sameSend("PUT", "/platform/security/payment-mode", superTok, nil, b)
+	}
+	for _, b := range []any{map[string]any{"gateway": "mpesa", "mode": mode, "test_charge": 5},
+		map[string]any{"gateway": "mpesa", "mode": other, "confirm": " " + strings.ToUpper(other) + " "},
+		map[string]any{"gateway": "mpesa", "mode": mode, "confirm": mode}} {
+		ds, dv, _ := c.send(c.django, "PUT", "/platform/security/payment-mode", superTok, nil, b)
+		gs, gv, _ := c.send(c.syld, "PUT", "/platform/security/payment-mode", superTok, nil, b)
+		c.alike("PUT payment-mode", ds, gs, dv, gv, "changed_at")
+	}
+	c.sameSend("PUT", "/platform/security/payment-mode", supportTok, nil, map[string]any{"gateway": "mpesa", "mode": mode})
+	c.sameSend("POST", "/platform/security/rotate/bad", superTok, nil, nil)
+	c.sameSend("POST", "/platform/security/rotate/00000000-0000-0000-0000-000000000000", superTok, nil, nil)
+	c.sameSend("POST", "/platform/security/rotate-now", supportTok, nil, nil)
+	c.same("/platform/security", superTok, nil)
 }

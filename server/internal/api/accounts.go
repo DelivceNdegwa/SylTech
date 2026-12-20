@@ -49,6 +49,7 @@ func (s *Server) routes() {
 	s.deviceRoutes()
 	s.analyticsRoutes()
 	s.teamRoutes()
+	s.securityRoutes()
 	s.routerRoutes()
 	s.availabilityRoutes()
 }
