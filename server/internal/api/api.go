@@ -174,6 +174,13 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 		writePlain(w, p)
 		return
 	}
+	if b, ok := body.(publicJSON); ok { // the same for everyone: browsers may keep it a minute
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.WriteHeader(status)
+		_, _ = w.Write(b)
+		return
+	}
 	if b, ok := body.(rawJSON); ok {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -195,8 +202,11 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 }
 
 // decode reads a JSON body (at most 64 KB) into v. Unknown fields are ignored, as before.
-func (r *Request) decode(v any) error {
-	body := http.MaxBytesReader(r.W, r.Body, 64<<10)
+func (r *Request) decode(v any) error { return r.decodeUpTo(v, 64<<10) }
+
+// decodeUpTo is decode with another size limit (a guide's text is far longer than any form).
+func (r *Request) decodeUpTo(v any, limit int64) error {
+	body := http.MaxBytesReader(r.W, r.Body, limit)
 	if err := json.NewDecoder(body).Decode(v); err != nil && !errors.Is(err, io.EOF) {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {

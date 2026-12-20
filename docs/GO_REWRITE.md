@@ -184,6 +184,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      till/paybill, receivables, a status by hand, staff-recorded payments and reversals, unmatched till money.
      A staff payment uses the same locked ledger code as an M-Pesa one; putting till money on an invoice (the
      entry, the new status, the payment marked matched) is now one transaction (Django's was two steps).
+   - **Site content moved** (`/site/*`, `/platform/content/*`): FAQs, guides, legal pages, the provider-search and
+     sign-up switches. The public answers are ready JSON in syld's memory (no Redis), dropped by a
+     `pg_notify('syld_forget', 'site')` sent in the saving transaction. Errors on a guide's or legal page's text
+     now come back under `body`, where the editor shows them (Django filed them under `non_field`).
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

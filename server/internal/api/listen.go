@@ -31,6 +31,8 @@ func Forget(what string) {
 	case what == "directory":
 		directory.del("d")
 		nearVersion.Add(1)
+	case what == "site": // Platform → Site content saved: FAQs, guides, legal pages
+		sitePages.clear()
 	case what == "mode":
 		payments.ForgetMode()
 		nearVersion.Add(1)
@@ -39,6 +41,7 @@ func Forget(what string) {
 
 func forgetAll() {
 	portalPages.clear()
+	sitePages.clear()
 	availVersion.Add(1)
 	directory.del("d")
 	nearVersion.Add(1)

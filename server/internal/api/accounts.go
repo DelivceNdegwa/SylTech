@@ -53,6 +53,7 @@ func (s *Server) routes() {
 	s.ispRoutes()
 	s.platformRoutes()
 	s.billingRoutes()
+	s.contentRoutes()
 	s.routerRoutes()
 	s.availabilityRoutes()
 }

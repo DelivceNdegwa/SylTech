@@ -293,6 +293,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareISP(t, c, s, db, isp, ownerTok, superTok)
 	comparePlatform(t, c, db, isp, superTok, supportTok)
 	compareBilling(t, c, db, isp, ownerTok, superTok, supportTok)
+	compareContent(t, c, db, superTok, supportTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -2010,5 +2011,185 @@ func compareBilling(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerTok, 
 		t.Errorf("roll: %d %v", st, v)
 	} else if m, _ := v.(map[string]any); m["opened"] == nil || m["closed"] == nil {
 		t.Errorf("roll: %v", v)
+	}
+}
+
+// Site content: the public pages, and the editor's FAQs, guides, provider-search switches and legal pages, each
+// write made from the same start on both sides. Every content table is put back as it was.
+func compareContent(t *testing.T, c *comparer, db *pgxpool.Pool, superTok, supportTok string) {
+	ctx := context.Background()
+	start := time.Now()
+	stamp := start.UnixNano()
+	var faqs, posts, dir, legal []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(f), '[]') FROM content_faq f`).Scan(&faqs)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(p), '[]') FROM content_post p`).Scan(&posts)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(d), '[]') FROM content_directory d`).Scan(&dir)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(l), '[]') FROM content_legalpage l`).Scan(&legal)
+	restoreLegal := func() {
+		_, _ = db.Exec(ctx, `UPDATE content_legalpage l SET title = x.title, body = x.body, is_published = x.is_published, version = x.version,
+			updated_by_id = x.updated_by_id FROM json_populate_recordset(NULL::content_legalpage, $1) x WHERE x.kind = l.kind`, legal)
+	}
+	restoreDir := func() {
+		_, _ = db.Exec(ctx, `DELETE FROM content_directory`)
+		_, _ = db.Exec(ctx, `INSERT INTO content_directory SELECT * FROM json_populate_recordset(NULL::content_directory, $1)`, dir)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM content_faq`)
+		_, _ = db.Exec(ctx, `INSERT INTO content_faq SELECT * FROM json_populate_recordset(NULL::content_faq, $1)`, faqs)
+		_, _ = db.Exec(ctx, `DELETE FROM content_post`)
+		_, _ = db.Exec(ctx, `INSERT INTO content_post SELECT * FROM json_populate_recordset(NULL::content_post, $1)`, posts)
+		restoreDir()
+		restoreLegal()
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE created_at >= $1 AND action LIKE 'content.%'`, start)
+	})
+	public := func() {
+		var slug string
+		_ = db.QueryRow(ctx, `SELECT slug FROM content_post WHERE is_published ORDER BY id LIMIT 1`).Scan(&slug)
+		for _, p := range []string{"/site/faqs", "/site/posts", "/site/posts/" + slug, "/site/posts/nope", "/site/signup", "/site/legal",
+			"/site/legal/privacy", "/site/legal/terms", "/site/legal/other"} {
+			c.same(p, "", nil)
+		}
+	}
+	public()
+	for _, p := range []string{"/platform/content/faqs", "/platform/content/posts", "/platform/content/directory", "/platform/content/legal",
+		"/platform/content/posts/999999", "/platform/content/posts/x"} {
+		c.same(p, superTok, nil)
+	}
+	c.same("/platform/content/faqs", supportTok, nil)
+
+	// FAQs: made on each side, changed, deleted
+	for _, b := range []any{map[string]any{}, map[string]any{"question": "Why", "answer": "x", "audience": "all", "position": -1},
+		map[string]any{"question": "Why so?", "answer": "Because", "position": 10001, "is_published": "maybe"}} {
+		c.sameSend("POST", "/platform/content/faqs", superTok, nil, b)
+	}
+	faq := map[string]any{"question": fmt.Sprintf("Compare question %d?", stamp), "answer": "An answer.", "audience": "both", "position": 7}
+	ds, dv, _ := c.send(c.django, "POST", "/platform/content/faqs", superTok, nil, faq)
+	gs, gv, _ := c.send(c.syld, "POST", "/platform/content/faqs", superTok, nil, faq)
+	dID, _ := dv.(map[string]any)["id"].(float64)
+	gID, _ := gv.(map[string]any)["id"].(float64)
+	c.alike("POST /platform/content/faqs", ds, gs, dv, gv, "id", "updated_at")
+	change := map[string]any{"question": "Changed question?", "answer": "Changed."} // a PUT: what isn't sent goes back to its default
+	ds, dv, _ = c.send(c.django, "PUT", fmt.Sprintf("/platform/content/faqs/%d", int64(dID)), superTok, nil, change)
+	gs, gv, _ = c.send(c.syld, "PUT", fmt.Sprintf("/platform/content/faqs/%d", int64(gID)), superTok, nil, change)
+	c.alike("PUT /platform/content/faqs", ds, gs, dv, gv, "id", "updated_at")
+	c.sameSend("PUT", "/platform/content/faqs/999999", superTok, nil, change)
+	c.sameSend("PUT", "/platform/content/faqs/x", superTok, nil, change)
+	ds, _, _ = c.send(c.django, "DELETE", fmt.Sprintf("/platform/content/faqs/%d", int64(dID)), superTok, nil, nil)
+	gs, _, _ = c.send(c.syld, "DELETE", fmt.Sprintf("/platform/content/faqs/%d", int64(gID)), superTok, nil, nil)
+	if ds != 204 || gs != 204 {
+		t.Errorf("DELETE faq: django %d, go %d", ds, gs)
+	}
+	c.sameSend("DELETE", "/platform/content/faqs/999999", superTok, nil, nil)
+
+	bodyField := func(v any) any { // Django files the body's error under non_field (so the editor never showed it)
+		m, _ := v.(map[string]any)
+		e, _ := m["error"].(map[string]any)
+		d, _ := e["details"].(map[string]any)
+		if f, ok := d["fields"].(map[string]any); ok && f["non_field"] != nil {
+			f["body"] = f["non_field"]
+			delete(f, "non_field")
+		}
+		return v
+	}
+	sameBody := func(method, path string, b any) {
+		ds, dv, _ := c.send(c.django, method, path, superTok, nil, b)
+		gs, gv, _ := c.send(c.syld, method, path, superTok, nil, b)
+		c.alike(method+" "+path, ds, gs, bodyField(dv), gv)
+	}
+	// guides
+	words := strings.Repeat("word ", 450)
+	for _, b := range []any{map[string]any{}, map[string]any{"title": "Hi", "slug": "Bad Slug", "summary": "short", "body": "tiny", "category": "misc",
+		"tags": strings.Repeat("t", 201)}, map[string]any{"title": "A good title", "summary": "A long enough summary", "body": "Long enough body",
+		"is_published": 3}} {
+		sameBody("POST", "/platform/content/posts", b)
+	}
+	guide := map[string]any{"title": fmt.Sprintf("Café Wi-Fi guide ✓ %d", stamp), "summary": "How to set up the café's hotspot.",
+		"body": words, "category": "howto", "tags": " hotspot, ,café ", "is_published": true}
+	ds, dv, _ = c.send(c.django, "POST", "/platform/content/posts", superTok, nil, guide)
+	dID, _ = dv.(map[string]any)["id"].(float64)
+	_, _ = db.Exec(ctx, `DELETE FROM content_post WHERE id = $1`, int64(dID))
+	gs, gv, _ = c.send(c.syld, "POST", "/platform/content/posts", superTok, nil, guide)
+	gID, _ = gv.(map[string]any)["id"].(float64)
+	c.alike("POST /platform/content/posts", ds, gs, dv, gv, "id", "updated_at", "published_at")
+	c.sameSend("POST", "/platform/content/posts", superTok, nil, guide) // the same address twice: 409
+	c.same(fmt.Sprintf("/platform/content/posts/%d", int64(gID)), superTok, nil)
+	draft := map[string]any{"title": "Back to a draft", "slug": fmt.Sprintf("draft-%d", stamp), "summary": "Not ready to show yet.",
+		"body": "Short body text here.", "is_published": false}
+	ds, dv, _ = c.send(c.django, "PUT", fmt.Sprintf("/platform/content/posts/%d", int64(gID)), superTok, nil, draft)
+	gs, gv, _ = c.send(c.syld, "PUT", fmt.Sprintf("/platform/content/posts/%d", int64(gID)), superTok, nil, draft)
+	c.alike("PUT /platform/content/posts", ds, gs, dv, gv, "updated_at")
+	c.sameSend("PUT", "/platform/content/posts/999999", superTok, nil, draft)
+	sameBody("PUT", "/platform/content/posts/999999", map[string]any{})
+	gs, _, _ = c.send(c.syld, "DELETE", fmt.Sprintf("/platform/content/posts/%d", int64(gID)), superTok, nil, nil)
+	ds, _, _ = c.send(c.django, "DELETE", fmt.Sprintf("/platform/content/posts/%d", int64(gID)), superTok, nil, nil) // gone: still 204
+	if ds != 204 || gs != 204 {
+		t.Errorf("DELETE post: django %d, go %d", ds, gs)
+	}
+
+	// provider search, sign-up and the trial
+	for _, b := range []any{map[string]any{}, map[string]any{"trial_minutes": -1}, map[string]any{"open_signup": "maybe"},
+		map[string]any{"trial_minutes": 525601}, map[string]any{"trial_minutes": 7200, "open_signup": nil}, map[string]any{"trial_minutes": 60}} {
+		restoreDir()
+		ds, dv, _ := c.send(c.django, "PUT", "/platform/content/directory", superTok, nil, b)
+		restoreDir()
+		gs, gv, _ := c.send(c.syld, "PUT", "/platform/content/directory", superTok, nil, b)
+		c.alike(fmt.Sprintf("PUT /platform/content/directory %v", b), ds, gs, dv, gv)
+	}
+	// who is listed: local Django fails telling syld to drop its map answers (a 500), so syld's alone
+	for _, x := range []struct {
+		body any
+		want map[string]any
+	}{{map[string]any{"show_unhealthy": true, "open_signup": nil}, map[string]any{"show_unhealthy": true, "open_signup": true}},
+		{map[string]any{"list_without_payments": "yes", "trial_minutes": 60}, map[string]any{"list_without_payments": true, "trial_minutes": float64(60)}},
+		{map[string]any{"open_signup": false}, map[string]any{"open_signup": false, "show_unhealthy": false}}} {
+		restoreDir()
+		gs, gv, _ := c.send(c.syld, "PUT", "/platform/content/directory", superTok, nil, x.body)
+		m, _ := gv.(map[string]any)
+		for k, v := range x.want {
+			if gs != 200 || m[k] != v {
+				t.Errorf("PUT /platform/content/directory %v: %d %v", x.body, gs, gv)
+				break
+			}
+		}
+	}
+	c.same("/site/signup", "", nil)
+	restoreDir()
+	_, _ = db.Exec(ctx, `DELETE FROM content_directory`) // the row is made on first use
+	ds, dv, _ = c.get(c.django, "/platform/content/directory", superTok, nil)
+	_, _ = db.Exec(ctx, `DELETE FROM content_directory`)
+	gs, gv, _ = c.get(c.syld, "/platform/content/directory", superTok, nil)
+	c.alike("GET /platform/content/directory (made)", ds, gs, dv, gv)
+	restoreDir()
+
+	// legal pages
+	for _, b := range []any{map[string]any{}, map[string]any{"title": "P", "body": strings.Repeat("b", 60001), "is_published": "yes"},
+		map[string]any{"title": "Privacy", "body": "Text [DRAFT: fill in]", "is_published": true},
+		map[string]any{"title": "Privacy notice", "body": "Our real wording.", "is_published": true},
+		map[string]any{"title": "Privacy (draft)", "body": "Work in progress", "is_published": false}} {
+		restoreLegal()
+		ds, dv, _ := c.send(c.django, "PUT", "/platform/content/legal/privacy", superTok, nil, b)
+		restoreLegal()
+		gs, gv, _ := c.send(c.syld, "PUT", "/platform/content/legal/privacy", superTok, nil, b)
+		c.alike(fmt.Sprintf("PUT /platform/content/legal %v", b), ds, gs, bodyField(dv), gv, "updated_at")
+	}
+	c.sameSend("PUT", "/platform/content/legal/nope", superTok, nil, map[string]any{"title": "Nope", "body": "", "is_published": false})
+	// published twice: the second (same text) changes nothing
+	restoreLegal()
+	pub := map[string]any{"title": "Terms of use", "body": "The terms.", "is_published": true}
+	c.send(c.django, "PUT", "/platform/content/legal/terms", superTok, nil, pub)
+	ds, dv, _ = c.send(c.django, "PUT", "/platform/content/legal/terms", superTok, nil, pub)
+	restoreLegal()
+	c.send(c.syld, "PUT", "/platform/content/legal/terms", superTok, nil, pub)
+	gs, gv, _ = c.send(c.syld, "PUT", "/platform/content/legal/terms", superTok, nil, pub)
+	c.alike("PUT /platform/content/legal twice", ds, gs, dv, gv, "updated_at")
+
+	// the public pages after the edits: Django's copies were dropped by its last save; syld's by the notice
+	c.send(c.django, "PUT", "/platform/content/legal/terms", superTok, nil, pub)
+	Forget("site")
+	for _, p := range []string{"/site/legal", "/site/legal/terms", "/site/faqs", "/site/posts"} {
+		ds, dv, _ := c.get(c.django, p, "", nil)
+		gs, gv, _ := c.get(c.syld, p, "", nil)
+		c.alike("GET "+p+" (after edits)", ds, gs, dv, gv, "updated_at")
 	}
 }
