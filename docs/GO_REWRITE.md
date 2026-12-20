@@ -188,6 +188,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      sign-up switches. The public answers are ready JSON in syld's memory (no Redis), dropped by a
      `pg_notify('syld_forget', 'site')` sent in the saving transaction. Errors on a guide's or legal page's text
      now come back under `body`, where the editor shows them (Django filed them under `non_field`).
+   - **SMS settings moved** (`/isp/sms/*`, `/platform/sms/*`): provider choice and credentials (encrypted with the
+     ISP's own key), the test message, wording, the sent log, usage, broadcasts; provider templates, curl import,
+     tests and verification, the fee per unit. On the test server (`SYLD_OUTBOX=hold`) a provider test shows
+     the request it would send and sends nothing. Saving settings and its audit record commit together.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

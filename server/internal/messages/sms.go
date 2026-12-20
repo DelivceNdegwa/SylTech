@@ -279,20 +279,26 @@ type Result struct {
 
 // Send sends the request and reads the answer by the template's rules.
 func (p Provider) Send(ctx context.Context, req *http.Request) (Result, error) {
+	r, _, err := p.sendRaw(ctx, req)
+	return r, err
+}
+
+// sendRaw is Send that also returns the provider's answer as text (shown on the test screen).
+func (p Provider) sendRaw(ctx context.Context, req *http.Request) (Result, string, error) {
 	if h := strings.ToLower(req.URL.Hostname()); h == "localhost" || strings.HasSuffix(h, ".local") ||
 		strings.HasSuffix(h, ".internal") || strings.HasSuffix(h, ".localhost") {
-		return Result{}, &sendError{msg: "That address isn't on the public internet."}
+		return Result{}, "", &sendError{msg: "That address isn't on the public internet."}
 	}
 	res, err := Client.Do(req.WithContext(ctx))
 	if err != nil {
 		if errors.Is(err, errNotPublic) {
-			return Result{}, &sendError{msg: "That address isn't on the public internet."}
+			return Result{}, "", &sendError{msg: "That address isn't on the public internet."}
 		}
 		var ne net.Error
 		if errors.As(err, &ne) && ne.Timeout() {
-			return Result{}, &sendError{msg: "The provider didn't answer in time.", retryable: true}
+			return Result{}, "", &sendError{msg: "The provider didn't answer in time.", retryable: true}
 		}
-		return Result{}, &sendError{msg: "Couldn't reach the provider.", retryable: true}
+		return Result{}, "", &sendError{msg: "Couldn't reach the provider.", retryable: true}
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxResponse))
@@ -329,5 +335,5 @@ func (p Provider) Send(ctx context.Context, req *http.Request) (Result, error) {
 			r.Error = cut(fmt.Sprintf("The provider answered %d: %s", res.StatusCode, cut(string(raw), 140)), 255)
 		}
 	}
-	return r, nil
+	return r, strings.ToValidUTF8(string(raw), "�"), nil
 }

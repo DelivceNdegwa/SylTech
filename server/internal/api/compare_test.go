@@ -294,6 +294,7 @@ func TestSameAsDjango(t *testing.T) {
 	comparePlatform(t, c, db, isp, superTok, supportTok)
 	compareBilling(t, c, db, isp, ownerTok, superTok, supportTok)
 	compareContent(t, c, db, superTok, supportTok)
+	compareSMS(t, c, db, isp, ownerTok, superTok, supportTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1802,6 +1803,19 @@ func comparePlatform(t *testing.T, c *comparer, db *pgxpool.Pool, isp, superTok,
 	c.sameSend("POST", "/auth/register-isp", "", nil, up) // email taken
 }
 
+// bodyAsField: Django files the error on a field named "body" under non_field (its error handler drops "body"
+// from every location), so the screens never showed it there; syld names the field.
+func bodyAsField(v any) any {
+	m, _ := v.(map[string]any)
+	e, _ := m["error"].(map[string]any)
+	d, _ := e["details"].(map[string]any)
+	if f, ok := d["fields"].(map[string]any); ok && f["non_field"] != nil {
+		f["body"] = f["non_field"]
+		delete(f, "non_field")
+	}
+	return v
+}
+
 // nums: amounts compared as numbers. Django writes a Decimal it computed as it came out ("0", "75.5"); syld
 // always writes two places ("0.00"), as stored. The pages read both alike.
 func nums(v any) any {
@@ -1815,7 +1829,7 @@ func nums(v any) any {
 			x[i] = nums(x[i])
 		}
 	case string:
-		if f, err := strconv.ParseFloat(x, 64); err == nil && strings.Trim(x, "0123456789.-") == "" && strings.Contains(x, ".") || x == "0" {
+		if f, err := strconv.ParseFloat(x, 64); err == nil && strings.Trim(x, "0123456789.-") == "" {
 			return strconv.FormatFloat(f, 'f', 2, 64)
 		}
 	}
@@ -2082,16 +2096,7 @@ func compareContent(t *testing.T, c *comparer, db *pgxpool.Pool, superTok, suppo
 	}
 	c.sameSend("DELETE", "/platform/content/faqs/999999", superTok, nil, nil)
 
-	bodyField := func(v any) any { // Django files the body's error under non_field (so the editor never showed it)
-		m, _ := v.(map[string]any)
-		e, _ := m["error"].(map[string]any)
-		d, _ := e["details"].(map[string]any)
-		if f, ok := d["fields"].(map[string]any); ok && f["non_field"] != nil {
-			f["body"] = f["non_field"]
-			delete(f, "non_field")
-		}
-		return v
-	}
+	bodyField := bodyAsField
 	sameBody := func(method, path string, b any) {
 		ds, dv, _ := c.send(c.django, method, path, superTok, nil, b)
 		gs, gv, _ := c.send(c.syld, method, path, superTok, nil, b)
@@ -2192,4 +2197,270 @@ func compareContent(t *testing.T, c *comparer, db *pgxpool.Pool, superTok, suppo
 		gs, gv, _ := c.get(c.syld, p, "", nil)
 		c.alike("GET "+p+" (after edits)", ds, gs, dv, gv, "updated_at")
 	}
+}
+
+// SMS: the ISP's settings, test, wording, sent log, usage and broadcasts; Platform → SMS provider templates,
+// curl import, verification and the fee. Sends only through the development "test phone" provider.
+func compareSMS(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerTok, superTok, supportTok string) {
+	ctx := context.Background()
+	start := time.Now()
+	stamp := start.UnixNano()
+	var providers, config, templates, pricing, addons []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(p), '[]') FROM sms_provider p`).Scan(&providers)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(s), '[]') FROM sms_ispsms s WHERE isp_id = $1`, isp).Scan(&config)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(x), '[]') FROM sms_template x WHERE isp_id = $1`, isp).Scan(&templates)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(x), '[]') FROM sms_pricing x`).Scan(&pricing)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(addons, '{}') FROM tenancy_isp WHERE id = $1`, isp).Scan(&addons)
+	restoreConfig := func() {
+		_, _ = db.Exec(ctx, `DELETE FROM sms_ispsms WHERE isp_id = $1`, isp)
+		_, _ = db.Exec(ctx, `INSERT INTO sms_ispsms SELECT * FROM json_populate_recordset(NULL::sms_ispsms, $1)`, config)
+	}
+	restoreProviders := func() {
+		_, _ = db.Exec(ctx, `UPDATE sms_provider p SET name = x.name, url = x.url, params = x.params, headers = x.headers, status = x.status,
+			version = x.version, verified_at = x.verified_at, verified_by_id = x.verified_by_id, last_test_at = x.last_test_at,
+			last_test_ok = x.last_test_ok, last_test_message = x.last_test_message, last_test_version = x.last_test_version
+			FROM json_populate_recordset(NULL::sms_provider, $1) x WHERE x.id = p.id`, providers)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM sms_message WHERE isp_id = $1 AND created_at >= $2`, isp, start)
+		_, _ = db.Exec(ctx, `DELETE FROM sms_broadcast WHERE isp_id = $1 AND created_at >= $2`, isp, start)
+		restoreConfig()
+		_, _ = db.Exec(ctx, `DELETE FROM sms_template WHERE isp_id = $1`, isp)
+		_, _ = db.Exec(ctx, `INSERT INTO sms_template SELECT * FROM json_populate_recordset(NULL::sms_template, $1)`, templates)
+		_, _ = db.Exec(ctx, `DELETE FROM sms_provider WHERE created_at >= $1`, start)
+		restoreProviders()
+		_, _ = db.Exec(ctx, `DELETE FROM sms_pricing`)
+		_, _ = db.Exec(ctx, `INSERT INTO sms_pricing SELECT * FROM json_populate_recordset(NULL::sms_pricing, $1)`, pricing)
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = $2 WHERE id = $1`, isp, addons)
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE created_at >= $1 AND action LIKE 'sms.%'`, start)
+	})
+	var demo string
+	_ = db.QueryRow(ctx, `SELECT id::text FROM sms_provider WHERE name = 'Test phone (development)'`).Scan(&demo)
+	var lastMsg int64
+	_ = db.QueryRow(ctx, `SELECT COALESCE(max(id), 0) FROM sms_message WHERE isp_id = $1`, isp).Scan(&lastMsg)
+	for _, p := range []string{"/isp/sms/providers", "/isp/sms/config", "/isp/sms/templates", "/isp/sms/messages", "/isp/sms/messages?limit=5",
+		fmt.Sprintf("/isp/sms/messages?before=%d&limit=3", lastMsg), "/isp/sms/messages?purpose=action&status=sent",
+		"/isp/sms/messages?purpose=nope&status=nope", "/isp/sms/messages?page=2&limit=10", "/isp/sms/messages?limit=0",
+		"/isp/sms/messages?before=x", "/isp/sms/messages?page=10001", "/isp/sms/usage", "/isp/sms/broadcasts", "/isp/sms/broadcasts?limit=2",
+		"/isp/sms/broadcasts?limit=51"} {
+		ds, dv, _ := c.get(c.django, p, ownerTok, nil)
+		gs, gv, _ := c.get(c.syld, p, ownerTok, nil)
+		c.alike("GET "+p, ds, gs, nums(dv), nums(gv))
+	}
+	c.same("/isp/sms/config", superTok, nil)
+
+	// settings, each side from the same start
+	each := func(path string, b any, keys ...string) {
+		restoreConfig()
+		ds, dv, _ := c.send(c.django, "PUT", path, ownerTok, nil, b)
+		restoreConfig()
+		gs, gv, _ := c.send(c.syld, "PUT", path, ownerTok, nil, b)
+		c.alike(fmt.Sprintf("PUT %s %v", path, b), ds, gs, dv, gv, keys...)
+	}
+	for _, b := range []any{map[string]any{"provider_id": "bad", "secrets": map[string]any{"a": 1}, "sender_id": strings.Repeat("s", 41)},
+		map[string]any{"provider_id": "00000000-0000-0000-0000-000000000000"}, map[string]any{"alert_phone": "123"},
+		map[string]any{"provider_id": demo, "secrets": map[string]any{"api_key": strings.Repeat("k", 501)}},
+		map[string]any{"provider_id": demo, "secrets": map[string]any{"api_key": " abc ", "junk": "x", "blank": " "}, "sender_id": " SYLTECH ",
+			"alert_phone": "0712 345 678", "system_alerts": false},
+		map[string]any{"enabled": false}} {
+		each("/isp/sms/config", b)
+	}
+	// a test: not ready, then through the test phone (the provider's message ids differ: SIM-<id>)
+	restoreConfig()
+	_, _ = db.Exec(ctx, `DELETE FROM sms_ispsms WHERE isp_id = $1`, isp)
+	c.sameSend("POST", "/isp/sms/config/test", ownerTok, nil, map[string]any{"to": "0712345678"})
+	c.sameSend("POST", "/isp/sms/config/test", ownerTok, nil, map[string]any{})
+	setUp := map[string]any{"provider_id": demo, "secrets": map[string]any{"api_key": "abc"}, "sender_id": "SYLTECH"}
+	for _, base := range []string{c.django, c.syld} {
+		c.send(base, "PUT", "/isp/sms/config", ownerTok, nil, setUp)
+	}
+	ds, dv, _ := c.send(c.django, "POST", "/isp/sms/config/test", ownerTok, nil, map[string]any{"to": "0712345678", "message": "Hello"})
+	gs, gv, _ := c.send(c.syld, "POST", "/isp/sms/config/test", ownerTok, nil, map[string]any{"to": "0712345678", "message": "Hello"})
+	c.alike("POST /isp/sms/config/test", ds, gs, dv, gv, "message")
+	c.sameSend("POST", "/isp/sms/config/test", ownerTok, nil, map[string]any{"to": "12"})
+	ds, dv, _ = c.get(c.django, "/isp/sms/config", ownerTok, nil)
+	gs, gv, _ = c.get(c.syld, "/isp/sms/config", ownerTok, nil)
+	c.alike("GET /isp/sms/config (set up)", ds, gs, dv, gv)
+
+	// wording
+	sameBody := func(method, path string, b any) {
+		ds, dv, _ := c.send(c.django, method, path, ownerTok, nil, b)
+		gs, gv, _ := c.send(c.syld, method, path, ownerTok, nil, b)
+		c.alike(fmt.Sprintf("%s %s %v", method, path, b), ds, gs, bodyAsField(dv), gv)
+	}
+	for _, b := range []any{map[string]any{}, map[string]any{"body": "Hi {{name}} {{bogus}}"}, map[string]any{"body": "   "},
+		map[string]any{"body": strings.Repeat("x", 641)}, map[string]any{"body": "Thanks {{name}}, KES {{amount}} received.", "enabled": false}} {
+		sameBody("PUT", "/isp/sms/templates/action/payment_received", b)
+	}
+	c.sameSend("PUT", "/isp/sms/templates/action/nope", ownerTok, nil, map[string]any{"body": "Hello"})
+	c.same("/isp/sms/templates", ownerTok, nil)
+	for _, b := range []any{map[string]any{}, map[string]any{"name": "x", "body": "Hi"}, map[string]any{"name": "Promo", "body": "{{nope}}"}} {
+		sameBody("POST", "/isp/sms/templates/custom", b)
+	}
+	custom := map[string]any{"name": " Weekend promo ", "body": "Hi {{name}}, double speed this weekend! {{isp}}"}
+	ds, dv, _ = c.send(c.django, "POST", "/isp/sms/templates/custom", ownerTok, nil, custom)
+	gs, gv, _ = c.send(c.syld, "POST", "/isp/sms/templates/custom", ownerTok, nil, custom)
+	dID, _ := dv.(map[string]any)["id"].(float64)
+	gID, _ := gv.(map[string]any)["id"].(float64)
+	c.alike("POST /isp/sms/templates/custom", ds, gs, dv, gv, "id")
+	edit := map[string]any{"name": "Promo", "body": "Changed {{package}}"}
+	ds, dv, _ = c.send(c.django, "PUT", fmt.Sprintf("/isp/sms/templates/custom/%d", int64(dID)), ownerTok, nil, edit)
+	gs, gv, _ = c.send(c.syld, "PUT", fmt.Sprintf("/isp/sms/templates/custom/%d", int64(gID)), ownerTok, nil, edit)
+	c.alike("PUT /isp/sms/templates/custom", ds, gs, dv, gv, "id")
+	ds, _, _ = c.send(c.django, "PUT", "/isp/sms/templates/custom/999999", ownerTok, nil, edit)
+	gs, _, _ = c.send(c.syld, "PUT", "/isp/sms/templates/custom/999999", ownerTok, nil, edit)
+	if ds != gs {
+		t.Errorf("PUT a missing custom message: django %d, go %d", ds, gs)
+	}
+	c.same("/isp/sms/templates", ownerTok, nil)
+	c.sameSend("DELETE", fmt.Sprintf("/isp/sms/templates/custom/%d", int64(gID)), ownerTok, nil, nil)
+	c.sameSend("DELETE", fmt.Sprintf("/isp/sms/templates/custom/%d", int64(dID)), ownerTok, nil, nil)
+
+	// broadcasts
+	for _, b := range []any{map[string]any{}, map[string]any{"audience": "all"}, map[string]any{"audience": map[string]any{"kind": "dsl", "router_id": "x"}},
+		map[string]any{"audience": map[string]any{}, "body": "Hi {{name}}, {{package}} ends {{expires}}. Login {{login}}. {{isp}} {{isp_phone}}"},
+		map[string]any{"audience": map[string]any{"kind": "pppoe", "state": "all"}, "body": "Hello"},
+		map[string]any{"audience": map[string]any{"kind": "hotspot", "state": "expired"}, "body": "Come back"},
+		map[string]any{"audience": map[string]any{"state": "expiring", "package_id": "00000000-0000-0000-0000-000000000000"}, "body": "x"}} {
+		c.sameSend("POST", "/isp/sms/broadcasts/preview", ownerTok, nil, b)
+	}
+	send := map[string]any{"audience": map[string]any{"kind": "all", "state": "all"}, "body": "Hi {{name}}, a note from {{isp}}.", "label": "everyone"}
+	_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = COALESCE(addons, '{}') || '{"sms": false}' WHERE id = $1`, isp)
+	c.sameSend("POST", "/isp/sms/broadcasts", ownerTok, nil, send)
+	_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = COALESCE(addons, '{}') || '{"sms": true}' WHERE id = $1`, isp)
+	for _, b := range []any{map[string]any{"audience": map[string]any{}}, map[string]any{"audience": map[string]any{}, "body": "{{nope}}"},
+		map[string]any{"audience": map[string]any{"package_id": "00000000-0000-0000-0000-000000000000"}, "body": "Hello"}} {
+		sameBody("POST", "/isp/sms/broadcasts", b)
+	}
+	ds, dv, _ = c.send(c.django, "POST", "/isp/sms/broadcasts", ownerTok, nil, send)
+	gs, gv, _ = c.send(c.syld, "POST", "/isp/sms/broadcasts", ownerTok, nil, send)
+	c.alike("POST /isp/sms/broadcasts", ds, gs, dv, gv, "id", "created_at")
+	ds, dv, _ = c.get(c.django, "/isp/sms/broadcasts?limit=1", ownerTok, nil)
+	gs, gv, _ = c.get(c.syld, "/isp/sms/broadcasts?limit=1", ownerTok, nil)
+	c.alike("GET /isp/sms/broadcasts (sent)", ds, gs, dv, gv)
+	var saved []string
+	rows, _ := db.Query(ctx, `SELECT audience::text || audience_label || total::text || COALESCE(created_by_id::text, '') FROM sms_broadcast
+		WHERE isp_id = $1 AND created_at >= $2 ORDER BY id`, isp, start)
+	saved, _ = pgx.CollectRows(rows, pgx.RowTo[string])
+	if len(saved) != 2 || saved[0] != saved[1] {
+		t.Errorf("broadcasts saved: %v", saved)
+	}
+	_, _ = db.Exec(ctx, `DELETE FROM sms_broadcast WHERE isp_id = $1 AND created_at >= $2`, isp, start) // nothing is sent from here
+
+	// Platform: provider templates
+	for _, p := range []string{"/platform/sms/providers", "/platform/sms/providers/" + demo, "/platform/sms/providers/bad", "/platform/sms/pricing"} {
+		c.same(p, superTok, nil)
+	}
+	c.same("/platform/sms/providers", supportTok, nil)
+	ds, _, _ = c.get(c.django, "/platform/sms/providers/00000000-0000-0000-0000-000000000000", superTok, nil)
+	gs, _, _ = c.get(c.syld, "/platform/sms/providers/00000000-0000-0000-0000-000000000000", superTok, nil)
+	if ds != gs {
+		t.Errorf("a missing provider: django %d, go %d", ds, gs)
+	}
+	good := func(name string) map[string]any {
+		return map[string]any{"name": name, "website": "https://sms.example.com", "url": "https://api.example.com/v1/send",
+			"headers": map[string]any{"apiKey": "{{secret.api_key}}"}, "params": map[string]any{"to": "{{to}}", "message": "{{message}}",
+				"from": "{{sender}}", "flash": false, "nested": map[string]any{"x": "Hi {{sender}}"}},
+			"secret_fields": []any{map[string]any{"key": " api_key ", "label": " API key ", "secret": true}}, "phone_format": "+254",
+			"success_path": "data.0.status", "success_values": []any{"Success", "200"}, "message_id_path": "data.0.id", "notes": " Notes "}
+	}
+	with := func(k string, v any) map[string]any { b := good("Cmp bad"); b[k] = v; return b }
+	for _, b := range []any{map[string]any{}, map[string]any{"name": "x", "url": strings.Repeat("u", 301), "method": "PUT", "body_format": "xml",
+		"headers": map[string]any{"a": 1}, "params": []any{}, "secret_fields": []any{1, 2, 3, 4, 5, 6, 7, 8, 9}, "phone_format": "7",
+		"success_values": []any{1}}, good(" africa's talking "), with("url", "http://api.example.com"), with("url", "https://api.example.com/{{to}}"),
+		with("url", "https://localhost/send"), with("url", "https://10.0.0.1/send"), with("method", "GET"),
+		with("secret_fields", []any{map[string]any{"key": "Bad Key", "label": "x"}}),
+		with("secret_fields", []any{map[string]any{"key": "a", "label": "A"}, map[string]any{"key": "a", "label": "B"}}),
+		with("headers", map[string]any{"bad header": "x"}), with("params", map[string]any{}),
+		with("params", map[string]any{"to": "{{to}}", "message": "{{message}}", "x": "{{secret.nope}}"}),
+		with("params", map[string]any{"to": "{{to}}"}), with("success_values", []any{})} {
+		c.sameSend("POST", "/platform/sms/providers", superTok, nil, b)
+	}
+	name := fmt.Sprintf("Cmp SMS %d", stamp)
+	ds, dv, _ = c.send(c.django, "POST", "/platform/sms/providers", superTok, nil, good(name))
+	dp, _ := dv.(map[string]any)["id"].(string)
+	_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE target_id = $1`, dp)
+	_, _ = db.Exec(ctx, `DELETE FROM sms_provider WHERE id = $1`, dp)
+	gs, gv, _ = c.send(c.syld, "POST", "/platform/sms/providers", superTok, nil, good(name))
+	gp, _ := gv.(map[string]any)["id"].(string)
+	c.alike("POST /platform/sms/providers", ds, gs, dv, gv, "id", "version") // Django's first save counted as a change: version 2
+	var row []byte
+	_ = db.QueryRow(ctx, `SELECT row_to_json(p) FROM sms_provider p WHERE id = $1`, gp).Scan(&row)
+	reset := func() {
+		_, _ = db.Exec(ctx, `UPDATE sms_provider p SET name = x.name, url = x.url, params = x.params, status = x.status, version = x.version,
+			verified_at = x.verified_at, verified_by_id = x.verified_by_id, last_test_at = x.last_test_at, last_test_ok = x.last_test_ok,
+			last_test_message = x.last_test_message, last_test_version = x.last_test_version
+			FROM json_populate_record(NULL::sms_provider, $1) x WHERE p.id = x.id`, row)
+	}
+	both := func(method, path string, b any, keys ...string) {
+		reset()
+		ds, dv, _ := c.send(c.django, method, path, superTok, nil, b)
+		reset()
+		gs, gv, _ := c.send(c.syld, method, path, superTok, nil, b)
+		c.alike(fmt.Sprintf("%s %s %v", method, path, b), ds, gs, dv, gv, keys...)
+	}
+	changed := good(name)
+	changed["url"] = "https://api.example.com/v2/send"
+	notes := good(name)
+	notes["notes"] = "Only the notes changed"
+	both("PUT", "/platform/sms/providers/"+gp, changed, "last_test_at", "verified_at")
+	both("PUT", "/platform/sms/providers/"+gp, notes)
+	both("PUT", "/platform/sms/providers/"+gp, with("url", "http://x"))
+	both("POST", "/platform/sms/providers/"+gp+"/status", map[string]any{"status": "verified"})
+	both("POST", "/platform/sms/providers/"+gp+"/status", map[string]any{"status": "gone"})
+	both("POST", "/platform/sms/providers/"+gp+"/status", map[string]any{"status": "disabled"})
+	// verified after a good test of this version; then a change sends it back to draft
+	_, _ = db.Exec(ctx, `UPDATE sms_provider SET last_test_ok = true, last_test_version = version WHERE id = $1`, gp)
+	_ = db.QueryRow(ctx, `SELECT row_to_json(p) FROM sms_provider p WHERE id = $1`, gp).Scan(&row)
+	both("POST", "/platform/sms/providers/"+gp+"/status", map[string]any{"status": "verified"}, "verified_at")
+	_, _ = db.Exec(ctx, `UPDATE sms_provider SET status = 'verified', verified_at = now() WHERE id = $1`, gp)
+	_ = db.QueryRow(ctx, `SELECT row_to_json(p) FROM sms_provider p WHERE id = $1`, gp).Scan(&row)
+	both("PUT", "/platform/sms/providers/"+gp, changed)
+	reset()
+	for _, b := range []any{map[string]any{}, map[string]any{"to": "12"}, map[string]any{"to": "0712345678", "secrets": map[string]any{"k": 2}}} {
+		c.sameSend("POST", "/platform/sms/providers/"+gp+"/test", superTok, nil, b)
+	}
+	ds, _, _ = c.send(c.django, "POST", "/platform/sms/providers/00000000-0000-0000-0000-000000000000/test", superTok, nil, map[string]any{"to": "0712345678"})
+	gs, _, _ = c.send(c.syld, "POST", "/platform/sms/providers/00000000-0000-0000-0000-000000000000/test", superTok, nil, map[string]any{"to": "0712345678"})
+	if ds != gs {
+		t.Errorf("testing a missing provider: django %d, go %d", ds, gs)
+	}
+	restoreProviders()
+	ds, dv, _ = c.send(c.django, "POST", "/platform/sms/providers/"+demo+"/test", superTok, nil, map[string]any{"to": "0712345678"})
+	restoreProviders()
+	gs, gv, _ = c.send(c.syld, "POST", "/platform/sms/providers/"+demo+"/test", superTok, nil, map[string]any{"to": "0712345678"})
+	c.alike("POST /platform/sms/providers/<test phone>/test", ds, gs, dv, gv)
+	restoreProviders()
+	c.sameSend("DELETE", "/platform/sms/providers/"+demo, superTok, nil, nil) // in use by the ISP set up above
+	c.sameSend("DELETE", "/platform/sms/providers/bad", superTok, nil, nil)
+	gs, gv, _ = c.send(c.syld, "DELETE", "/platform/sms/providers/"+gp, superTok, nil, nil)
+	if gs != 200 {
+		t.Errorf("DELETE provider: %d %v", gs, gv)
+	}
+
+	// curl import
+	for _, cmd := range []string{"", "wget x", "curl 'unclosed", "curl -X POST https://api.example.com/send?user=me&key= -H 'apiKey: abc' -H 'Content-Type: application/json' -d '{\"to\": \"254700000000\", \"message\": \"Hi\"}'",
+		"curl --get https://api.example.com/sms -d to=254700000000 -d message=Hi%20there -u me:pw",
+		"curl -d 'a=1&b=' -H \"Accept: */*\" --url https://api.example.com/x",
+		"curl https://api.example.com/q?x=1#frag",
+		"curl -X post https://a.example.com \\\n  --json '{\"a\": [1, 2]}'", "curl -H 'X: 1' -d '{bad' https://a.example.com",
+		"curl -o out.txt"} {
+		c.sameSend("POST", "/platform/sms/parse-curl", superTok, nil, map[string]any{"command": cmd})
+	}
+	c.sameSend("POST", "/platform/sms/parse-curl", superTok, nil, map[string]any{})
+
+	// the fee per unit
+	for _, b := range []any{map[string]any{}, map[string]any{"fee_per_unit": -1}, map[string]any{"fee_per_unit": "100.01"}, map[string]any{"fee_per_unit": "0.555"}} {
+		c.sameSend("PUT", "/platform/sms/pricing", superTok, nil, b)
+	}
+	for _, b := range []any{map[string]any{"fee_per_unit": "1.5"}, map[string]any{"fee_per_unit": 2}} {
+		ds, dv, _ := c.send(c.django, "PUT", "/platform/sms/pricing", superTok, nil, b)
+		gs, gv, _ := c.send(c.syld, "PUT", "/platform/sms/pricing", superTok, nil, b)
+		c.alike(fmt.Sprintf("PUT /platform/sms/pricing %v", b), ds, gs, nums(dv), nums(gv))
+	}
+	c.same("/platform/sms/pricing", superTok, nil)
+	ds, dv, _ = c.get(c.django, "/isp/sms/usage", ownerTok, nil)
+	gs, gv, _ = c.get(c.syld, "/isp/sms/usage", ownerTok, nil)
+	c.alike("GET /isp/sms/usage (priced)", ds, gs, nums(dv), nums(gv))
 }

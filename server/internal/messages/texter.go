@@ -298,7 +298,9 @@ func (c Customer) context(amount, receipt string) map[string]string {
 
 // CustomerSelect reads a Customer (join on s = subscribers_subscriber); scan with ScanCustomer.
 const CustomerSelect = `SELECT s.id::text, s.isp_id::text, s.full_name, s.username, s.phone, s.email, COALESCE(p.name, ''), s.expires_at,
-		i.name, i.phone, COALESCE((i.addons->>'sms')::boolean, false), COALESCE(i.notify_prefs, '{}')
+		i.name, i.phone, COALESCE((i.addons->>'sms')::boolean, false), COALESCE(i.notify_prefs, '{}')` + customerFrom
+
+const customerFrom = `
 	FROM subscribers_subscriber s JOIN tenancy_isp i ON i.id = s.isp_id LEFT JOIN packages_package p ON p.id = s.package_id `
 
 func ScanCustomer(row pgx.Row) (Customer, error) {
@@ -586,7 +588,9 @@ func ParseAudience(raw []byte) AudienceFilter {
 
 // audienceQuery: customers with a phone, on a package that allows broadcasts, matching the filters. One fixed
 // statement; every filter is a parameter ($1 ISP, $2 kind, $3 state, $4 router, $5 package; ” = any).
-const audienceQuery = CustomerSelect + `WHERE s.isp_id = $1 AND NOT s.is_disabled AND p.allow_broadcasts AND s.phone <> ''
+const audienceQuery = CustomerSelect + audienceWhere
+
+const audienceWhere = `WHERE s.isp_id = $1 AND NOT s.is_disabled AND p.allow_broadcasts AND s.phone <> ''
 	AND ($2::text NOT IN ('pppoe', 'hotspot') OR s.kind = $2::text)
 	AND CASE $3::text
 		WHEN 'active' THEN s.expires_at > now()

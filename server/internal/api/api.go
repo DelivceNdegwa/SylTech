@@ -38,6 +38,7 @@ type Config struct {
 	AllowDirect     bool            // ROUTER_ALLOW_DIRECT_CONNECTIONS: routers reached without the tunnel (development)
 	Scripts         routers.Scripts // what the router setup scripts need
 	SetupBase       string          // SETUP_BASE_URL, else PUBLIC_BASE_URL: where routers download their setup
+	Hold            bool            // SYLD_OUTBOX=hold (the test server, a copy of real data): no SMS or email leaves
 }
 
 // Server holds what handlers share.
