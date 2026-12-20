@@ -57,6 +57,7 @@ func (s *Server) routes() {
 	s.smsRoutes()
 	s.paySettingsRoutes()
 	s.exportRoutes()
+	s.devRoutes()
 	s.routerRoutes()
 	s.availabilityRoutes()
 }

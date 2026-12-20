@@ -371,6 +371,9 @@ func TestPaybill(t *testing.T) {
 		"direct": true, "account_code": "K7Q2MX"})
 	third := "GT" + strings.ToUpper(NewToken()[:8])
 	_ = f.p.C2B(ctx, tok, c2b("k7q2-mx", third, f.price, "254799999999"))
+	var merged string // the incoming row steps aside: still the test's to clean up
+	_ = f.db.QueryRow(ctx, `SELECT id::text FROM payments_mpesatransaction WHERE raw_callback->>'TransID' = $1 AND status = 'merged'`, third).Scan(&merged)
+	f.txs = append(f.txs, merged)
 	st, _, fulfilled, wmeta := f.row(waiting)
 	var incoming string
 	_ = f.db.QueryRow(ctx, `SELECT status FROM payments_mpesatransaction WHERE raw_callback->>'TransID' = $1`, third).Scan(&incoming)

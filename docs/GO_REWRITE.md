@@ -202,6 +202,9 @@ Each step is a whole area in Go. The matching Python service on the test server 
      wrote. Excel and PDF come from syld's own small writers (`internal/report`, standard library only) instead of
      xlsxwriter and fpdf2: Excel streams (constant memory, 100k-row cap), PDF uses the built-in Helvetica with
      compressed pages (a 120-row report is ~15 KB). Same caps, formula protection, Nairobi dates and audit record.
+   - **Health and the development pages moved** (`/health`, `/dev/*`): every API route is now syld's. `/health`
+     checks the database (syld's cache is in its own memory). The development stand-ins (the phone, the hotspot,
+     the paybill, the SMS and mail inboxes) exist only on a development machine, as before.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

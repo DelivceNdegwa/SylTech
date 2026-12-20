@@ -299,6 +299,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareSMS(t, c, db, isp, ownerTok, superTok, supportTok)
 	comparePaySettings(t, c, db, isp, ownerTok, superTok, supportTok)
 	compareExports(t, c, db, isp, ownerTok)
+	compareDev(t, c, db, isp)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -2806,5 +2807,80 @@ func compareExports(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerTok s
 				}
 			}
 		}
+	}
+}
+
+// Health, and the development stand-ins (the phone, the hotspot, the paybill, the SMS and mail inboxes).
+func compareDev(t *testing.T, c *comparer, db *pgxpool.Pool, isp string) {
+	ctx := context.Background()
+	start := time.Now()
+	var slug, mpesaCfg, credit string
+	_ = db.QueryRow(ctx, `SELECT slug FROM tenancy_isp WHERE id = $1`, isp).Scan(&slug)
+	_ = db.QueryRow(ctx, `SELECT row_to_json(c)::text FROM payments_mpesaconfig c WHERE isp_id = $1`, isp).Scan(&mpesaCfg)
+	var sub, login string
+	_ = db.QueryRow(ctx, `SELECT id::text, username, credit::text FROM subscribers_subscriber WHERE isp_id = $1 AND kind = 'hotspot'
+		AND username <> '' ORDER BY created_at LIMIT 1`, isp).Scan(&sub, &login, &credit)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM payments_mpesatransaction WHERE isp_id = $1 AND created_at >= $2`, isp, start)
+		_, _ = db.Exec(ctx, `UPDATE payments_mpesaconfig c SET c2b_token = x.c2b_token, c2b_registered_at = x.c2b_registered_at
+			FROM json_populate_record(NULL::payments_mpesaconfig, $2::json) x WHERE c.isp_id = $1`, isp, mpesaCfg)
+		_, _ = db.Exec(ctx, `DELETE FROM sms_message WHERE isp_id = $1 AND created_at >= $2`, isp, start)
+	})
+	for _, p := range []string{"/health", "/dev/providers", "/dev/phone", "/dev/sms", "/dev/mail", "/dev/hotspot/" + slug,
+		"/dev/hotspot/" + slug + "?username=" + url.QueryEscape(login) + "&password=" + url.QueryEscape(login),
+		"/dev/hotspot/" + slug + "?username=" + url.QueryEscape(login) + "&password=wrong", "/dev/hotspot/" + slug + "?username=AA:BB:CC:DD:EE:FF"} {
+		c.same(p, "", nil)
+	}
+	ds, _, _ := c.get(c.django, "/dev/hotspot/no-such-isp", "", nil)
+	gs, _, _ := c.get(c.syld, "/dev/hotspot/no-such-isp", "", nil)
+	if ds != gs {
+		t.Errorf("a missing provider: django %d, go %d", ds, gs)
+	}
+	// a prompt answered on the phone, each side from the same start
+	prompt := func() string {
+		var id string
+		if err := db.QueryRow(ctx, `INSERT INTO payments_mpesatransaction (id, created_at, updated_at, gateway, isp_id, purpose, reference,
+				phone, amount, charged_amount, test_mode, status, result_code, callback_token, public_token, merchant_request_id,
+				failure_reason, fulfil_error, meta, checkout_request_id)
+			VALUES (gen_random_uuid(), now(), now(), 'mpesa', $1, 'test', 'TEST', '254700000002', 5, 1, true, 'prompted', '', $2, $3, '',
+				'', '', '{}', $4) RETURNING id::text`, isp, fmt.Sprintf("cmp-cb-%d", time.Now().UnixNano()),
+			fmt.Sprintf("cmp-pt-%d", time.Now().UnixNano()), fmt.Sprintf("SIM-cmp-%d", time.Now().UnixNano())).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	for _, answer := range []string{"pay", "cancel", "bogus"} {
+		d := prompt()
+		ds, dv, _ := c.send(c.django, "POST", "/dev/phone/"+d, "", nil, map[string]any{"answer": answer})
+		g := prompt()
+		gs, gv, _ := c.send(c.syld, "POST", "/dev/phone/"+g, "", nil, map[string]any{"answer": answer})
+		if ds == 400 {
+			if gs != 400 {
+				t.Errorf("answer %s: django %d, go %d", answer, ds, gs)
+			}
+			continue
+		}
+		c.alike("answer "+answer, ds, gs, dv, gv, "id", "created_at")
+	}
+	c.same("/dev/phone", "", nil)
+	// a paybill payment from the phone (the receipts differ)
+	for _, b := range []map[string]any{{"slug": slug, "account": "NOBODY9", "amount": 10}, {"slug": slug, "account": login, "amount": 1},
+		{"slug": "not-demo", "account": "x", "amount": 10}, {"slug": slug, "account": "x", "amount": 0}} {
+		ds, dv, _ := c.send(c.django, "POST", "/dev/paybill", "", nil, b)
+		if sub != "" {
+			_, _ = db.Exec(ctx, `UPDATE subscribers_subscriber SET credit = $2::numeric WHERE id = $1`, sub, credit)
+		}
+		gs, gv, _ := c.send(c.syld, "POST", "/dev/paybill", "", nil, b)
+		if sub != "" {
+			_, _ = db.Exec(ctx, `UPDATE subscribers_subscriber SET credit = $2::numeric WHERE id = $1`, sub, credit)
+		}
+		if ds == 400 {
+			if gs != 400 {
+				t.Errorf("paybill %v: django %d, go %d", b, ds, gs)
+			}
+			continue
+		}
+		c.alike(fmt.Sprintf("paybill %v", b), ds, gs, dv, gv, "receipt")
 	}
 }
