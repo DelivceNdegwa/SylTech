@@ -334,6 +334,12 @@ type Invoices struct {
 }
 
 func (b *Invoices) Roll(ctx context.Context) error {
+	_, _, err := b.RollNow(ctx)
+	return err
+}
+
+// RollNow is Roll that says how many invoices it opened and closed (Platform → Billing's "roll now").
+func (b *Invoices) RollNow(ctx context.Context) (opened, closed int, err error) {
 	now := time.Now()
 	if b.Now != nil {
 		now = b.Now()
@@ -342,25 +348,64 @@ func (b *Invoices) Roll(ctx context.Context) error {
 	day := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	t, err := LoadTariffs(ctx, b.DB)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	var errs []error
 	isps, err := ids(ctx, b.DB, `SELECT i.id::text FROM tenancy_isp i WHERE i.status = 'active' AND NOT EXISTS
 		(SELECT 1 FROM billing_invoice v WHERE v.isp_id = i.id AND v.period_start = $1)`, day.AddDate(0, 0, 1-day.Day()))
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
 	for _, isp := range isps {
-		errs = append(errs, open(ctx, b.DB, t, isp, day))
+		if err := open(ctx, b.DB, t, isp, day); err != nil {
+			errs = append(errs, err)
+		} else {
+			opened++
+		}
 	}
 	ended, err := ids(ctx, b.DB, `SELECT id::text FROM billing_invoice WHERE status = 'accruing' AND period_end < $1`, day)
 	if err != nil {
-		return err
+		return opened, 0, err
 	}
 	for _, id := range ended {
-		errs = append(errs, closeInvoice(ctx, b.DB, t, b.Site, id))
+		if err := closeInvoice(ctx, b.DB, t, b.Site, id); err != nil {
+			errs = append(errs, err)
+		} else {
+			closed++
+		}
 	}
-	return errors.Join(errs...) // one ISP's problem doesn't stop the others
+	return opened, closed, errors.Join(errs...) // one ISP's problem doesn't stop the others
+}
+
+// Current is the ISP's invoice for this month: made on first use, and re-priced from live counts while it
+// accrues. Returns its id.
+func Current(ctx context.Context, db *pgxpool.Pool, isp string) (string, error) {
+	today := time.Now().In(messages.Nairobi)
+	start := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
+	t, err := LoadTariffs(ctx, db)
+	if err != nil {
+		return "", err
+	}
+	var id, status string
+	err = db.QueryRow(ctx, `SELECT id::text, status FROM billing_invoice WHERE isp_id = $1 AND period_start = $2`, isp, start).Scan(&id, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if err := open(ctx, db, t, isp, start); err != nil {
+			return "", err
+		}
+		err = db.QueryRow(ctx, `SELECT id::text, status FROM billing_invoice WHERE isp_id = $1 AND period_start = $2`, isp, start).Scan(&id, &status)
+	}
+	if err != nil || status != "accruing" {
+		return id, err
+	}
+	return id, pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		_, err := Price(ctx, tx, t, id)
+		return err
+	})
+}
+
+// Price sets an invoice's lines and amount from today's counts and rates (the caller holds the transaction).
+func Price(ctx context.Context, tx pgx.Tx, t Tariffs, id string) (int64, error) {
+	return price(ctx, tx, t, id)
 }
 
 func ids(ctx context.Context, db *pgxpool.Pool, q string, args ...any) ([]string, error) {

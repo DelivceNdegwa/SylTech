@@ -66,7 +66,7 @@
 	# Moved to Go (syld), group by group: signing in and signing up, the payment providers' callbacks, alerts, places,
 	# the activity logs, the hotspot portal, customers' accounts, packages, tickets, vouchers, customers, routers (with
 	# Platform → Network and the setup templates), all analytics, team and staff, security, the ISP's own business and
-	# Platform → Overview, ISPs, plans and tariff. Still Django: billing, site content, SMS, payment settings, exports.
+	# Platform → Overview, ISPs, plans and tariff, billing (both sides). Still Django: site content, SMS, payment settings, exports.
 	@syld {
 		path /api/v1/auth/* /api/v1/platform-auth/* /api/v1/payments/mpesa/callback/* /api/v1/payments/kopokopo/callback/* /api/v1/pay/c2b/*
 		path /api/v1/notifications /api/v1/notifications/* /api/v1/geo/*
@@ -82,6 +82,7 @@
 		path /api/v1/tiers /api/v1/tariff /api/v1/isp/current /api/v1/isp/qr /api/v1/isp/setup /api/v1/isp/listing
 		path /api/v1/platform/stats /api/v1/platform/tariff /api/v1/platform/tiers /api/v1/platform/tiers/* /api/v1/platform/isps /api/v1/platform/isps/*
 		path /api/v1/platform/onboarding/* /api/v1/platform/addon-pricing
+		path /api/v1/isp/billing /api/v1/isp/billing/* /api/v1/platform/billing/*
 	}
 	handle @syld {
 		request_body {

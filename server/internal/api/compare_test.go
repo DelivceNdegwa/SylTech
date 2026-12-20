@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -291,6 +292,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareSecurity(t, c, db, superTok, supportTok)
 	compareISP(t, c, s, db, isp, ownerTok, superTok)
 	comparePlatform(t, c, db, isp, superTok, supportTok)
+	compareBilling(t, c, db, isp, ownerTok, superTok, supportTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1797,4 +1799,216 @@ func comparePlatform(t *testing.T, c *comparer, db *pgxpool.Pool, isp, superTok,
 	gs, gv, _ = c.send(c.syld, "POST", "/auth/register-isp", "", nil, up)
 	c.alike("POST /auth/register-isp", ds, gs, dv, gv, "access", "id", "isp_id", "expires_at", "access_expires_at")
 	c.sameSend("POST", "/auth/register-isp", "", nil, up) // email taken
+}
+
+// nums: amounts compared as numbers. Django writes a Decimal it computed as it came out ("0", "75.5"); syld
+// always writes two places ("0.00"), as stored. The pages read both alike.
+func nums(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k := range x {
+			x[k] = nums(x[k])
+		}
+	case []any:
+		for i := range x {
+			x[i] = nums(x[i])
+		}
+	case string:
+		if f, err := strconv.ParseFloat(x, 64); err == nil && strings.Trim(x, "0123456789.-") == "" && strings.Contains(x, ".") || x == "0" {
+			return strconv.FormatFloat(f, 'f', 2, 64)
+		}
+	}
+	return v
+}
+
+// Billing: the ISP's invoices and paying them, and Platform → Billing: receivables, a status set by hand, payments
+// recorded and reversed, and till money put on an invoice. Writes run on a throwaway invoice, reset between sides.
+func compareBilling(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerTok, superTok, supportTok string) {
+	ctx := context.Background()
+	start := time.Now()
+	stamp := start.UnixNano()
+	var paidAt *time.Time
+	var status string
+	_ = db.QueryRow(ctx, `SELECT paid_at, status FROM tenancy_isp WHERE id = $1`, isp).Scan(&paidAt, &status)
+	var inv string
+	if err := db.QueryRow(ctx, `INSERT INTO billing_invoice (id, number, isp_id, period_start, period_end, due_date, status, status_reason,
+			pppoe_count, pppoe_fee, pppoe_band, hotspot_count, hotspot_fee, hotspot_band, amount, amount_paid, currency, sms_units, sms_rate,
+			sms_fee, staff_count, staff_rate, staff_fee, created_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, '2001-01-01', '2001-01-31', '2001-02-07', 'due', '', 3, 900, '1–50', 2, 100, '1+', 1000, 0, 'KES',
+			0, 0, 0, 0, 0, 0, now(), now()) RETURNING id::text`, fmt.Sprintf("CMP-%d", stamp%1e12), isp).Scan(&inv); err != nil {
+		t.Fatalf("billing: %v", err)
+	}
+	var made []string // paybill payments the test adds
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM billing_invoiceentry WHERE invoice_id IN (SELECT id FROM billing_invoice WHERE created_at >= $1 OR id = $2)`, start, inv)
+		_, _ = db.Exec(ctx, `DELETE FROM billing_invoice WHERE created_at >= $1 OR id = $2`, start, inv)
+		_, _ = db.Exec(ctx, `DELETE FROM payments_mpesatransaction WHERE id = ANY($1::uuid[]) OR (purpose = 'isp_invoice' AND created_at >= $2)`, made, start)
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET paid_at = $2, status = $3 WHERE id = $1`, isp, paidAt, status)
+		_, _ = db.Exec(ctx, `DELETE FROM notifications_notification WHERE created_at >= $1 AND kind IN ('invoice_paid', 'invoice_due')`, start)
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE created_at >= $1 AND (action LIKE 'invoice.%' OR action = 'isp.marked_paid')`, start)
+	})
+	reset := func() {
+		_, _ = db.Exec(ctx, `DELETE FROM billing_invoiceentry WHERE invoice_id = $1`, inv)
+		_, _ = db.Exec(ctx, `UPDATE billing_invoice SET status = 'due', status_reason = '', amount_paid = 0, paid_at = NULL, closed_at = NULL,
+			amount = 1000 WHERE id = $1`, inv)
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET paid_at = $2, status = $3 WHERE id = $1`, isp, paidAt, status)
+	}
+	look := func(what string, ds, gs int, dv, gv any, keys ...string) {
+		c.alike(what, ds, gs, nums(dv), nums(gv), append(keys, "at", "paid_at")...)
+	}
+	// each side from the same start
+	each := func(method, path, tok string, body any, keys ...string) (any, any) {
+		reset()
+		ds, dv, _ := c.send(c.django, method, path, tok, nil, body)
+		reset()
+		gs, gv, _ := c.send(c.syld, method, path, tok, nil, body)
+		look(method+" "+path+" "+fmt.Sprint(body), ds, gs, dv, gv, keys...)
+		return dv, gv
+	}
+
+	// this month's invoice: made by Django, then by syld, alike
+	ds, dv, _ := c.get(c.django, "/isp/billing", ownerTok, nil)
+	_, _ = db.Exec(ctx, `DELETE FROM billing_invoice WHERE isp_id = $1 AND created_at >= $2 AND id <> $3`, isp, start, inv)
+	gs, gv, _ := c.get(c.syld, "/isp/billing", ownerTok, nil)
+	look("GET /isp/billing (made)", ds, gs, dv, gv, "id")
+	ds, dv, _ = c.get(c.django, "/isp/billing", ownerTok, nil)
+	gs, gv, _ = c.get(c.syld, "/isp/billing", ownerTok, nil)
+	look("GET /isp/billing", ds, gs, dv, gv)
+	var current string
+	_ = db.QueryRow(ctx, `SELECT id::text FROM billing_invoice WHERE isp_id = $1 AND created_at >= $2 AND id <> $3`, isp, start, inv).Scan(&current)
+	reset()
+	for _, p := range []string{"/isp/billing/invoices/" + current, "/isp/billing/invoices/" + inv, "/isp/billing/invoices/bad",
+		"/isp/billing/invoices/00000000-0000-0000-0000-000000000000", "/isp/billing/payments/00000000-0000-0000-0000-000000000000",
+		"/isp/billing/payments/bad"} {
+		ds, dv, _ := c.get(c.django, p, ownerTok, nil)
+		gs, gv, _ := c.get(c.syld, p, ownerTok, nil)
+		look("GET "+p, ds, gs, dv, gv)
+	}
+	c.same("/isp/billing", superTok, nil)
+	for _, path := range []string{"/isp/billing/invoices/" + inv + "/pay", "/isp/billing/invoices/" + inv + "/pay-direct",
+		"/isp/billing/invoices/" + current + "/pay"} {
+		for _, b := range []any{map[string]any{}, map[string]any{"phone": "123"}, map[string]any{"phone": strings.Repeat("7", 21)},
+			map[string]any{"phone": "0712 345 678"}} {
+			each("POST", path, ownerTok, b)
+		}
+	}
+	each("POST", "/isp/billing/invoices/00000000-0000-0000-0000-000000000000/pay", ownerTok, map[string]any{"phone": "0712345678"})
+
+	// receivables
+	reset()
+	for _, p := range []string{"/platform/billing/invoices", "/platform/billing/invoices?status=due", "/platform/billing/invoices?status=gone",
+		"/platform/billing/invoices?overdue=true", "/platform/billing/invoices?q=cmp-", "/platform/billing/invoices?q=%25",
+		"/platform/billing/invoices?page=2&page_size=1", "/platform/billing/invoices?page_size=101", "/platform/billing/invoices?page=0",
+		"/platform/billing/invoices/" + inv, "/platform/billing/invoices/bad", "/platform/billing/unmatched"} {
+		ds, dv, _ := c.get(c.django, p, superTok, nil)
+		gs, gv, _ := c.get(c.syld, p, superTok, nil)
+		look("GET "+p, ds, gs, dv, gv)
+	}
+	ds, dv, _ = c.get(c.django, "/platform/billing/invoices", supportTok, nil)
+	gs, gv, _ = c.get(c.syld, "/platform/billing/invoices", supportTok, nil)
+	look("GET /platform/billing/invoices (support)", ds, gs, dv, gv)
+	c.sameSend("POST", "/platform/billing/roll", supportTok, nil, nil)
+
+	// a status by hand
+	for _, b := range []any{map[string]any{}, map[string]any{"status": "gone", "reason": "x"}, map[string]any{"status": "paid", "reason": "   "},
+		map[string]any{"status": "accruing", "reason": "Back again"}, map[string]any{"status": "failed", "reason": "Card bounced"},
+		map[string]any{"status": "paid", "reason": "Settled by cheque"}} {
+		each("POST", "/platform/billing/invoices/"+inv+"/status", superTok, b, "id")
+	}
+	each("POST", "/platform/billing/invoices/00000000-0000-0000-0000-000000000000/status", superTok, map[string]any{"status": "due", "reason": "abc"})
+	each("POST", "/platform/billing/invoices/"+inv+"/status", supportTok, map[string]any{"status": "due", "reason": "abc"})
+
+	// payments recorded by staff
+	for _, b := range []any{map[string]any{}, map[string]any{"amount": 0, "method": "cash"}, map[string]any{"amount": "1.234", "method": "cheque"},
+		map[string]any{"amount": -5, "method": "cash", "reference": strings.Repeat("r", 65)}, map[string]any{"amount": "250", "method": "cash", "reference": "R-1"},
+		map[string]any{"amount": 1000, "method": "bank", "reference": "BANK7", "reason": "Paid in full"}} {
+		each("POST", "/platform/billing/invoices/"+inv+"/payments", superTok, b, "id")
+	}
+	// on a paid invoice: refused
+	paid := func(base string) (int, any) {
+		reset()
+		c.send(base, "POST", "/platform/billing/invoices/"+inv+"/payments", superTok, nil, map[string]any{"amount": 1000, "method": "cash"})
+		st, v, _ := c.send(base, "POST", "/platform/billing/invoices/"+inv+"/payments", superTok, nil, map[string]any{"amount": 1, "method": "cash"})
+		return st, v
+	}
+	ds, dv = paid(c.django)
+	gs, gv = paid(c.syld)
+	look("a payment on a paid invoice", ds, gs, dv, gv)
+
+	// reversing: a payment once; not a status entry; not twice
+	reverse := func(base string) []any {
+		reset()
+		c.send(base, "POST", "/platform/billing/invoices/"+inv+"/payments", superTok, nil, map[string]any{"amount": 1000, "method": "cash", "reference": "C1"})
+		var entry int64
+		_ = db.QueryRow(ctx, `SELECT id FROM billing_invoiceentry WHERE invoice_id = $1 AND kind = 'payment'`, inv).Scan(&entry)
+		path := fmt.Sprintf("/platform/billing/entries/%d/reverse", entry)
+		var out []any
+		for _, b := range []any{map[string]any{}, map[string]any{"reason": "  "}, map[string]any{"reason": "    "},
+			map[string]any{"reason": "Cheque bounced"}, map[string]any{"reason": "Cheque bounced"}} {
+			st, v, _ := c.send(base, "POST", path, superTok, nil, b)
+			out = append(out, st, v)
+		}
+		_, _ = db.Exec(ctx, `INSERT INTO billing_invoiceentry (invoice_id, kind, amount, method, reference, from_status, to_status, reason, at)
+			VALUES ($1, 'note', 0, '', '', '', '', 'A note', now())`, inv)
+		var note int64
+		_ = db.QueryRow(ctx, `SELECT id FROM billing_invoiceentry WHERE invoice_id = $1 AND kind = 'note'`, inv).Scan(&note)
+		st, v, _ := c.send(base, "POST", fmt.Sprintf("/platform/billing/entries/%d/reverse", note), superTok, nil, map[string]any{"reason": "Wrong"})
+		out = append(out, st, v)
+		for _, p := range []string{"/platform/billing/entries/999999999/reverse", "/platform/billing/entries/x/reverse"} {
+			st, v, _ := c.send(base, "POST", p, superTok, nil, map[string]any{"reason": "Wrong"})
+			out = append(out, st, v)
+		}
+		return out
+	}
+	dr, gr := reverse(c.django), reverse(c.syld)
+	for i := 0; i+1 < len(dr) && i+1 < len(gr); i += 2 {
+		look(fmt.Sprintf("reverse step %d", i/2), dr[i].(int), gr[i].(int), dr[i+1], gr[i+1], "id", "reference")
+	}
+
+	// till money that matched nothing, put on the invoice by staff
+	paybill := func(side string) string {
+		var id string
+		if err := db.QueryRow(ctx, `INSERT INTO payments_mpesatransaction (id, created_at, updated_at, purpose, reference, phone, amount,
+				status, callback_token, merchant_request_id, result_code, failure_reason, gateway, test_mode, isp_id, charged_amount,
+				fulfil_error, meta, public_token, receipt)
+			VALUES (gen_random_uuid(), now(), now(), 'c2b', '', '254700000000', 300, 'paid', $1, '', '0', '', 'mpesa', true, NULL, 300, '',
+				'{"needs_invoice": true, "account": "WRONG1", "payer": "Cmp Payer"}', $2, $3) RETURNING id::text`,
+			fmt.Sprintf("cmp-cb-%s-%d", side, stamp), fmt.Sprintf("cmp-pt-%s-%d", side, stamp), fmt.Sprintf("CMP%s%d", side, stamp%1e8)).Scan(&id); err != nil {
+			t.Errorf("paybill: %v", err)
+		}
+		made = append(made, id)
+		return id
+	}
+	dtx, gtx := paybill("D"), paybill("G")
+	ds, dv, _ = c.get(c.django, "/platform/billing/unmatched", superTok, nil)
+	gs, gv, _ = c.get(c.syld, "/platform/billing/unmatched", superTok, nil)
+	look("GET /platform/billing/unmatched", ds, gs, dv, gv, "id", "receipt", "created_at")
+	assign := func(base, tx string) []any {
+		reset()
+		var out []any
+		for _, b := range []any{map[string]any{}, map[string]any{"invoice_id": "bad"}, map[string]any{"invoice_id": "00000000-0000-0000-0000-000000000000"},
+			map[string]any{"invoice_id": inv}, map[string]any{"invoice_id": inv}} {
+			st, v, _ := c.send(base, "POST", "/platform/billing/unmatched/"+tx+"/assign", superTok, nil, b)
+			out = append(out, st, v)
+		}
+		return out
+	}
+	da, ga := assign(c.django, dtx), assign(c.syld, gtx)
+	for i := 0; i+1 < len(da) && i+1 < len(ga); i += 2 {
+		look(fmt.Sprintf("assign step %d", i/2), da[i].(int), ga[i].(int), da[i+1], ga[i+1], "id", "reference")
+	}
+	var dm, gm string
+	_ = db.QueryRow(ctx, `SELECT (meta - 'invoice_id')::text FROM payments_mpesatransaction WHERE id = $1`, dtx).Scan(&dm)
+	_ = db.QueryRow(ctx, `SELECT (meta - 'invoice_id')::text FROM payments_mpesatransaction WHERE id = $1`, gtx).Scan(&gm)
+	if dm != gm {
+		t.Errorf("assigned payment: django %s, go %s", dm, gm)
+	}
+
+	// roll now (syld only: Django would open the same invoices first)
+	if st, v, _ := c.send(c.syld, "POST", "/platform/billing/roll", superTok, nil, nil); st != 200 {
+		t.Errorf("roll: %d %v", st, v)
+	} else if m, _ := v.(map[string]any); m["opened"] == nil || m["closed"] == nil {
+		t.Errorf("roll: %v", v)
+	}
 }

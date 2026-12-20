@@ -430,6 +430,34 @@ func (inv *invoice) payable() bool {
 // recordPayment puts money on an invoice: the ledger entry, the new status, the end of a free trial, and a note
 // to the ISP.
 func (p *Payments) recordPayment(ctx context.Context, q pgx.Tx, inv *invoice, amount int64, method, reference string, tx *Tx, actor *string) error {
+	return recordPayment(ctx, q, p.Site, inv, amount, method, reference, "", &tx.ID, actor, nil)
+}
+
+// Auditor writes an audit record the caller's way (a staff action: with their address); nil: as syld itself.
+type Auditor func(q pgx.Tx, action string, isp *string, targetType, targetID, label string, payload map[string]any) error
+
+// RecordInvoicePayment puts money on an invoice for Syltech staff (cash, a bank transfer, or a till payment they
+// matched): locked, checked and written as an M-Pesa payment is. Refused (code invoice_not_open) when it isn't open.
+func RecordInvoicePayment(ctx context.Context, q pgx.Tx, site, invoiceID string, amount int64, method, reference, reason string,
+	payment, actor *string, rec Auditor) error {
+	inv, err := lockInvoice(ctx, q, invoiceID)
+	if err != nil {
+		return err
+	}
+	if inv == nil {
+		return &Refused{"not_found", "Invoice not found."}
+	}
+	if amount <= 0 {
+		return &Refused{"validation_error", "Enter an amount above zero."}
+	}
+	if !inv.payable() {
+		return &Refused{"invoice_not_open", "This invoice isn't open for payment."}
+	}
+	return recordPayment(ctx, q, site, inv, amount, method, reference, reason, payment, actor, rec)
+}
+
+func recordPayment(ctx context.Context, q pgx.Tx, site string, inv *invoice, amount int64, method, reference, reason string,
+	payment, actor *string, rec Auditor) error {
 	if amount <= 0 {
 		return problem("Enter an amount above zero.")
 	}
@@ -437,8 +465,8 @@ func (p *Payments) recordPayment(ctx context.Context, q pgx.Tx, inv *invoice, am
 		return problem("This invoice isn't open for payment.")
 	}
 	if _, err := q.Exec(ctx, `INSERT INTO billing_invoiceentry (kind, amount, method, reference, from_status, to_status, reason,
-		at, actor_id, invoice_id, payment_id) VALUES ('payment', $1::numeric, $2, $3, '', '', '', now(), $4, $5, $6)`,
-		billing.Numeric(amount), method, cut(reference, 64), actor, inv.ID, tx.ID); err != nil {
+		at, actor_id, invoice_id, payment_id) VALUES ('payment', $1::numeric, $2, $3, '', '', $7, now(), $4, $5, $6)`,
+		billing.Numeric(amount), method, cut(reference, 64), actor, inv.ID, payment, cut(reason, 255)); err != nil {
 		return err
 	}
 	old := inv.Status
@@ -466,7 +494,12 @@ func (p *Payments) recordPayment(ctx context.Context, q pgx.Tx, inv *invoice, am
 			return err
 		}
 	}
-	if err := audit(ctx, q, "invoice.payment_recorded", actor, &inv.ISP, "Invoice", inv.ID, "", map[string]any{
+	if rec == nil {
+		rec = func(q pgx.Tx, action string, isp *string, targetType, targetID, label string, payload map[string]any) error {
+			return audit(ctx, q, action, actor, isp, targetType, targetID, label, payload)
+		}
+	}
+	if err := rec(q, "invoice.payment_recorded", &inv.ISP, "Invoice", inv.ID, inv.Number, map[string]any{
 		"amount": billing.Numeric(amount), "method": method, "reference": reference, "from": old, "to": status}); err != nil {
 		return err
 	}
@@ -479,7 +512,7 @@ func (p *Payments) recordPayment(ctx context.Context, q pgx.Tx, inv *invoice, am
 	} else {
 		body += ". KES " + billing.Money(left) + " still to pay."
 	}
-	return messages.Notify(ctx, q, p.Site, messages.Notification{ISP: inv.ISP, Kind: "invoice_paid", Link: "/settings/billing",
+	return messages.Notify(ctx, q, site, messages.Notification{ISP: inv.ISP, Kind: "invoice_paid", Link: "/settings/billing",
 		Title: "Payment received for invoice " + inv.Number, Body: body})
 }
 

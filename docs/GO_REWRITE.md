@@ -180,6 +180,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      request, alert and email commit together. A status change now also refreshes the public pages (Django's
      didn't). Where Django failed (a plan code used twice: a 500; marking paid or moving a trial while syld was
      unreachable: a 500) syld answers properly. Django's bare `{"detail": "Not Found"}` becomes the usual error shape.
+   - **Billing moved** (`/isp/billing/*`, `/platform/billing/*`): invoices, paying Syltech by prompt or at its
+     till/paybill, receivables, a status by hand, staff-recorded payments and reversals, unmatched till money.
+     A staff payment uses the same locked ledger code as an M-Pesa one; putting till money on an invoice (the
+     entry, the new status, the payment marked matched) is now one transaction (Django's was two steps).
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

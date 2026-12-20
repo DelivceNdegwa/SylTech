@@ -176,7 +176,12 @@ func Request(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, ph
 
 // RequestBy is Request sent by a staff member (recorded on the payment).
 func RequestBy(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, phone string, amount int64, reference string, meta map[string]any, by *string) (*Started, error) {
-	s, err := ConfigOf(ctx, db, &isp)
+	return RequestFor(ctx, db, debug, &isp, purpose, phone, amount, reference, meta, by)
+}
+
+// RequestFor is RequestBy for any owner of the money: an ISP, or Syltech itself (nil isp: an ISP paying its invoice).
+func RequestFor(ctx context.Context, db *pgxpool.Pool, debug bool, isp *string, purpose, phone string, amount int64, reference string, meta map[string]any, by *string) (*Started, error) {
+	s, err := ConfigOf(ctx, db, isp)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +223,14 @@ func accountCode() string {
 
 // Direct records a till/paybill payment the customer will make themselves; Safaricom's confirmation completes it.
 func Direct(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, phone string, amount int64, reference string, meta map[string]any) (*Started, error) {
-	s, err := ConfigOf(ctx, db, &isp)
+	return DirectFor(ctx, db, debug, &isp, purpose, phone, amount, reference, "", meta, nil)
+}
+
+// DirectFor is Direct for any owner of the money (nil: Syltech), with the paybill account to type when it is
+// fixed (an invoice: its number) and who said they'd pay.
+func DirectFor(ctx context.Context, db *pgxpool.Pool, debug bool, isp *string, purpose, phone string, amount int64, reference, account string,
+	meta map[string]any, by *string) (*Started, error) {
+	s, err := ConfigOf(ctx, db, isp)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +244,9 @@ func Direct(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, pho
 	charge, text := chargeText(m, amount)
 	code := ""
 	if s.Mpesa.Kind == "paybill" {
-		code = accountCode()
+		if code = account; code == "" {
+			code = accountCode()
+		}
 	}
 	if reference == "" {
 		reference = code
@@ -246,11 +260,11 @@ func Direct(ctx context.Context, db *pgxpool.Pool, debug bool, isp, purpose, pho
 		Kind: s.Mpesa.Kind, Number: s.Mpesa.Number, Account: code}
 	err = db.QueryRow(ctx, `INSERT INTO payments_mpesatransaction (id, created_at, updated_at, purpose, reference, phone, amount,
 			status, callback_token, merchant_request_id, result_code, failure_reason, gateway, test_mode, config_id,
-			isp_id, charged_amount, fulfil_error, meta, public_token)
+			isp_id, charged_amount, fulfil_error, meta, public_token, initiated_by_id)
 		VALUES (gen_random_uuid(), now(), now(), $1, $2, $3, $4::numeric, 'awaiting', $5, '', '', '', 'mpesa', $6, $7, $8,
-			$9::numeric, '', $10, $11) RETURNING id::text`,
+			$9::numeric, '', $10, $11, $12) RETURNING id::text`,
 		purpose, cut(reference, 64), phone, billing.Numeric(amount), NewToken(), m.test, s.Mpesa.ID, isp,
-		billing.Numeric(charge), all, out.Token).Scan(&out.ID)
+		billing.Numeric(charge), all, out.Token, by).Scan(&out.ID)
 	return out, err
 }
 
