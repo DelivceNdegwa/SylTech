@@ -19,13 +19,15 @@ import (
 const forgetChannel = "syld_forget"
 
 // Forget drops a cached answer: "portal:<slug>" (an ISP's hotspot page), "near" (any router's pin, reach or an
-// ISP's payments: the map answers), "directory" (who is listed), "mode" (payment test mode).
+// ISP's payments: the map answers), "directory" (who is listed), "mode" (payment test mode), "avail" (an outage opened or closed).
 func Forget(what string) {
 	switch {
 	case strings.HasPrefix(what, "portal:"):
 		portalPages.del(strings.TrimPrefix(what, "portal:"))
 	case what == "near":
 		nearVersion.Add(1)
+	case what == "avail": // an outage opened or closed: availability numbers are recomputed
+		availVersion.Add(1)
 	case what == "directory":
 		directory.del("d")
 		nearVersion.Add(1)
@@ -37,6 +39,7 @@ func Forget(what string) {
 
 func forgetAll() {
 	portalPages.clear()
+	availVersion.Add(1)
 	directory.del("d")
 	nearVersion.Add(1)
 	payments.ForgetMode()

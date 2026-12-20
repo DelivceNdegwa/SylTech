@@ -23,6 +23,8 @@ type Config struct {
 
 	SiteURL          string // where people open Syltech (SITE_URL, else PUBLIC_BASE_URL)
 	WGPublicEndpoint string // host:port routers dial
+	AllowDirect      bool   // ROUTER_ALLOW_DIRECT_CONNECTIONS (on in development): routers reached without the tunnel
+	SetupBase        string // SETUP_BASE_URL, else PUBLIC_BASE_URL: where routers download their setup script
 
 	SecretKey string // DJANGO_SECRET_KEY: the live endpoint's token is derived from it
 	LiveAddr  string // where the dashboard reads the live picture (inside the Docker network only)
@@ -97,7 +99,7 @@ func Load() Config {
 		OVPNDir:       env("OVPN_RUN_DIR", "/run/syltech-ovpn"),
 
 		SiteURL:          env("SITE_URL", os.Getenv("PUBLIC_BASE_URL")),
-		WGPublicEndpoint: os.Getenv("WG_PUBLIC_ENDPOINT"),
+		WGPublicEndpoint: env("WG_PUBLIC_ENDPOINT", "10.231.0.10:51820"),
 		SecretKey:        os.Getenv("DJANGO_SECRET_KEY"),
 		LiveAddr:         env("SYLD_LIVE_ADDR", ":8090"),
 
@@ -111,6 +113,8 @@ func Load() Config {
 		Hold:         strings.EqualFold(os.Getenv("SYLD_OUTBOX"), "hold"),
 
 		PublicURL:          env("PUBLIC_BASE_URL", "https://example.invalid"),
+		SetupBase:          env("SETUP_BASE_URL", env("PUBLIC_BASE_URL", "https://example.invalid")),
+		AllowDirect:        envBool("ROUTER_ALLOW_DIRECT_CONNECTIONS", envBool("DJANGO_DEBUG", false)),
 		APIAddr:            env("SYLD_API_ADDR", ":8091"),
 		SigningKey:         env("JWT_SIGNING_KEY", os.Getenv("DJANGO_SECRET_KEY")),
 		TrustedOrigins:     list("DJANGO_CSRF_TRUSTED_ORIGINS", "http://localhost:8088"),

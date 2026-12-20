@@ -65,6 +65,10 @@ func (s Store) SetStatus(ctx context.Context, id, status, message string, set ..
 			return err
 		}
 		changed = true
+		// the maps and "internet near you" show status; availability counts outages (opened or closed below)
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('syld_forget', 'near'), pg_notify('syld_forget', 'avail')`); err != nil {
+			return err
+		}
 		if message != "" {
 			if _, err := tx.Exec(ctx, `INSERT INTO routers_routerevent (router_id, kind, message, created_at)
 				VALUES ($1, $2, left($3, 255), now())`, id, status, message); err != nil {

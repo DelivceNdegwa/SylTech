@@ -147,6 +147,13 @@ Each step is a whole area in Go. The matching Python service on the test server 
      problems and speed tests with them and unlinks tickets, used vouchers and grouped services (subscribers
      migration 0014). Adding a customer with a package is one transaction: a package of the wrong kind is refused
      before anything is made (Django created the customer, then failed). Payment prompts record who sent them.
+   - **Routers moved** (`/routers`, `/platform/network`, `/platform/router-setup`, and availability:
+     `/analytics/availability`, `/analytics/incidents`, `/analytics/down-now`). Adding, re-keying or deleting a
+     router only changes its row: the tunnel hubs pick it up on their next pass, so no job is sent. Setup links keep
+     Django's signed format (a link copied before the switch still works). Deleting a router is one statement
+     (routers migration 0020: events, samples and outages go with it; customers and tickets are unlinked). A status
+     change or a new outage tells the maps and the availability numbers in the same transaction.
+     - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down. What only Django needed goes with it, rebuilt nowhere: the Django admin

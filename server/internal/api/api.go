@@ -20,6 +20,7 @@ import (
 
 	"syltech/internal/keyring"
 	"syltech/internal/payments"
+	"syltech/internal/routers"
 )
 
 // Config is what the API needs from syld's settings.
@@ -33,16 +34,20 @@ type Config struct {
 	RefreshTTL      time.Duration
 	PlatformAccess  time.Duration // Syltech's console: shorter
 	PlatformRefresh time.Duration
-	Debug           bool // DJANGO_DEBUG: a development machine (sandbox payment accounts count as live)
+	Debug           bool            // DJANGO_DEBUG: a development machine (sandbox payment accounts count as live)
+	AllowDirect     bool            // ROUTER_ALLOW_DIRECT_CONNECTIONS: routers reached without the tunnel (development)
+	Scripts         routers.Scripts // what the router setup scripts need
+	SetupBase       string          // SETUP_BASE_URL, else PUBLIC_BASE_URL: where routers download their setup
 }
 
 // Server holds what handlers share.
 type Server struct {
-	DB   *pgxpool.Pool
-	Ring *keyring.Ring
-	Cfg  Config
-	Pay  *payments.Payments // nil: the payment callbacks stay with Django
-	Live LiveStates         // nil: nobody shows as online (tests)
+	DB      *pgxpool.Pool
+	Ring    *keyring.Ring
+	Cfg     Config
+	Pay     *payments.Payments // nil: the payment callbacks stay with Django
+	Live    LiveStates         // nil: nobody shows as online (tests)
+	Routers *routers.Routers   // router jobs (verify, Wi-Fi); nil in tests
 
 	limits *limiter
 	hashes chan struct{} // one password hash at a time: each takes ~100 MB and already uses every CPU (8 lanes)
@@ -153,6 +158,10 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(status)
 		_, _ = w.Write(d.Data)
+		return
+	}
+	if p, ok := body.(plainText); ok {
+		writePlain(w, p)
 		return
 	}
 	if b, ok := body.(rawJSON); ok {

@@ -64,7 +64,8 @@
 	}
 
 	# Moved to Go (syld), group by group: signing in (registering a new ISP stays in Django until tenancy moves),
-	# the payment providers' callbacks, alerts, places, the activity logs, the hotspot portal, customers' accounts, packages, tickets, vouchers and customers.
+	# the payment providers' callbacks, alerts, places, the activity logs, the hotspot portal, customers' accounts, packages, tickets, vouchers, customers, routers
+	# (with Platform → Network and the setup templates) and router availability.
 	@syld {
 		path /api/v1/auth/* /api/v1/platform-auth/* /api/v1/payments/mpesa/callback/* /api/v1/payments/kopokopo/callback/* /api/v1/pay/c2b/*
 		path /api/v1/notifications /api/v1/notifications/* /api/v1/geo/*
@@ -73,6 +74,8 @@
 		path /api/v1/bandwidths /api/v1/bandwidths/* /api/v1/packages /api/v1/packages/* /api/v1/package-sync /api/v1/package-sync/*
 		path /api/v1/tickets /api/v1/tickets/* /api/v1/isp/support /api/v1/isp/support/* /api/v1/platform/inbox /api/v1/platform/inbox/*
 		path /api/v1/vouchers/* /api/v1/subscribers /api/v1/subscribers/*
+		path /api/v1/routers /api/v1/routers/* /api/v1/platform/network /api/v1/platform/network/* /api/v1/platform/router-setup /api/v1/platform/router-setup/*
+		path /api/v1/analytics/availability /api/v1/analytics/incidents /api/v1/analytics/down-now
 		# still Django: registering a new ISP; customers' speed tests (they move with the speed tests)
 		not path /api/v1/auth/register-isp /api/v1/customer/me/services/*/speed-test* /api/v1/customer/me/speed-tests/*
 	}

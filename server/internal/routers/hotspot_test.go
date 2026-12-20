@@ -170,7 +170,7 @@ func TestSyltechsOwnHotspotFromAnEarlierServerIsPointedAtThisOne(t *testing.T) {
 }
 
 func TestFingerprintMatchesDjangoAndChangesWhenTheServerMoves(t *testing.T) {
-	hotspotTemplate.body, hotspotTemplate.at = defaultHotspotLogin, time.Now() // no database needed
+	templateBodies.m["hotspot_login"] = cachedBody{defaultHotspotLogin, time.Now()} // no database needed
 	rs := &Routers{Site: Site{URL: "https://54-235-246-94.sslip.io", WGPublicEndpoint: "54.235.246.94:51820"}}
 	_, host, ip, digest, err := rs.hotspotTarget(context.Background(), "neraband-internet")
 	if err != nil || host != "54-235-246-94.sslip.io" || ip != "54.235.246.94" {
@@ -184,7 +184,7 @@ func TestFingerprintMatchesDjangoAndChangesWhenTheServerMoves(t *testing.T) {
 	if _, _, _, old, _ := rs.hotspotTarget(context.Background(), "neraband-internet"); old == digest {
 		t.Fatal("moving the server must change the fingerprint")
 	}
-	hotspotTemplate.body = ""
+	ForgetTemplate("hotspot_login")
 }
 
 func TestWifiName(t *testing.T) {

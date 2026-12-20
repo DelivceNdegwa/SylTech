@@ -12,17 +12,21 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"syltech/internal/fernet"
 	"syltech/internal/keyring"
+	"syltech/internal/routers"
 )
 
 type comparer struct {
@@ -213,7 +217,10 @@ func TestSameAsDjango(t *testing.T) {
 		ring = &keyring.Ring{DB: db, Master: keys}
 	}
 	s := New(db, ring, Config{SigningKey: secret, SecretKey: secret, AccessTTL: time.Hour, RefreshTTL: time.Hour,
-		PlatformAccess: time.Hour, PlatformRefresh: time.Hour, Debug: os.Getenv("COMPARE_DEBUG") != ""}, nil)
+		PlatformAccess: time.Hour, PlatformRefresh: time.Hour, Debug: os.Getenv("COMPARE_DEBUG") != "",
+		// Django's defaults on a development machine
+		AllowDirect: os.Getenv("COMPARE_DEBUG") != "", SetupBase: "https://example.invalid",
+		Scripts: routers.Scripts{Endpoint: "10.231.0.10:51820", WGSubnet: "10.66.0.0/16", OVPNSubnet: "10.67.0.0/16", OVPNPort: 1194}}, nil)
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 	c := &comparer{t: t, django: strings.TrimRight(django, "/"), syld: srv.URL}
@@ -238,6 +245,7 @@ func TestSameAsDjango(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		ids := []string{owner, super, support}
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE actor_id = ANY($1::uuid[])`, ids) // whatever the test did as them
 		_, _ = db.Exec(ctx, `DELETE FROM tenancy_membership WHERE user_id = ANY($1::uuid[])`, ids)
 		_, _ = db.Exec(ctx, `DELETE FROM accounts_user WHERE id = ANY($1::uuid[])`, ids)
 	})
@@ -276,6 +284,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareSupport(t, c, db, isp, owner, ownerTok, superTok, supportTok, tok(tech, scopePlatform))
 	compareVouchers(t, c, db, isp, ownerTok)
 	compareSubscribers(t, c, db, isp, ownerTok)
+	compareRouters(t, c, db, isp, ownerTok, superTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -837,5 +846,202 @@ func comparePortal(t *testing.T, c *comparer, db *pgxpool.Pool) {
 	}
 	for _, p := range posts {
 		c.sameSend("POST", p.path, "", nil, p.body)
+	}
+}
+
+var setupLink = regexp.MustCompile(`/routers/setup/[^/"]+/`)
+
+// Routers: the list, details, charts, maps and availability of real routers; then routers added, changed, re-keyed,
+// given scripts and deleted on each side and read back on both. The setup link each side signs works on the other.
+func compareRouters(t *testing.T, c *comparer, db *pgxpool.Pool, isp, tok, superTok string) {
+	ctx := context.Background()
+	start := time.Now()
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE created_at >= $1 AND (target_label LIKE 'Cmp%' OR action = 'platform.router_setup_changed')`, start)
+		_, _ = db.Exec(ctx, `DELETE FROM routers_router WHERE isp_id = $1 AND name LIKE 'Cmp%'`, isp)
+		_, _ = db.Exec(ctx, `DELETE FROM routers_setuptemplateversion WHERE saved_at >= $1`, start)
+		_, _ = db.Exec(ctx, `DELETE FROM routers_setuptemplate WHERE updated_at >= $1`, start)
+		routers.ForgetTemplate("routeros7")
+	})
+	rows, _ := db.Query(ctx, `SELECT id::text FROM routers_router WHERE isp_id = $1 ORDER BY first_online_at NULLS LAST LIMIT 3`, isp)
+	ids, _ := pgx.CollectRows(rows, pgx.RowTo[string])
+	var county string
+	_ = db.QueryRow(ctx, `SELECT county FROM routers_router WHERE county <> '' GROUP BY county ORDER BY count(*) DESC LIMIT 1`).Scan(&county)
+	paths := []string{"/routers", "/routers?status=online", "/routers?status=bad", "/routers?enabled=false", "/routers?enabled=maybe",
+		"/routers?q=a", "/routers?q=%25", "/routers?page=2&page_size=1", "/routers?page_size=101", "/routers/map",
+		"/routers/map?county=" + url.QueryEscape(county), "/routers/bad", "/routers/00000000-0000-0000-0000-000000000000",
+		"/analytics/availability", "/analytics/availability?days=7", "/analytics/availability?days=0", "/analytics/incidents",
+		"/analytics/incidents?state=open", "/analytics/incidents?page=1", "/analytics/incidents?page=2&limit=5",
+		"/analytics/incidents?severity=bad", "/analytics/incidents?router_id=bad", "/analytics/incidents?limit=3", "/analytics/down-now"}
+	for _, id := range ids {
+		paths = append(paths, "/routers/"+id, "/routers/"+id+"/samples", "/routers/"+id+"/samples?hours=48", "/routers/"+id+"/samples?hours=0",
+			"/routers/"+id+"/reliability", "/routers/"+id+"/reliability?days=80", "/analytics/incidents?router_id="+id)
+	}
+	for _, p := range paths {
+		c.same(p, tok, nil)
+	}
+	if _, page, _ := c.send(c.django, "GET", "/analytics/incidents?limit=3", tok, nil, nil); page != nil { // keyset: the next page
+		if next, ok := page.(map[string]any)["next"].(string); ok {
+			c.same("/analytics/incidents?limit=3&before="+url.QueryEscape(next), tok, nil)
+		}
+	}
+	for _, p := range []string{"/platform/network", "/platform/network?status=down", "/platform/network?q=a", "/platform/network?page_size=10",
+		"/platform/network?page_size=10&page=2", "/platform/network?status=bad", "/platform/network?page_size=5",
+		"/platform/network?county=" + url.QueryEscape(county), "/platform/network/map", "/platform/network/map?county=" + url.QueryEscape(county),
+		"/platform/router-setup", "/platform/router-setup/routeros7/history", "/platform/router-setup/nope/history"} {
+		c.same(p, superTok, nil)
+	}
+	c.same("/platform/network", tok, nil) // an ISP's session
+
+	// setup templates: previews, a bad save, a save by syld, a reset by Django
+	def := routers.Spec("routeros7").Default
+	for _, x := range []struct {
+		method, path string
+		body         any
+	}{
+		{"POST", "/platform/router-setup/routeros7/preview", map[string]any{"body": def}},
+		{"POST", "/platform/router-setup/routeros7/preview", map[string]any{"body": "{{router_name}} only"}},
+		{"POST", "/platform/router-setup/routeros7/preview", map[string]any{"body": def + "{{nope}} {{other}}"}},
+		{"POST", "/platform/router-setup/routeros7/preview", map[string]any{"body": "  "}},
+		{"POST", "/platform/router-setup/nope/preview", map[string]any{"body": def}},
+		{"PUT", "/platform/router-setup/starter", map[string]any{"body": "no link"}},
+		{"PUT", "/platform/router-setup/starter", map[string]any{}},
+	} {
+		c.sameSend(x.method, x.path, superTok, nil, x.body)
+	}
+	if st, _, raw := c.send(c.syld, "PUT", "/platform/router-setup/routeros7", superTok, nil, map[string]any{"body": def + "# cmp\n", "note": " Cmp "}); st != 200 {
+		t.Fatalf("syld save template: %d %s", st, raw)
+	}
+	c.same("/platform/router-setup", superTok, nil)
+	c.same("/platform/router-setup/routeros7/history", superTok, nil)
+	if st, _, raw := c.send(c.django, "POST", "/platform/router-setup/routeros7/reset", superTok, nil, nil); st != 200 {
+		t.Fatalf("django reset template: %d %s", st, raw)
+	}
+	routers.ForgetTemplate("routeros7")
+	c.same("/platform/router-setup", superTok, nil)
+	c.same("/platform/router-setup/routeros7/history", superTok, nil)
+
+	// adding: refusals first, then one router on each side
+	for _, body := range []map[string]any{{"name": "x"}, {"name": "Cmp bad", "latitude": 9, "longitude": 37}, {"name": "Cmp bad", "mode": "cable"},
+		{"name": "Cmp bad", "connection": "demo"}, {"name": "Cmp bad", "api_username": "a b"}, {"name": "Cmp bad", "reach_km": 50, "latitude": -1, "longitude": 37}} {
+		c.sameSend("POST", "/routers", tok, nil, body)
+	}
+	st, made, raw := c.send(c.django, "POST", "/routers", tok, nil, map[string]any{"name": "Cmp router A", "site": " Juja ", "latitude": -1.10234567,
+		"longitude": 37.0123456, "reach_km": 2.25, "mode": "hotspot"})
+	if st == 402 {
+		t.Log("the ISP's plan is full: router writes not compared")
+		return
+	}
+	if st != 201 {
+		t.Fatalf("django create router: %d %s", st, raw)
+	}
+	a := made.(map[string]any)["id"].(string)
+	st, made, raw = c.send(c.syld, "POST", "/routers", tok, nil, map[string]any{"name": "Cmp router B"})
+	if st != 201 {
+		t.Fatalf("syld create router: %d %s", st, raw)
+	}
+	b := made.(map[string]any)["id"].(string)
+	c.sameSend("POST", "/routers", tok, nil, map[string]any{"name": "cmp ROUTER a"}) // taken
+	for _, id := range []string{a, b} {
+		c.same("/routers/"+id, tok, nil)
+	}
+	c.same("/routers", tok, nil)
+	c.same("/routers/map", tok, nil)
+
+	// changes, each side's read back on both
+	if st, _, raw := c.send(c.syld, "PATCH", "/routers/"+b, tok, nil, map[string]any{"name": " Cmp router B2 ", "site": "Ruiru", "latitude": -1.15,
+		"longitude": 36.96, "enabled": false}); st != 200 {
+		t.Fatalf("syld patch: %d %s", st, raw)
+	}
+	c.same("/routers/"+b, tok, nil)
+	if st, _, raw := c.send(c.django, "PATCH", "/routers/"+b, tok, nil, map[string]any{"enabled": true, "latitude": nil}); st != 200 {
+		t.Fatalf("django patch: %d %s", st, raw)
+	}
+	c.same("/routers/"+b, tok, nil)
+	for _, body := range []map[string]any{{"latitude": 7}, {"name": "x"}, {"mode": "bad"}, {}} {
+		c.sameSend("PATCH", "/routers/"+a, tok, nil, body)
+	}
+	c.sameSend("POST", "/routers/"+a+"/wifi", tok, nil, map[string]any{"name": "  Cmp   Wi-Fi  ", "switch_on": true})
+	c.sameSend("POST", "/routers/"+a+"/wifi", tok, nil, map[string]any{"name": ""})
+	c.sameSend("POST", "/routers/"+a+"/hotspot", tok, nil, nil)
+	c.sameSend("POST", "/routers/"+a+"/pppoe", tok, nil, nil)
+	c.sameSend("POST", "/routers/"+a+"/check", tok, nil, nil)
+	c.sameSend("POST", "/routers/wifi/apply-all", tok, nil, nil)
+
+	// scripts: the starter (its link is signed each time), RouterOS 6 (byte for byte), and each side's link on the other
+	starter := func(base string) (string, string) {
+		_, v, raw := c.send(base, "GET", "/routers/"+a+"/setup-script", tok, nil, nil)
+		m, _ := v.(map[string]any)
+		script, _ := m["script"].(string)
+		if m != nil {
+			m["script"] = setupLink.ReplaceAllString(script, "/routers/setup/T/")
+		}
+		out, _ := json.Marshal(m)
+		_ = raw
+		return string(out), setupLink.FindString(script)
+	}
+	dj, djLink := starter(c.django)
+	gs, goLink := starter(c.syld)
+	if dj != gs || djLink == "" || goLink == "" {
+		t.Errorf("starter differs:\n  django %.400s\n  go     %.400s", dj, gs)
+	}
+	c.same("/routers/"+a+"/setup-script?version=6", tok, nil) // Django moves it to OpenVPN first, then both render the same
+	c.same("/routers/"+a, tok, nil)
+	c.same("/routers/"+a+"/setup-script?version=9", tok, nil)
+	text := func(base, link, file string) (int, string) {
+		req, _ := http.NewRequest("GET", base+"/api/v1"+link+file, nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header.Get("Content-Type") + "\n" + string(b)
+	}
+	for _, link := range []string{djLink, goLink} {
+		ds, dt := text(c.django, link, "6.rsc")
+		gs, gt := text(c.syld, link, "6.rsc")
+		if ds != 200 || ds != gs || dt != gt {
+			t.Errorf("download %s: django %d, go %d\n  django %.300s\n  go     %.300s", link, ds, gs, dt, gt)
+		}
+	}
+	for _, bad := range []string{"/routers/setup/nope/", goLink[:len(goLink)-3] + "xx/"} {
+		ds, dt := text(c.django, bad, "7.rsc")
+		gs, gt := text(c.syld, bad, "7.rsc")
+		if ds != gs || dt != gt {
+			t.Errorf("expired link %s: django %d %q, go %d %q", bad, ds, dt, gs, gt)
+		}
+	}
+	if st, body := text(c.syld, djLink, "7.rsc"); st != 200 || !strings.Contains(body, "syltech-wg") { // back to WireGuard
+		t.Errorf("syld RouterOS 7 download: %d %.200s", st, body)
+	}
+	c.same("/routers/"+a, tok, nil)
+
+	// re-keying: the old link stops working on both sides
+	if st, _, raw := c.send(c.syld, "POST", "/routers/"+a+"/rotate-credentials", tok, nil, nil); st != 200 {
+		t.Fatalf("syld rotate: %d %s", st, raw)
+	}
+	c.same("/routers/"+a, tok, nil)
+	for _, base := range []string{c.django, c.syld} {
+		if st, _ := text(base, goLink, "7.rsc"); st != 404 {
+			t.Errorf("%s: a link from before the new credentials still works (%d)", base, st)
+		}
+	}
+
+	// deleting: one on each side
+	if st, _, raw := c.send(c.syld, "DELETE", "/routers/"+a, tok, nil, nil); st != 200 {
+		t.Fatalf("syld delete: %d %s", st, raw)
+	}
+	if st, _, raw := c.send(c.django, "DELETE", "/routers/"+b, tok, nil, nil); st != 200 {
+		t.Fatalf("django delete: %d %s", st, raw)
+	}
+	for _, id := range []string{a, b} {
+		c.same("/routers/"+id, tok, nil)
+	}
+	var audits int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM audit_auditlog WHERE target_id = ANY($1) AND target_type = 'Router'`, []string{a, b}).Scan(&audits)
+	if audits < 10 {
+		t.Errorf("audit records for the two routers: %d", audits)
 	}
 }

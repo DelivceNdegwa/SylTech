@@ -36,13 +36,19 @@ const customersOn = `(SELECT count(*) FROM subscribers_subscriber s WHERE s.rout
 // Escalate runs every minute: it opens records for routers that are down without one (down before records
 // began, or a missed change), then raises open outages and alerts the ISP when one goes up a level.
 func (s Store) Escalate(ctx context.Context) error {
-	if _, err := s.DB.Exec(ctx, `INSERT INTO routers_routerincident (isp_id, router_id, started_at, cause, customers, severity, notified, note)
+	tag, err := s.DB.Exec(ctx, `INSERT INTO routers_routerincident (isp_id, router_id, started_at, cause, customers, severity, notified, note)
 		SELECT r.isp_id, r.id, LEAST(COALESCE(r.last_seen_at, now()), now()), CASE WHEN r.status = 'error' THEN 'error' ELSE 'offline' END,
 			`+customersOn+`, 'low', '', ''
 		FROM routers_router r WHERE r.enabled AND r.status IN ('offline', 'error') AND r.first_online_at IS NOT NULL
 			AND NOT EXISTS (SELECT 1 FROM routers_routerincident i WHERE i.router_id = r.id AND i.ended_at IS NULL)
-		LIMIT 500 ON CONFLICT (router_id) WHERE ended_at IS NULL DO NOTHING`); err != nil {
+		LIMIT 500 ON CONFLICT (router_id) WHERE ended_at IS NULL DO NOTHING`)
+	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() > 0 { // availability numbers change
+		if _, err := s.DB.Exec(ctx, `SELECT pg_notify('syld_forget', 'avail')`); err != nil {
+			return err
+		}
 	}
 	type open struct {
 		id                      int64

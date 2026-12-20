@@ -14,8 +14,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
+
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"syltech/internal/api"
 	"syltech/internal/base"
@@ -134,8 +137,11 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go api.Listen(ctx, db)
 	apiHandler := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug, Debug: cfg.Debug,
 		TrustedOrigins: cfg.TrustedOrigins, SiteURL: cfg.SiteURL, AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
-		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL}, pay)
+		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL, AllowDirect: cfg.AllowDirect,
+		SetupBase: cfg.SetupBase, Scripts: routers.Scripts{Endpoint: cfg.WGPublicEndpoint, WGSubnet: cfg.WGSubnet,
+			HubPublicKey: hubPublicKey(cfg.WGPrivateKey), OVPNSubnet: cfg.OVPNSubnet, OVPNPort: cfg.OVPNPort}}, pay)
 	apiHandler.Live = lv
+	apiHandler.Routers = rs
 	apiSrv := apiHandler.HTTPServer(cfg.APIAddr)
 	go func() {
 		if err := apiSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -206,4 +212,13 @@ func rotateNow(ring *keyring.Ring) routers.Job {
 			return err
 		}, nil
 	}
+}
+
+// hubPublicKey is the WireGuard hub's public key, which routers' scripts carry ("" without a hub key).
+func hubPublicKey(private string) string {
+	k, err := wgtypes.ParseKey(strings.TrimSpace(private))
+	if err != nil {
+		return ""
+	}
+	return k.PublicKey().String()
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -12,15 +11,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// The hotspot's sign-in page: sends the customer to the ISP's Syltech page. Platform staff can change it
-// (Platform → Settings → Router setup, stored in routers_setuptemplate); this is the default.
-const defaultHotspotLogin = `<html><head><meta http-equiv="refresh" content="0; url={{portal_url}}?mac=$(mac)&ip=$(ip)&login=$(link-login-only)&dst=$(link-orig-esc)"></head><body><a href="{{portal_url}}?mac=$(mac)&ip=$(ip)&login=$(link-login-only)&dst=$(link-orig-esc)">Continue</a></body></html>`
+// The hotspot's sign-in page's default (templates_gen.go): sends the customer to the ISP's Syltech page.
+var defaultHotspotLogin = Spec("hotspot_login").Default
 
 var placeholder = regexp.MustCompile(`\{\{\s*([a-z0-9_]+)\s*\}\}`)
 
@@ -47,31 +44,9 @@ type Site struct {
 	WGPublicEndpoint string // host:port routers dial; its host is allowed through the hotspot when it's an IP
 }
 
-type templateCache struct {
-	mu   sync.Mutex
-	body string
-	at   time.Time
-}
-
-var hotspotTemplate templateCache
-
-// hotspotPage is the sign-in page template in use (saved, or the default), cached for a minute.
+// hotspotPage is the sign-in page template in use (saved, or the default).
 func (rs *Routers) hotspotPage(ctx context.Context) (string, error) {
-	hotspotTemplate.mu.Lock()
-	defer hotspotTemplate.mu.Unlock()
-	if hotspotTemplate.body != "" && time.Since(hotspotTemplate.at) < time.Minute {
-		return hotspotTemplate.body, nil
-	}
-	var body string
-	err := rs.Store.DB.QueryRow(ctx, `SELECT body FROM routers_setuptemplate WHERE key = 'hotspot_login'`).Scan(&body)
-	if errors.Is(err, pgx.ErrNoRows) {
-		body, err = defaultHotspotLogin, nil
-	}
-	if err != nil {
-		return "", err
-	}
-	hotspotTemplate.body, hotspotTemplate.at = body, time.Now()
-	return body, nil
+	return TemplateBody(ctx, rs.Store.DB, "hotspot_login")
 }
 
 // hotspotTarget is where an ISP's hotspots should point now: the rendered sign-in page, the site's host, the
