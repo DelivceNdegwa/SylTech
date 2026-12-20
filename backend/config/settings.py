@@ -151,7 +151,8 @@ PLATFORM_REFRESH_TTL_SECONDS = int(env("PLATFORM_REFRESH_TTL_SECONDS", str(8 * 3
 FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY", "")
 
 # --- Celery ---------------------------------------------------------------
-CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL) or "memory://"  # no Redis: no worker either (syld runs every job)
+# no Redis: no worker either (syld runs every job)
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL) or "memory://"
 CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://redis:6379/2") or None
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
