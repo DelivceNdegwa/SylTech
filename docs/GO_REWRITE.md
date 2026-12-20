@@ -153,6 +153,11 @@ Each step is a whole area in Go. The matching Python service on the test server 
      Django's signed format (a link copied before the switch still works). Deleting a router is one statement
      (routers migration 0020: events, samples and outages go with it; customers and tickets are unlinked). A status
      change or a new outage tells the maps and the availability numbers in the same transaction.
+   - **Live view and speed tests moved** (`/analytics/live/*`, and the customer's own speed test on their account
+     page). The live picture is read straight from the collector's memory in the same process (Django asked syld
+     over HTTP, and before that Redis). A speed test's browser numbers and the router watcher's readings are merged
+     inside one `UPDATE` (`samples || …`), so neither write can overwrite the other. A package's test login and
+     the router watch run as goroutines; a test login is removed by the minute loop, no delayed job.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

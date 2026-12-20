@@ -285,6 +285,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareVouchers(t, c, db, isp, ownerTok)
 	compareSubscribers(t, c, db, isp, ownerTok)
 	compareRouters(t, c, db, isp, ownerTok, superTok)
+	compareDevices(t, c, s, db, isp, ownerTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1044,4 +1045,222 @@ func compareRouters(t *testing.T, c *comparer, db *pgxpool.Pool, isp, tok, super
 	if audits < 10 {
 		t.Errorf("audit records for the two routers: %d", audits)
 	}
+}
+
+// strip drops keys that differ by nature (ids, times, random logins) from a JSON value, everywhere in it.
+func strip(v any, keys ...string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for _, k := range keys {
+			delete(x, k)
+		}
+		for k := range x {
+			x[k] = strip(x[k], keys...)
+		}
+	case []any:
+		for i := range x {
+			x[i] = strip(x[i], keys...)
+		}
+	}
+	return v
+}
+
+func (c *comparer) alike(what string, ds, gs int, dv, gv any, keys ...string) {
+	c.t.Helper()
+	if ds != gs {
+		c.t.Errorf("%s: status django %d, go %d (%v / %v)", what, ds, gs, short(dv), short(gv))
+		return
+	}
+	if ds == 422 {
+		dv, gv = fieldsOnly(dv), fieldsOnly(gv)
+	}
+	var out []string
+	diff("", strip(dv, keys...), strip(gv, keys...), &out)
+	if len(out) > 0 {
+		c.t.Errorf("%s (%d):\n  %s", what, ds, strings.Join(out, "\n  "))
+	}
+}
+
+// Service availability → Customers: the live picture, issues, the Live monitor, disconnects and speed tests (staff
+// and the customer's own), each write made on both sides and read back.
+func compareDevices(t *testing.T, c *comparer, s *Server, db *pgxpool.Pool, isp, tok string) {
+	ctx := context.Background()
+	start := time.Now()
+	var made []int64
+	t.Cleanup(func() {
+		_, _ = db.Exec(context.Background(), `DELETE FROM devices_speedtest WHERE id = ANY($1) OR created_at >= $2 AND isp_id = $3`, made, start, isp)
+	})
+	var router, site string
+	_ = db.QueryRow(ctx, `SELECT id::text, site FROM routers_router WHERE isp_id = $1 ORDER BY site = '', name LIMIT 1`, isp).Scan(&router, &site)
+	// one issue of each kind (the test database has none), open and closed, worded from their evidence
+	subRows, _ := db.Query(ctx, `SELECT id::text FROM subscribers_subscriber WHERE isp_id = $1 ORDER BY created_at LIMIT 8`, isp)
+	subIDs, _ := pgx.CollectRows(subRows, pgx.RowTo[string])
+	seeds := []struct {
+		kind, ev string
+		anomaly  bool
+		ended    bool
+	}{{"paid_offline", `{"last_seen": "2026-12-01T18:05:09.123456+00:00"}`, false, false}, {"paid_offline", `{"last_seen": null}`, false, true},
+		{"reconnects", `{"times": 4, "device": "Galaxy A14"}`, false, false}, {"weak_signal", `{"signal": -79, "ap": "Roof AP"}`, false, false},
+		{"weak_signal", `{"signal": -80, "ap": ""}`, false, true}, {"no_limit", `{"package": "Home 5"}`, true, false},
+		{"over_plan", `{"mbps": 12.0, "plan_mbps": 5.5}`, true, false}, {"after_expiry", `{"ended": null}`, true, true},
+		{"sharing", `{}`, true, false}}
+	var seeded []int64
+	for i, x := range seeds {
+		if len(subIDs) == 0 {
+			break
+		}
+		var id int64
+		ended := any(nil)
+		if x.ended {
+			ended = time.Now().Add(-time.Hour)
+		}
+		if err := db.QueryRow(ctx, `INSERT INTO devices_customerissue (isp_id, subscriber_id, router_id, kind, anomaly, started_at, last_seen_at, ended_at, evidence)
+			VALUES ($1, $2, $3, $4, $5, now() - interval '2 hours', now(), $6, $7) RETURNING id`, isp, subIDs[i%len(subIDs)], router, x.kind, x.anomaly,
+			ended, x.ev).Scan(&id); err != nil {
+			t.Log("seed issue:", err) // the one-open-per-kind rule: skip
+			continue
+		}
+		seeded = append(seeded, id)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(context.Background(), `DELETE FROM devices_customerissue WHERE id = ANY($1)`, seeded)
+	})
+	var withIssue, home string
+	_ = db.QueryRow(ctx, `SELECT subscriber_id::text FROM devices_customerissue WHERE isp_id = $1 ORDER BY ended_at IS NULL DESC, id DESC LIMIT 1`, isp).Scan(&withIssue)
+	_ = db.QueryRow(ctx, `SELECT id::text FROM subscribers_subscriber WHERE isp_id = $1 AND username <> '' AND package_id IS NOT NULL
+		ORDER BY kind DESC, created_at LIMIT 1`, isp).Scan(&home)
+	paths := []string{"/analytics/live/issues", "/analytics/live/issues?status=closed", "/analytics/live/issues?group=anomalies",
+		"/analytics/live/issues?group=unhealthy&kind=pppoe", "/analytics/live/issues?page=1", "/analytics/live/issues?page=2&limit=5",
+		"/analytics/live/issues?status=closed&limit=3&before=999999999", "/analytics/live/issues?limit=500", "/analytics/live/issues?group=bad",
+		"/analytics/live/issues?site=" + url.QueryEscape(site), "/analytics/live/issues?router=" + router, "/analytics/live/issues?router=bad",
+		"/analytics/live/devices", "/analytics/live/devices?problems=true&q=a", "/analytics/live/devices?page_size=5",
+		"/analytics/live/monitor", "/analytics/live/monitor?kind=pppoe", "/analytics/live/monitor?kind=hotspot&status=offline3d",
+		"/analytics/live/monitor?status=disabled&q=a", "/analytics/live/monitor?page=2&page_size=10", "/analytics/live/monitor?router=" + router,
+		"/analytics/live/monitor?status=bogus", "/analytics/live/monitor?page_size=9", "/analytics/live/monitor?status=unknown",
+		"/analytics/live/subscriber/bad", "/analytics/live/subscriber/00000000-0000-0000-0000-000000000000",
+		"/analytics/live/speed-tests", "/analytics/live/speed-tests?subscriber=bad", "/analytics/live/speed-tests/999999999",
+		"/analytics/live/speed-tests/x"}
+	for _, id := range []string{withIssue, home} {
+		if id != "" {
+			paths = append(paths, "/analytics/live/subscriber/"+id, "/analytics/live/speed-tests?subscriber="+id)
+		}
+	}
+	for _, p := range paths {
+		c.same(p, tok, nil)
+	}
+	for _, p := range []string{"/analytics/live", "/analytics/live?kind=pppoe", "/analytics/live?kind=hotspot", "/analytics/live?router=" + router,
+		"/analytics/live?site=" + url.QueryEscape(site), "/analytics/live?kind=bad"} {
+		ds, dv, _ := c.get(c.django, p, tok, nil)
+		gs, gv, _ := c.get(c.syld, p, tok, nil)
+		c.alike(p, ds, gs, dv, gv, "at")
+	}
+	// keyset: Django's next page, read on both
+	if _, page, _ := c.get(c.django, "/analytics/live/issues?status=closed&limit=2", tok, nil); page != nil {
+		if next, ok := page.(map[string]any)["next"].(float64); ok {
+			c.same(fmt.Sprintf("/analytics/live/issues?status=closed&limit=2&before=%d", int64(next)), tok, nil)
+		}
+	}
+
+	// writes that are refused the same way
+	for _, b := range []any{map[string]any{}, map[string]any{"target": "nope"}, map[string]any{"target": "customer", "subscriber_id": "bad"},
+		map[string]any{"target": "customer", "subscriber_id": "00000000-0000-0000-0000-000000000000"},
+		map[string]any{"target": "package", "package_id": "00000000-0000-0000-0000-000000000000"},
+		map[string]any{"target": "profile"}, map[string]any{"target": "profile", "bandwidth_id": "00000000-0000-0000-0000-000000000000"},
+		map[string]any{"target": "profile", "bandwidth_id": "00000000-0000-0000-0000-000000000000", "kind": "dsl"}} {
+		c.sameSend("POST", "/analytics/live/speed-tests", tok, nil, b)
+	}
+	for _, b := range []any{map[string]any{"router_id": router, "kind": "pppoe"}, map[string]any{"router_id": router, "kind": "dsl", "login": "x"},
+		map[string]any{"router_id": "00000000-0000-0000-0000-000000000000", "kind": "pppoe", "login": "cmp-nobody"},
+		map[string]any{"router_id": router, "kind": "pppoe", "login": "cmp-nobody"}} {
+		c.sameSend("POST", "/analytics/live/monitor/disconnect", tok, nil, b)
+	}
+	_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE action = 'router.session_cut' AND created_at >= $1`, start)
+
+	// a test started on each side, finished on each side, read back on both
+	volatile := []string{"id", "created_at", "finished_at", "router_check"}
+	run := func(what string, start func(base string) (int, any), finish func(base string, id int64) (int, any), get func(id int64) string, keys ...string) {
+		ds, dv := start(c.django)
+		gs, gv := start(c.syld)
+		idOf := func(v any) int64 { m, _ := v.(map[string]any); f, _ := m["id"].(float64); return int64(f) }
+		did, gid := idOf(dv), idOf(gv)
+		c.alike(what+": start", ds, gs, dv, gv, append(volatile, keys...)...)
+		if ds != 200 || gs != 200 {
+			return
+		}
+		made = append(made, did, gid)
+		if finish != nil {
+			ds, dv = finish(c.django, did)
+			gs, gv = finish(c.syld, gid)
+			c.alike(what+": result", ds, gs, dv, gv, append(volatile, keys...)...)
+		}
+		for _, id := range []int64{did, gid} { // each side's test, read on both
+			if get == nil {
+				break
+			}
+			ds, dv, _ := c.get(c.django, get(id), tok, nil)
+			gs, gv, _ := c.get(c.syld, get(id), tok, nil)
+			c.alike(what+": read", ds, gs, dv, gv, "router_check")
+		}
+	}
+	result := map[string]any{"down_kbps": 9500, "up_kbps": 4100, "peak_down_kbps": 15000, "peak_up_kbps": 6000, "latency_ms": 12,
+		"jitter_ms": 3, "server": "Nairobi (NBO)", "down_samples": []int{1000, 9000, 15000}, "up_samples": []int{4000}}
+	staffFinish := func(base string, id int64) (int, any) {
+		st, v, _ := c.send(base, "POST", fmt.Sprintf("/analytics/live/speed-tests/%d/result", id), tok, nil, result)
+		return st, v
+	}
+	staffGet := func(id int64) string { return fmt.Sprintf("/analytics/live/speed-tests/%d", id) }
+	if home != "" {
+		run("customer test", func(base string) (int, any) {
+			st, v, _ := c.send(base, "POST", "/analytics/live/speed-tests", tok, nil, map[string]any{"target": "customer", "subscriber_id": home})
+			return st, v
+		}, staffFinish, staffGet)
+	}
+	var pkg, bw string
+	_ = db.QueryRow(ctx, `SELECT id::text, bandwidth_id::text FROM packages_package WHERE isp_id = $1 AND is_active AND bandwidth_id IS NOT NULL
+		ORDER BY kind, price LIMIT 1`, isp).Scan(&pkg, &bw)
+	if pkg != "" {
+		run("package test", func(base string) (int, any) {
+			st, v, _ := c.send(base, "POST", "/analytics/live/speed-tests", tok, nil, map[string]any{"target": "package", "package_id": pkg})
+			return st, v
+		}, func(base string, id int64) (int, any) { // the tester signed in: watch it, then report
+			st, v, _ := c.send(base, "POST", fmt.Sprintf("/analytics/live/speed-tests/%d/run", id), tok, nil, nil)
+			if st != 200 {
+				return st, v
+			}
+			return staffFinish(base, id)
+		}, staffGet, "login", "password")
+		run("profile test", func(base string) (int, any) {
+			st, v, _ := c.send(base, "POST", "/analytics/live/speed-tests", tok, nil, map[string]any{"target": "profile", "bandwidth_id": bw})
+			return st, v
+		}, nil, staffGet, "login", "password")
+	}
+	c.same("/analytics/live/speed-tests", tok, nil)
+	c.sameSend("POST", "/analytics/live/speed-tests/999999999/result", tok, nil, result)
+	c.sameSend("POST", "/analytics/live/speed-tests/1/result", tok, nil, map[string]any{"down_kbps": 1.5})
+	c.sameSend("POST", "/analytics/live/speed-tests/1/result", tok, nil, map[string]any{"down_kbps": -1})
+
+	// the customer's own test, from their account page
+	if home == "" {
+		return
+	}
+	subs, err := s.custSubs(ctx, custByIDs, isp, []string{home})
+	if err != nil || len(subs) == 0 {
+		t.Fatal("customer", err)
+	}
+	whole, _ := s.wholeCustomer(ctx, subs[0])
+	cust := s.custToken(isp, whole)["token"].(string)
+	run("customer's own test", func(base string) (int, any) {
+		st, v, _ := c.send(base, "POST", "/customer/me/services/"+home+"/speed-test", cust, nil, nil)
+		return st, v
+	}, func(base string, id int64) (int, any) {
+		st, v, _ := c.send(base, "POST", fmt.Sprintf("/customer/me/speed-tests/%d/result", id), cust, nil, result)
+		return st, v
+	}, nil)
+	for _, p := range []string{"/customer/me/services/" + home + "/speed-tests", "/customer/me/services/00000000-0000-0000-0000-000000000000/speed-tests"} {
+		ds, dv, _ := c.get(c.django, p, cust, nil)
+		gs, gv, _ := c.get(c.syld, p, cust, nil)
+		c.alike(p, ds, gs, dv, gv, volatile...)
+	}
+	c.sameSend("POST", "/customer/me/speed-tests/999999999/result", cust, nil, result)
+	c.sameSend("POST", "/customer/me/services/00000000-0000-0000-0000-000000000000/speed-test", cust, nil, nil)
 }
