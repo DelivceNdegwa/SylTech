@@ -238,8 +238,8 @@ func TestSameAsDjango(t *testing.T) {
 	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-owner-%d@example.test", stamp), "Compare Owner", false, "").Scan(&owner)
 	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-super-%d@example.test", stamp), "Compare Super", true, "super_admin").Scan(&super)
 	_ = db.QueryRow(ctx, insert, fmt.Sprintf("cmp-support-%d@example.test", stamp), "Compare Support", true, "support").Scan(&support)
-	_, err = db.Exec(ctx, `INSERT INTO tenancy_membership (id, created_at, updated_at, role, is_active, isp_id, user_id)
-		VALUES ((SELECT COALESCE(max(id), 0) + 1 FROM tenancy_membership), now(), now(), 'owner', true, $1, $2)`, isp, owner)
+	_, err = db.Exec(ctx, `INSERT INTO tenancy_membership (created_at, updated_at, role, is_active, isp_id, user_id)
+		VALUES (now(), now(), 'owner', true, $1, $2)`, isp, owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +287,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareRouters(t, c, db, isp, ownerTok, superTok)
 	compareDevices(t, c, s, db, isp, ownerTok)
 	compareAnalytics(t, c, ownerTok)
+	compareTeam(t, c, db, isp, owner, super, ownerTok, superTok, supportTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1287,4 +1288,144 @@ func compareAnalytics(t *testing.T, c *comparer, tok string) {
 			c.alike(page+q, ds, gs, tidy(dv), tidy(gv))
 		}
 	}
+}
+
+// Settings → Team and Platform → Staff: invitations, refusals, access changes and fresh links, on both.
+func compareTeam(t *testing.T, c *comparer, db *pgxpool.Pool, isp, owner, super, ownerTok, superTok, supportTok string) {
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	var addons []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(addons, '{}') FROM tenancy_isp WHERE id = $1`, isp).Scan(&addons)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = $2 WHERE id = $1`, isp, addons)
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE target_id IN (SELECT id::text FROM accounts_user WHERE email LIKE 'cmp-inv-%')`)
+		_, _ = db.Exec(ctx, `DELETE FROM mail_email WHERE "to" LIKE 'cmp-inv-%'`)
+		_, _ = db.Exec(ctx, `DELETE FROM tenancy_membership WHERE user_id IN (SELECT id FROM accounts_user WHERE email LIKE 'cmp-inv-%')`)
+		_, _ = db.Exec(ctx, `DELETE FROM accounts_user WHERE email LIKE 'cmp-inv-%'`)
+	})
+	setTeam := func(on bool) {
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = COALESCE(addons, '{}') || jsonb_build_object('team', $2::boolean) WHERE id = $1`, isp, on)
+	}
+	var ownerEmail, superEmail string
+	_ = db.QueryRow(ctx, `SELECT email FROM accounts_user WHERE id = $1`, owner).Scan(&ownerEmail)
+	_ = db.QueryRow(ctx, `SELECT email FROM accounts_user WHERE id = $1`, super).Scan(&superEmail)
+	forget := func(addr string) { // undo Django's invitation so syld makes the same one from the same start
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE target_id IN (SELECT id::text FROM accounts_user WHERE email = $1)`, addr)
+		_, _ = db.Exec(ctx, `DELETE FROM mail_email WHERE "to" = $1`, addr)
+		_, _ = db.Exec(ctx, `DELETE FROM tenancy_membership WHERE user_id IN (SELECT id FROM accounts_user WHERE email = $1)`, addr)
+		_, _ = db.Exec(ctx, `DELETE FROM accounts_user WHERE email = $1`, addr)
+	}
+	both := func(method, path, tok string, body any, keys ...string) (any, any) {
+		ds, dv, _ := c.send(c.django, method, path, tok, nil, body)
+		gs, gv, _ := c.send(c.syld, method, path, tok, nil, body)
+		c.alike(method+" "+path, ds, gs, dv, gv, keys...)
+		return dv, gv
+	}
+	idOf := func(v any, key string) string {
+		m, _ := v.(map[string]any)
+		inner, _ := m[key].(map[string]any)
+		if inner == nil {
+			inner = m
+		}
+		s, _ := inner["user_id"].(string)
+		if s == "" {
+			s, _ = inner["id"].(string)
+		}
+		return s
+	}
+
+	// ---- Settings → Team
+	setTeam(false)
+	c.same("/isp/team", ownerTok, nil)
+	member := fmt.Sprintf("cmp-inv-m%d@example.com", stamp)
+	good := map[string]any{"email": strings.ToUpper(member[:3]) + member[3:], "full_name": "  Compare   Member ", "role": "support"}
+	c.sameSend("POST", "/isp/team", ownerTok, nil, good) // add-on off
+	setTeam(true)
+	c.same("/isp/team", ownerTok, nil)
+	for _, b := range []any{map[string]any{}, map[string]any{"email": "nope", "full_name": "A", "role": "owner"},
+		map[string]any{"email": member, "full_name": "Compare", "role": "boss"},
+		map[string]any{"email": superEmail, "full_name": "Compare", "role": "support"},
+		map[string]any{"email": ownerEmail, "full_name": "Compare", "role": "admin"}} {
+		c.sameSend("POST", "/isp/team", ownerTok, nil, b)
+	}
+	_, _, _ = c.send(c.django, "POST", "/isp/team", ownerTok, nil, good)
+	ds, dv, _ := c.get(c.django, "/isp/team", ownerTok, nil)
+	forget(member)
+	gs, gv, _ := c.get(c.syld, "/isp/team", ownerTok, nil)
+	_ = gs
+	dsI, dvI, _ := c.send(c.django, "POST", "/isp/team", ownerTok, nil, good)
+	dID := idOf(dvI, "member")
+	forget(member)
+	gsI, gvI, _ := c.send(c.syld, "POST", "/isp/team", ownerTok, nil, good)
+	id := idOf(gvI, "member")
+	c.alike("POST /isp/team (new person)", dsI, gsI, dvI, gvI, "user_id", "token")
+	if id == "" || dID == "" {
+		t.Fatalf("invite: django %v, go %v", short(dvI), short(gvI))
+	}
+	gs, gv, _ = c.get(c.syld, "/isp/team", ownerTok, nil)
+	c.alike("GET /isp/team after invite", ds, gs, dv, gv, "user_id")
+	var mails int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM mail_email WHERE "to" = $1 AND kind = 'invite'`, member).Scan(&mails)
+	if mails != 1 {
+		t.Errorf("invite email queued %d times", mails)
+	}
+	c.sameSend("POST", "/isp/team", ownerTok, nil, good) // already on the team
+	for _, x := range []struct {
+		path string
+		body any
+	}{{"/isp/team/" + owner, map[string]any{"role": "admin"}}, {"/isp/team/00000000-0000-0000-0000-000000000000", map[string]any{}},
+		{"/isp/team/bad", map[string]any{}}, {"/isp/team/" + id, map[string]any{"role": "owner"}}} {
+		c.sameSend("PATCH", x.path, ownerTok, nil, x.body)
+	}
+	both("PATCH", "/isp/team/"+id, ownerTok, map[string]any{"role": "finance"})
+	both("PATCH", "/isp/team/"+id, ownerTok, map[string]any{"is_active": false})
+	c.sameSend("POST", "/isp/team/"+id+"/link", ownerTok, nil, nil) // inactive
+	setTeam(false)
+	c.sameSend("PATCH", "/isp/team/"+id, ownerTok, nil, map[string]any{"is_active": true}) // add-on off
+	setTeam(true)
+	both("PATCH", "/isp/team/"+id, ownerTok, map[string]any{"is_active": true, "role": "technician"})
+	both("POST", "/isp/team/"+id+"/link", ownerTok, nil, "token")
+	c.sameSend("POST", "/isp/team/"+owner+"/link", ownerTok, nil, nil)
+	c.sameSend("POST", "/isp/team/00000000-0000-0000-0000-000000000000/link", ownerTok, nil, nil)
+	_, _ = db.Exec(ctx, `UPDATE accounts_user SET password = 'pbkdf2_sha256$1$x$y' WHERE id = $1`, id)
+	c.sameSend("POST", "/isp/team/"+id+"/link", ownerTok, nil, nil) // already joined
+	c.same("/isp/team", superTok, map[string]string{"X-Assist-ISP": isp})
+	var changed int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM audit_auditlog WHERE action = 'isp.staff_changed' AND target_id = $1`, id).Scan(&changed)
+	if changed < 3 {
+		t.Errorf("staff_changed recorded %d times", changed)
+	}
+
+	// ---- Platform → Staff
+	c.same("/platform/staff", superTok, nil)
+	c.same("/platform/staff", supportTok, nil)
+	staffer := fmt.Sprintf("cmp-inv-s%d@example.com", stamp)
+	sgood := map[string]any{"email": staffer, "full_name": "Compare  Staffer", "role": "tech"}
+	for _, b := range []any{map[string]any{}, map[string]any{"email": "x@", "full_name": "B", "role": "owner"},
+		map[string]any{"email": ownerEmail, "full_name": "Compare", "role": "tech"},
+		map[string]any{"email": strings.ToUpper(superEmail), "full_name": "Compare", "role": "tech"}} {
+		c.sameSend("POST", "/platform/staff", superTok, nil, b)
+	}
+	dsI, dvI, _ = c.send(c.django, "POST", "/platform/staff", superTok, nil, sgood)
+	forget(staffer)
+	gsI, gvI, _ = c.send(c.syld, "POST", "/platform/staff", superTok, nil, sgood)
+	sid := idOf(gvI, "staff")
+	c.alike("POST /platform/staff", dsI, gsI, dvI, gvI, "id", "token", "date_joined")
+	c.sameSend("POST", "/platform/staff", superTok, nil, sgood) // already staff
+	for _, x := range []struct {
+		path string
+		body any
+	}{{"/platform/staff/" + super, map[string]any{"is_active": false}}, {"/platform/staff/" + super, map[string]any{"role": "tech"}},
+		{"/platform/staff/" + owner, map[string]any{}}, {"/platform/staff/bad", map[string]any{}},
+		{"/platform/staff/" + sid, map[string]any{"role": "boss"}}} {
+		c.sameSend("PATCH", x.path, superTok, nil, x.body)
+	}
+	both("PATCH", "/platform/staff/"+sid, superTok, map[string]any{"role": "support"}, "date_joined")
+	both("PATCH", "/platform/staff/"+sid, superTok, map[string]any{"is_active": false}, "date_joined")
+	c.sameSend("POST", "/platform/staff/"+sid+"/link", superTok, nil, nil) // inactive
+	both("PATCH", "/platform/staff/"+sid, superTok, map[string]any{"is_active": true}, "date_joined")
+	both("POST", "/platform/staff/"+sid+"/link", superTok, nil, "token", "date_joined")
+	c.sameSend("POST", "/platform/staff/"+owner+"/link", superTok, nil, nil)
+	c.same("/platform/staff", superTok, nil)
 }

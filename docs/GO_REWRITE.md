@@ -162,6 +162,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      is now syld). Each page is a few grouped queries on the (isp, time) indexes, money summed and rounded in
      Postgres, kept a minute per ISP and period in memory (Django used Redis). Ties are ordered by name, so the
      page doesn't reshuffle between loads.
+   - **Team and platform staff moved** (`/isp/team`, `/platform/staff`). An invitation, its email and its audit
+     record are one transaction (Django queued the email after the fact). Demoting or removing a super admin locks
+     the other super admins' rows, so two people can't remove each other at once. Role names now match Django's
+     ("Administrator", "Customer support"), which also fixes the invitation page already in syld.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

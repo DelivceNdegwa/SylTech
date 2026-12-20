@@ -22,7 +22,7 @@ const (
 var platformRoleNames = map[string]string{roleSuper: "Super admin", roleNetwork: "Network admin", roleTech: "Tech",
 	roleSupport: "Customer support", roleFinance: "Finance"}
 
-var ispRoleNames = map[string]string{owner: "Owner", admin: "Admin", ispSupport: "Support", ispFinance: "Finance",
+var ispRoleNames = map[string]string{owner: "Owner", admin: "Administrator", ispSupport: "Customer support", ispFinance: "Finance",
 	technician: "Technician"}
 
 var assistRoles = map[string]bool{roleSuper: true, roleSupport: true, roleNetwork: true, roleTech: true}
