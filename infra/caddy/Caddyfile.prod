@@ -63,31 +63,9 @@
 		file_server
 	}
 
-	# Moved to Go (syld), group by group: signing in and signing up, the payment providers' callbacks, alerts, places,
-	# the activity logs, the hotspot portal, customers' accounts, packages, tickets, vouchers, customers, routers (with
-	# Platform → Network and the setup templates), all analytics, team and staff, security, the ISP's own business and
-	# Platform → Overview, ISPs, plans and tariff, billing (both sides), site content, SMS, payment settings, exports, health
-	# and the development pages: every API route. Django is left only for its admin and migrations.
-	@syld {
-		path /api/v1/auth/* /api/v1/platform-auth/* /api/v1/payments/mpesa/callback/* /api/v1/payments/kopokopo/callback/* /api/v1/pay/c2b/*
-		path /api/v1/notifications /api/v1/notifications/* /api/v1/geo/*
-		path /api/v1/isp/activity /api/v1/isp/activity/* /api/v1/platform/activity /api/v1/platform/activity/*
-		path /api/v1/portal /api/v1/portal/* /api/v1/customer /api/v1/customer/*
-		path /api/v1/bandwidths /api/v1/bandwidths/* /api/v1/packages /api/v1/packages/* /api/v1/package-sync /api/v1/package-sync/*
-		path /api/v1/tickets /api/v1/tickets/* /api/v1/isp/support /api/v1/isp/support/* /api/v1/platform/inbox /api/v1/platform/inbox/*
-		path /api/v1/vouchers/* /api/v1/subscribers /api/v1/subscribers/*
-		path /api/v1/routers /api/v1/routers/* /api/v1/platform/network /api/v1/platform/network/* /api/v1/platform/router-setup /api/v1/platform/router-setup/*
-		path /api/v1/analytics /api/v1/analytics/*
-		path /api/v1/isp/team /api/v1/isp/team/* /api/v1/platform/staff /api/v1/platform/staff/*
-		path /api/v1/platform/security /api/v1/platform/security/*
-		path /api/v1/tiers /api/v1/tariff /api/v1/isp/current /api/v1/isp/qr /api/v1/isp/setup /api/v1/isp/listing
-		path /api/v1/platform/stats /api/v1/platform/tariff /api/v1/platform/tiers /api/v1/platform/tiers/* /api/v1/platform/isps /api/v1/platform/isps/*
-		path /api/v1/platform/onboarding/* /api/v1/platform/addon-pricing
-		path /api/v1/isp/billing /api/v1/isp/billing/* /api/v1/platform/billing/*
-		path /api/v1/isp/sms/* /api/v1/platform/sms/*
-		path /api/v1/isp/payments /api/v1/isp/payments/* /api/v1/platform/payments /api/v1/platform/payments/*
-		path /api/v1/exports/* /api/v1/health /api/v1/dev/*
-	}
+	# The whole API is syld's (Go), moved group by group with every answer checked against Django's. Django is left
+	# only for its admin until the switch-over.
+	@syld path /api/*
 	# the site editor sends long texts (a guide is up to 100 000 characters)
 	@syldContent path /api/v1/site/* /api/v1/platform/content/*
 	handle @syldContent {
@@ -109,7 +87,7 @@
 		}
 	}
 
-	@backend path /api/* /django-admin/*
+	@backend path /django-admin/*
 	handle @backend {
 		request_body {
 			max_size 2MB

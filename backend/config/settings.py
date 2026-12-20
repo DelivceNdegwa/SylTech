@@ -120,6 +120,8 @@ CACHES = {
                     "max_connections": 64},
     }
 }
+if not REDIS_URL and not TESTING:  # Go rewrite: no Redis; Django is left with its admin, a cache in memory does
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache", "TIMEOUT": 300}}
 
 # --- Auth -----------------------------------------------------------------
 AUTH_USER_MODEL = "accounts.User"
@@ -149,8 +151,8 @@ PLATFORM_REFRESH_TTL_SECONDS = int(env("PLATFORM_REFRESH_TTL_SECONDS", str(8 * 3
 FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY", "")
 
 # --- Celery ---------------------------------------------------------------
-CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL)
-CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://redis:6379/2")
+CELERY_BROKER_URL = env("CELERY_BROKER_URL", REDIS_URL) or "memory://"  # no Redis: no worker either (syld runs every job)
+CELERY_RESULT_BACKEND = env("CELERY_RESULT_BACKEND", "redis://redis:6379/2") or None
 CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_TASK_TIME_LIMIT = 120

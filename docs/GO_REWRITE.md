@@ -206,11 +206,15 @@ Each step is a whole area in Go. The matching Python service on the test server 
      checks the database (syld's cache is in its own memory). The development stand-ins (the phone, the hotspot,
      the paybill, the SMS and mail inboxes) exist only on a development machine, as before.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
-   - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
+   - **Redis and pgbouncer removed** (test server first): Caddy sends all of `/api/*` to syld; Django is left with
+     its admin only (one worker, four threads), straight to Postgres with its small cache in memory, and starts no
+     jobs (no worker exists: syld runs them all). Two containers and the Redis volume's work are gone; syld never
+     used either. The local development compose file changes with the switch-over (it still runs the old stack).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
    server runs `syld` and is resized down. What only Django needed goes with it, rebuilt nowhere: the Django admin
    (`/django-admin`; the platform console covers staff work, agreed 2026-12-20) with Caddy's `/static` route and
-   its volume, Django's own tables (sessions, contenttypes, admin log, migration history), Redis and pgbouncer.
+   its volume, Django's own tables (sessions, contenttypes, admin log, migration history); Redis and pgbouncer
+   already went before it.
    Signed links and customer sessions keep Django's format only until then.
 
 ## Observability (after the switch)

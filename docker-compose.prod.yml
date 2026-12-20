@@ -2,9 +2,9 @@
 # Images are built by GitHub Actions and pulled from ghcr.io (the server never builds).
 # Deployed by infra/ansible/deploy.yml:  IMAGE_TAG=<git sha> docker compose -f docker-compose.prod.yml up -d
 #
-#   https://$DOMAIN      -> Caddy -> Next.js (/), Django API (/api/v1), admin (/django-admin), static files
+#   https://$DOMAIN      -> Caddy -> Next.js (/), syld (/api/v1), Django admin (/django-admin), static files
 #   udp/51820            -> WireGuard hub (routers' tunnels)
-# Postgres and Redis are never published.
+# Postgres is never published. No Redis and no pgbouncer: syld keeps its cache in memory and holds one small pool.
 
 name: syltech
 
@@ -15,11 +15,17 @@ x-logging: &logging
 x-backend: &backend
   image: ghcr.io/delivcendegwa/syltech-api:${IMAGE_TAG:-latest}
   env_file: .env
-  environment:
+  environment: &django-env   # straight to Postgres, cache in memory (an older .env still names pgbouncer and Redis)
     GO_GATEWAY: "1"   # Go rewrite: syld owns the tunnels (backend/config/settings.py)
+    DB_HOST: postgres
+    DB_PORT: "5432"
+    DB_CONN_MAX_AGE: "60"
+    REDIS_URL: ""
+    REDIS_CACHE_URL: ""
+    CELERY_BROKER_URL: ""
+    CELERY_RESULT_BACKEND: ""
   depends_on:
-    pgbouncer: { condition: service_started }
-    redis: { condition: service_healthy }
+    postgres: { condition: service_healthy }
     migrate: { condition: service_completed_successfully }
   restart: unless-stopped
   logging: *logging
@@ -45,46 +51,12 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  pgbouncer:
-    image: edoburu/pgbouncer:v1.25.2-p0
-    environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_USER: ${POSTGRES_USER}
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
-      DB_NAME: ${POSTGRES_DB}
-      AUTH_TYPE: scram-sha-256
-      POOL_MODE: transaction
-      LISTEN_PORT: "6432"
-      MAX_CLIENT_CONN: "1000"
-      DEFAULT_POOL_SIZE: "30"
-      MAX_PREPARED_STATEMENTS: "200"
-    depends_on:
-      postgres: { condition: service_healthy }
-    mem_limit: 64m
-    restart: unless-stopped
-    logging: *logging
-
-  redis:
-    image: redis:7.4-alpine
-    command: redis-server --appendonly yes --maxmemory 192mb --maxmemory-policy noeviction
-    volumes: [redisdata:/data]
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 30
-    mem_limit: 256m
-    restart: unless-stopped
-    logging: *logging
-
-  # One-shot per deploy: migrations (straight to Postgres, not through PgBouncer) and static files.
+  # One-shot per deploy: migrations and the admin's static files.
   migrate:
     image: ghcr.io/delivcendegwa/syltech-api:${IMAGE_TAG:-latest}
     env_file: .env
     environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
+      <<: *django-env
       PGOPTIONS: "-c statement_timeout=0 -c lock_timeout=0"
     command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput --clear -v 0"
     volumes: [static:/app/staticfiles]
@@ -93,12 +65,13 @@ services:
     restart: "no"
     logging: *logging
 
+  # Django: only its admin now (the API is syld's), until the switch-over.
   api:
     <<: *backend
-    environment:   # replaces x-backend's map (YAML merges one level), so GO_GATEWAY is repeated here
-      GO_GATEWAY: "1"
-      WEB_CONCURRENCY: "2"
-      WEB_THREADS: "8"
+    environment:   # replaces x-backend's map (YAML merges one level), so the Django settings are merged in again
+      <<: *django-env
+      WEB_CONCURRENCY: "1"
+      WEB_THREADS: "4"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
       interval: 15s
@@ -161,7 +134,6 @@ services:
 
 volumes:
   pgdata:
-  redisdata:
   static:
   caddydata:
   caddyconfig:
