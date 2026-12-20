@@ -47,6 +47,7 @@ func (s *Server) routes() {
 	s.voucherRoutes()
 	s.subscriberRoutes()
 	s.deviceRoutes()
+	s.analyticsRoutes()
 	s.routerRoutes()
 	s.availabilityRoutes()
 }

@@ -75,7 +75,7 @@
 		path /api/v1/tickets /api/v1/tickets/* /api/v1/isp/support /api/v1/isp/support/* /api/v1/platform/inbox /api/v1/platform/inbox/*
 		path /api/v1/vouchers/* /api/v1/subscribers /api/v1/subscribers/*
 		path /api/v1/routers /api/v1/routers/* /api/v1/platform/network /api/v1/platform/network/* /api/v1/platform/router-setup /api/v1/platform/router-setup/*
-		path /api/v1/analytics/availability /api/v1/analytics/incidents /api/v1/analytics/down-now /api/v1/analytics/live /api/v1/analytics/live/*
+		path /api/v1/analytics /api/v1/analytics/*
 		# still Django: registering a new ISP
 		not path /api/v1/auth/register-isp
 	}

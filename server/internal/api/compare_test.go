@@ -286,6 +286,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareSubscribers(t, c, db, isp, ownerTok)
 	compareRouters(t, c, db, isp, ownerTok, superTok)
 	compareDevices(t, c, s, db, isp, ownerTok)
+	compareAnalytics(t, c, ownerTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1263,4 +1264,27 @@ func compareDevices(t *testing.T, c *comparer, s *Server, db *pgxpool.Pool, isp,
 	}
 	c.sameSend("POST", "/customer/me/speed-tests/999999999/result", cust, nil, result)
 	c.sameSend("POST", "/customer/me/services/00000000-0000-0000-0000-000000000000/speed-test", cust, nil, nil)
+}
+
+func compareAnalytics(t *testing.T, c *comparer, tok string) {
+	// rows that tie (same count or total) come back in any order from Django: sort both sides the same way
+	tidy := func(v any) any {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return v
+		}
+		for _, k := range []string{"packages", "failures", "gateways", "by_area"} {
+			if rows, ok := m[k].([]any); ok {
+				sort.SliceStable(rows, func(i, j int) bool { return fmt.Sprint(rows[i]) < fmt.Sprint(rows[j]) })
+			}
+		}
+		return v
+	}
+	for _, page := range []string{"/analytics/payments", "/analytics/customers"} {
+		for _, q := range []string{"", "?days=7", "?days=60", "?days=90", "?days=1", "?days=0", "?days=91", "?days=x"} {
+			ds, dv, _ := c.get(c.django, page+q, tok, nil)
+			gs, gv, _ := c.get(c.syld, page+q, tok, nil)
+			c.alike(page+q, ds, gs, tidy(dv), tidy(gv))
+		}
+	}
 }

@@ -158,6 +158,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      over HTTP, and before that Redis). A speed test's browser numbers and the router watcher's readings are merged
      inside one `UPDATE` (`samples || …`), so neither write can overwrite the other. A package's test login and
      the router watch run as goroutines; a test login is removed by the minute loop, no delayed job.
+   - **Payment and customer analytics moved** (`/analytics/payments`, `/analytics/customers`; all of `/analytics`
+     is now syld). Each page is a few grouped queries on the (isp, time) indexes, money summed and rounded in
+     Postgres, kept a minute per ISP and period in memory (Django used Redis). Ties are ordered by name, so the
+     page doesn't reshuffle between loads.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
