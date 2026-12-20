@@ -309,7 +309,7 @@ func (in *profileIn) check() error {
 		if e := required("name", *in.Name, 2, 120); e != nil {
 			f["name"] = e.Message
 		} else if v := strings.Join(strings.Fields(*in.Name), " "); len([]rune(v)) < 2 {
-			f["name"] = "Value error, Enter at least 2 characters."
+			f["name"] = "Enter at least 2 characters."
 		} else {
 			*in.Name = v
 		}
@@ -328,7 +328,7 @@ func (in *profileIn) check() error {
 		if p, ok := normalizePhone(*in.Phone); ok {
 			*in.Phone = p
 		} else {
-			f["phone"] = "Value error, Enter a valid " + phoneHelp + "."
+			f["phone"] = "Enter a valid " + phoneHelp + "."
 		}
 	}
 	if len(in.Addons) > 0 && string(in.Addons) != "null" {

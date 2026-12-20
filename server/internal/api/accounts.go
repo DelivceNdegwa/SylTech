@@ -51,6 +51,7 @@ func (s *Server) routes() {
 	s.teamRoutes()
 	s.securityRoutes()
 	s.ispRoutes()
+	s.platformRoutes()
 	s.routerRoutes()
 	s.availabilityRoutes()
 }

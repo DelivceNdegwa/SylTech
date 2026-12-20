@@ -63,9 +63,10 @@
 		file_server
 	}
 
-	# Moved to Go (syld), group by group: signing in (registering a new ISP stays in Django until tenancy moves),
-	# the payment providers' callbacks, alerts, places, the activity logs, the hotspot portal, customers' accounts, packages, tickets, vouchers, customers, routers
-	# (with Platform → Network and the setup templates), router availability, and the live view with its speed tests.
+	# Moved to Go (syld), group by group: signing in and signing up, the payment providers' callbacks, alerts, places,
+	# the activity logs, the hotspot portal, customers' accounts, packages, tickets, vouchers, customers, routers (with
+	# Platform → Network and the setup templates), all analytics, team and staff, security, the ISP's own business and
+	# Platform → Overview, ISPs, plans and tariff. Still Django: billing, site content, SMS, payment settings, exports.
 	@syld {
 		path /api/v1/auth/* /api/v1/platform-auth/* /api/v1/payments/mpesa/callback/* /api/v1/payments/kopokopo/callback/* /api/v1/pay/c2b/*
 		path /api/v1/notifications /api/v1/notifications/* /api/v1/geo/*
@@ -79,8 +80,8 @@
 		path /api/v1/isp/team /api/v1/isp/team/* /api/v1/platform/staff /api/v1/platform/staff/*
 		path /api/v1/platform/security /api/v1/platform/security/*
 		path /api/v1/tiers /api/v1/tariff /api/v1/isp/current /api/v1/isp/qr /api/v1/isp/setup /api/v1/isp/listing
-		# still Django: registering a new ISP
-		not path /api/v1/auth/register-isp
+		path /api/v1/platform/stats /api/v1/platform/tariff /api/v1/platform/tiers /api/v1/platform/tiers/* /api/v1/platform/isps /api/v1/platform/isps/*
+		path /api/v1/platform/onboarding/* /api/v1/platform/addon-pricing
 	}
 	handle @syld {
 		request_body {

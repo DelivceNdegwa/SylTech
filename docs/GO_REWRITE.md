@@ -174,6 +174,12 @@ Each step is a whole area in Go. The matching Python service on the test server 
      The profile change, its audit records, staff losing access when Team is switched off and the hotspot page
      refresh (`pg_notify`) are one transaction. QR codes are drawn by syld (SVG and PNG from `rsc.io/qr`'s grid,
      no image library); the bill uses the same tariff code as the monthly invoice (`billing.LoadTariffs`).
+   - **Platform overview, ISPs, plans, tariff and sign-up moved** (`/platform/stats`, `/platform/isps/*`,
+     `/platform/tiers/*`, `/platform/tariff`, `/platform/onboarding/*`, `/platform/addon-pricing`,
+     `/auth/register-isp`). Opening an account (owner, ISP, membership, audit) is one transaction; a hand-over's
+     request, alert and email commit together. A status change now also refreshes the public pages (Django's
+     didn't). Where Django failed (a plan code used twice: a 500; marking paid or moving a trial while syld was
+     unreachable: a 500) syld answers properly. Django's bare `{"detail": "Not Found"}` becomes the usual error shape.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

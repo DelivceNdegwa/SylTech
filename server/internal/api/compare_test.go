@@ -290,6 +290,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareTeam(t, c, db, isp, owner, super, ownerTok, superTok, supportTok)
 	compareSecurity(t, c, db, superTok, supportTok)
 	compareISP(t, c, s, db, isp, ownerTok, superTok)
+	comparePlatform(t, c, db, isp, superTok, supportTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1572,4 +1573,228 @@ func compareISP(t *testing.T, c *comparer, s *Server, db *pgxpool.Pool, isp, own
 	var support string
 	_ = db.QueryRow(ctx, `SELECT u.id::text FROM accounts_user u WHERE NOT u.is_platform_admin LIMIT 1`).Scan(&support)
 	_ = s
+}
+
+// Platform → Overview, Tariff, plans, ISPs and onboarding, and opening an account (sign-up and staff adding one).
+// Plans, the tariff and the add-on price are put back; every account made is removed.
+func comparePlatform(t *testing.T, c *comparer, db *pgxpool.Pool, isp, superTok, supportTok string) {
+	ctx := context.Background()
+	stamp := time.Now().UnixNano()
+	var tiers, bands, pricing []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(t), '[]') FROM tenancy_tier t`).Scan(&tiers)
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(b), '[]') FROM tenancy_tariffband b`).Scan(&bands)
+	_ = db.QueryRow(ctx, `SELECT row_to_json(p) FROM billing_addonpricing p WHERE id = 1`).Scan(&pricing)
+	gone := func(email string) {
+		ctx := context.Background()
+		var ids []string
+		rows, _ := db.Query(ctx, `SELECT i.id::text FROM tenancy_isp i JOIN accounts_user u ON u.id = i.owner_id WHERE u.email LIKE $1`, email)
+		ids, _ = pgx.CollectRows(rows, pgx.RowTo[string])
+		for _, q := range []string{`DELETE FROM audit_auditlog WHERE isp_id = ANY($1::uuid[])`, `DELETE FROM notifications_notification WHERE isp_id = ANY($1::uuid[])`,
+			`DELETE FROM support_platformticket WHERE isp_id = ANY($1::uuid[])`, `DELETE FROM mail_email WHERE isp_id = ANY($1::uuid[])`,
+			`DELETE FROM tenancy_membership WHERE isp_id = ANY($1::uuid[])`, `DELETE FROM payments_paymentprofile WHERE isp_id = ANY($1::uuid[])`,
+			`DELETE FROM tenancy_isp WHERE id = ANY($1::uuid[])`} {
+			if _, err := db.Exec(ctx, q, ids); err != nil {
+				t.Logf("clean up %q: %v", q, err)
+			}
+		}
+		_, _ = db.Exec(ctx, `DELETE FROM mail_email WHERE "to" LIKE $1`, email)
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE actor_id IN (SELECT id FROM accounts_user WHERE email LIKE $1)`, email)
+		if _, err := db.Exec(ctx, `DELETE FROM accounts_user WHERE email LIKE $1`, email); err != nil {
+			t.Logf("clean up users: %v", err)
+		}
+	}
+	gone("cmp-isp-%") // anything an interrupted run left
+	added := fmt.Sprintf("cmp-isp-a%d@example.com", stamp)
+	signed := fmt.Sprintf("cmp-isp-s%d@example.com", stamp)
+	t.Cleanup(func() {
+		ctx := context.Background()
+		gone("cmp-isp-%")
+		_, _ = db.Exec(ctx, `DELETE FROM tenancy_tier WHERE code LIKE 'cmp-%'`)
+		_, _ = db.Exec(ctx, `UPDATE tenancy_tier t SET name = x.name, is_default_signup = x.is_default_signup, price_monthly = x.price_monthly
+			FROM json_populate_recordset(NULL::tenancy_tier, $1) x WHERE x.id = t.id`, tiers)
+		_, _ = db.Exec(ctx, `DELETE FROM tenancy_tariffband`)
+		_, _ = db.Exec(ctx, `INSERT INTO tenancy_tariffband SELECT * FROM json_populate_recordset(NULL::tenancy_tariffband, $1)`, bands)
+		_, _ = db.Exec(ctx, `DELETE FROM billing_addonpricing`)
+		if pricing != nil {
+			_, _ = db.Exec(ctx, `INSERT INTO billing_addonpricing SELECT * FROM json_populate_record(NULL::billing_addonpricing, $1)`, pricing)
+		}
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE action IN ('tariff.updated', 'tier.created', 'tier.updated', 'platform.addon_pricing')
+			AND created_at >= now() - interval '1 hour' AND actor_id IN (SELECT id FROM accounts_user WHERE email LIKE 'cmp-%')`)
+	})
+	tidy := func(v any, keys ...string) any { // ties (same fee, same count) come back in any order
+		if m, ok := v.(map[string]any); ok {
+			for _, k := range keys {
+				if rows, ok := m[k].([]any); ok {
+					sort.SliceStable(rows, func(i, j int) bool { return fmt.Sprint(rows[i]) < fmt.Sprint(rows[j]) })
+				}
+			}
+		}
+		return v
+	}
+	both := func(method, path, tok string, body any, keys ...string) (any, any) {
+		ds, dv, _ := c.send(c.django, method, path, tok, nil, body)
+		gs, gv, _ := c.send(c.syld, method, path, tok, nil, body)
+		c.alike(method+" "+path, ds, gs, tidy(dv, "top_isps", "by_tier"), tidy(gv, "top_isps", "by_tier"), keys...)
+		return dv, gv
+	}
+	var county string
+	_ = db.QueryRow(ctx, `SELECT county FROM routers_router WHERE county <> '' GROUP BY county ORDER BY count(*) DESC LIMIT 1`).Scan(&county)
+	for _, p := range []string{"/platform/stats", "/platform/stats?county=" + url.QueryEscape(county), "/platform/stats?county=Nowhere"} {
+		both("GET", p, superTok, nil)
+	}
+	for _, p := range []string{"/platform/tariff", "/platform/tiers", "/platform/addon-pricing", "/platform/isps", "/platform/isps?page=2&page_size=5",
+		"/platform/isps?q=net", "/platform/isps?status=active&tier=" + "starter", "/platform/isps?status=gone", "/platform/isps?page_size=101",
+		"/platform/isps/bad/setup", "/platform/isps/" + isp + "/setup"} {
+		c.same(p, superTok, nil)
+	}
+	c.same("/platform/stats", supportTok, nil)
+	c.same("/platform/tiers", supportTok, nil)
+
+	// tariff
+	for _, b := range []any{map[string]any{}, map[string]any{"kind": "dsl", "bands": []any{}},
+		map[string]any{"kind": "pppoe", "bands": []any{map[string]any{"up_to": 0, "monthly_fee": "1.234"}, map[string]any{"per_subscriber": -1}}},
+		map[string]any{"kind": "pppoe", "bands": []any{map[string]any{"monthly_fee": 100}, map[string]any{"up_to": 50, "monthly_fee": 200}}},
+		map[string]any{"kind": "pppoe", "bands": []any{map[string]any{"up_to": 50, "monthly_fee": 100}, map[string]any{"up_to": 50, "monthly_fee": 200}}}} {
+		c.sameSend("PUT", "/platform/tariff", superTok, nil, b)
+	}
+	for _, b := range []any{map[string]any{"kind": "hotspot", "bands": []any{map[string]any{"up_to": 100, "monthly_fee": "500", "per_subscriber": 2.5},
+		map[string]any{"monthly_fee": 1500}}}} {
+		both("PUT", "/platform/tariff", superTok, b)
+	}
+	c.sameSend("PUT", "/platform/tariff", supportTok, nil, map[string]any{"kind": "pppoe", "bands": []any{map[string]any{"monthly_fee": 1}}})
+
+	// plans
+	for _, b := range []any{map[string]any{}, map[string]any{"code": "Bad Code", "name": "x", "price_monthly": "-1", "trial_days": 0, "max_staff": 0}} {
+		c.sameSend("POST", "/platform/tiers", superTok, nil, b)
+	}
+	ds, dv, _ := c.send(c.django, "POST", "/platform/tiers", superTok, nil, map[string]any{"code": "cmp-d", "name": "Compare plan", "price_monthly": 999.5,
+		"max_routers": 3, "features": map[string]any{"sms": true}, "sort_order": 90})
+	gs, gv, _ := c.send(c.syld, "POST", "/platform/tiers", superTok, nil, map[string]any{"code": "cmp-g", "name": "Compare plan", "price_monthly": 999.5,
+		"max_routers": 3, "features": map[string]any{"sms": true}, "sort_order": 90})
+	gTier := int64(gv.(map[string]any)["id"].(float64))
+	dTier := int64(dv.(map[string]any)["id"].(float64))
+	c.alike("POST /platform/tiers", ds, gs, dv, gv, "id", "code", "price_monthly") // Django echoes the price as typed; the list below compares it
+	if st, v, _ := c.send(c.syld, "POST", "/platform/tiers", superTok, nil, map[string]any{"code": "cmp-g", "name": "Again"}); st != 409 {
+		t.Errorf("a code twice: %d %v", st, short(v)) // Django fails with a 500 here
+	}
+	for _, b := range []any{map[string]any{"name": "y"}, map[string]any{"max_routers": -1}} {
+		c.sameSend("PATCH", fmt.Sprintf("/platform/tiers/%d", gTier), superTok, nil, b)
+	}
+	c.sameSend("PATCH", "/platform/tiers/x", superTok, nil, map[string]any{})
+	for _, b := range []any{map[string]any{"name": "Compare plan 2", "price_monthly": "10", "max_routers": nil, "is_public": false},
+		map[string]any{"is_default_signup": true}} {
+		ds, dv, _ := c.send(c.django, "PATCH", fmt.Sprintf("/platform/tiers/%d", dTier), superTok, nil, b)
+		gs, gv, _ := c.send(c.syld, "PATCH", fmt.Sprintf("/platform/tiers/%d", gTier), superTok, nil, b)
+		c.alike("PATCH /platform/tiers", ds, gs, dv, gv, "id", "code", "price_monthly")
+	}
+	c.same("/platform/tiers", superTok, nil)
+	_, _ = db.Exec(ctx, `UPDATE tenancy_tier SET is_default_signup = false WHERE code LIKE 'cmp-%'`)
+	_, _ = db.Exec(ctx, `UPDATE tenancy_tier t SET is_default_signup = x.is_default_signup FROM json_populate_recordset(NULL::tenancy_tier, $1) x
+		WHERE x.id = t.id`, tiers)
+
+	// adding an ISP: Django's, undone, then syld's from the same start
+	for _, b := range []any{map[string]any{}, map[string]any{"isp_name": "x", "owner_name": "y", "email": "no", "phone": "12", "addons": []string{"team"},
+		"trial_minutes": 0}} {
+		c.sameSend("POST", "/platform/isps", superTok, nil, b)
+	}
+	// Django's "not found" is {"detail": ...}; syld answers in the usual error shape: the status must match
+	sameStatus := func(method, path string, body any) {
+		ds, dv, _ := c.send(c.django, method, path, superTok, nil, body)
+		gs, gv, _ := c.send(c.syld, method, path, superTok, nil, body)
+		if ds != gs {
+			t.Errorf("%s %s: django %d %v, go %d %v", method, path, ds, short(dv), gs, short(gv))
+		}
+	}
+	sameStatus("POST", "/platform/isps", map[string]any{"isp_name": "Compare Net", "owner_name": "Owner", "email": "cmp-x@example.com",
+		"phone": "0712345678", "tier_id": 999999})
+	add := map[string]any{"isp_name": "Compare Nét Ltd", "owner_name": " Compare Owner ", "email": strings.ToUpper(added), "phone": "0712 345 678",
+		"addons": []string{"vouchers", "sms"}, "trial_minutes": 90}
+	ds, dv, _ = c.send(c.django, "POST", "/platform/isps", superTok, nil, add)
+	gone(added)
+	gs, gv, _ = c.send(c.syld, "POST", "/platform/isps", superTok, nil, add)
+	m, _ := gv.(map[string]any)
+	row, _ := m["isp"].(map[string]any)
+	newISP, _ := row["id"].(string)
+	if newISP == "" {
+		t.Fatalf("add ISP: %d %v", gs, gv)
+	}
+	c.alike("POST /platform/isps", ds, gs, dv, gv, "id", "token", "created_at", "trial_ends_at")
+	c.sameSend("POST", "/platform/isps", superTok, nil, add) // email taken
+	var mails int
+	_ = db.QueryRow(ctx, `SELECT count(*) FROM mail_email WHERE "to" = $1 AND kind = 'invite'`, added).Scan(&mails)
+	if mails != 1 {
+		t.Errorf("owner invitation queued %d times", mails)
+	}
+	both("POST", "/platform/isps/"+newISP+"/invite", superTok, nil, "token", "created_at", "trial_ends_at")
+	c.sameSend("POST", "/platform/isps/"+isp+"/invite", superTok, nil, nil)
+	sameStatus("POST", "/platform/isps/00000000-0000-0000-0000-000000000000/invite", nil)
+	c.same("/platform/isps/"+newISP+"/setup", superTok, nil)
+	both("POST", "/platform/onboarding/"+newISP+"/handover", superTok, map[string]any{"message": " Router is in. "}, "ticket_id")
+	c.sameSend("POST", "/platform/onboarding/"+newISP+"/handover", superTok, nil, map[string]any{"message": strings.Repeat("m", 2001)})
+	var alerts, tickets int
+	_ = db.QueryRow(ctx, `SELECT (SELECT count(*) FROM notifications_notification WHERE isp_id = $1), (SELECT count(*) FROM support_platformticket WHERE isp_id = $1)`,
+		newISP).Scan(&alerts, &tickets)
+	if alerts != 2 || tickets != 2 {
+		t.Errorf("hand-over: %d alerts, %d requests", alerts, tickets)
+	}
+	for _, b := range []any{map[string]any{"status": "gone", "paid": false, "trial_ends_at": "soon"}, map[string]any{"tier_id": 999999}} {
+		sameStatus("PATCH", "/platform/isps/"+newISP, b)
+	}
+	var reset []byte
+	_ = db.QueryRow(ctx, `SELECT row_to_json(i) FROM tenancy_isp i WHERE id = $1`, newISP).Scan(&reset)
+	undo := func() {
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp i SET status = x.status, paid_at = x.paid_at, trial_ends_at = x.trial_ends_at, tier_id = x.tier_id,
+			tier_expires_at = x.tier_expires_at FROM json_populate_record(NULL::tenancy_isp, $2) x WHERE i.id = $1`, newISP, reset)
+	}
+	expire := func() {
+		undo()
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET status = 'expired', trial_ends_at = now() - interval '1 hour' WHERE id = $1`, newISP)
+	}
+	for _, b := range []any{map[string]any{"status": "suspended"}, map[string]any{"tier_id": dTier, "tier_expires_at": "2027-06-01T00:00:00+03:00"},
+		map[string]any{"tier_expires_at": nil}} {
+		expire()
+		ds, dv, _ := c.send(c.django, "PATCH", "/platform/isps/"+newISP, superTok, nil, b)
+		expire()
+		gs, gv, _ := c.send(c.syld, "PATCH", "/platform/isps/"+newISP, superTok, nil, b)
+		c.alike(fmt.Sprintf("PATCH /platform/isps %v", b), ds, gs, dv, gv, "trial_ends_at") // set by the test just before
+	}
+	// the trial and "paid": local Django fails telling syld to refresh the public pages (a 500), so syld's alone
+	for _, x := range []struct {
+		body   any
+		status string
+		paid   bool
+	}{{map[string]any{"trial_ends_at": "2030-01-02T03:04:05Z"}, "active", false}, {map[string]any{"trial_ends_at": "2026-01-02T10:00:00"}, "expired", false},
+		{map[string]any{"paid": true}, "active", true}, {map[string]any{"trial_ends_at": "2030-01-02T03:04:05Z", "status": "suspended"}, "suspended", false}} {
+		expire()
+		gs, gv, _ := c.send(c.syld, "PATCH", "/platform/isps/"+newISP, superTok, nil, x.body)
+		m, _ := gv.(map[string]any)
+		if gs != 200 || m["status"] != x.status || (m["paid_at"] != nil) != x.paid {
+			t.Errorf("PATCH /platform/isps %v: %d %v", x.body, gs, short(gv))
+		}
+	}
+	undo()
+
+	// add-on price
+	for _, b := range []any{map[string]any{}, map[string]any{"staff_monthly_fee": "1.001"}, map[string]any{"staff_monthly_fee": 100001}} {
+		c.sameSend("PUT", "/platform/addon-pricing", superTok, nil, b)
+	}
+	// Django echoes the fee as typed ("75.5"); syld answers what is stored ("75.50"), as the GET does
+	both("PUT", "/platform/addon-pricing", superTok, map[string]any{"staff_monthly_fee": "75.5"}, "staff_monthly_fee")
+	c.same("/platform/addon-pricing", superTok, nil)
+	both("PUT", "/platform/addon-pricing", superTok, map[string]any{"staff_monthly_fee": 75.50}, "staff_monthly_fee")
+	c.same("/platform/addon-pricing", superTok, nil)
+
+	// public sign-up
+	for _, b := range []any{map[string]any{}, map[string]any{"isp_name": "Compare Sign", "owner_name": "Owner", "email": signed, "phone": "0712345678",
+		"password": "password"}, map[string]any{"isp_name": "Compare Sign", "owner_name": "Owner", "email": signed, "phone": "0712345678",
+		"password": "12345678901"}} {
+		c.sameSend("POST", "/auth/register-isp", "", nil, b)
+	}
+	up := map[string]any{"isp_name": "Compare Sign-up", "owner_name": "Sign Owner", "email": signed, "phone": "+254712345678",
+		"password": "Kilimanjaro#2026", "addons": []string{"reports"}}
+	ds, dv, _ = c.send(c.django, "POST", "/auth/register-isp", "", nil, up)
+	gone(signed)
+	gs, gv, _ = c.send(c.syld, "POST", "/auth/register-isp", "", nil, up)
+	c.alike("POST /auth/register-isp", ds, gs, dv, gv, "access", "id", "isp_id", "expires_at", "access_expires_at")
+	c.sameSend("POST", "/auth/register-isp", "", nil, up) // email taken
 }
