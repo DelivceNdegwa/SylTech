@@ -289,6 +289,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareAnalytics(t, c, ownerTok)
 	compareTeam(t, c, db, isp, owner, super, ownerTok, superTok, supportTok)
 	compareSecurity(t, c, db, superTok, supportTok)
+	compareISP(t, c, s, db, isp, ownerTok, superTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -1495,4 +1496,80 @@ func compareSecurity(t *testing.T, c *comparer, db *pgxpool.Pool, superTok, supp
 	c.sameSend("POST", "/platform/security/rotate/00000000-0000-0000-0000-000000000000", superTok, nil, nil)
 	c.sameSend("POST", "/platform/security/rotate-now", supportTok, nil, nil)
 	c.same("/platform/security", superTok, nil)
+}
+
+// The ISP's own business: plans, tariff, the profile (read and changed), setup steps, the listing and QR codes.
+func compareISP(t *testing.T, c *comparer, s *Server, db *pgxpool.Pool, isp, ownerTok, superTok string) {
+	ctx := context.Background()
+	var saved []byte
+	_ = db.QueryRow(ctx, `SELECT json_build_object('name', name, 'email', email, 'phone', phone, 'addons', addons, 'wifi_name', wifi_name)
+		FROM tenancy_isp WHERE id = $1`, isp).Scan(&saved)
+	var staffWas []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(id), '[]') FROM tenancy_membership WHERE isp_id = $1 AND is_active`, isp).Scan(&staffWas)
+	start := time.Now()
+	restore := func() {
+		ctx := context.Background()
+		_, _ = db.Exec(ctx, `UPDATE tenancy_isp i SET name = j->>'name', email = j->>'email', phone = j->>'phone', addons = j->'addons',
+			wifi_name = j->>'wifi_name' FROM (SELECT $2::jsonb j) x WHERE i.id = $1`, isp, saved)
+		_, _ = db.Exec(ctx, `UPDATE tenancy_membership SET is_active = true WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)::bigint)`, staffWas)
+	}
+	t.Cleanup(func() {
+		restore()
+		_, _ = db.Exec(context.Background(), `DELETE FROM audit_auditlog WHERE isp_id = $1 AND action IN ('isp.profile_updated', 'isp.charges_accepted')
+			AND created_at >= $2`, isp, start)
+	})
+	for _, p := range []string{"/tiers", "/tariff"} {
+		c.same(p, "", nil)
+	}
+	for _, p := range []string{"/isp/current", "/isp/setup", "/isp/listing", "/isp/qr?target=nope", "/isp/qr?fmt=gif"} {
+		c.same(p, ownerTok, nil)
+	}
+	c.same("/isp/current", superTok, map[string]string{"X-Assist-ISP": isp})
+	c.same("/isp/current", "", nil)
+	// pictures: syld's own drawing (not byte for byte Django's), so checked for what they are
+	for _, x := range []struct{ q, ctype, start string }{{"", "image/svg+xml", "<svg"}, {"?fmt=png&download=1", "image/png", "\x89PNG"},
+		{"?target=wifi", "image/svg+xml", "<svg"}} {
+		req, _ := http.NewRequest("GET", c.syld+"/api/v1/isp/qr"+x.q, nil)
+		req.Header.Set("Authorization", "Bearer "+ownerTok)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != x.ctype || !strings.HasPrefix(string(body), x.start) {
+			t.Errorf("qr%s: %d %s %.20q", x.q, res.StatusCode, res.Header.Get("Content-Type"), body)
+		}
+		if strings.Contains(x.q, "download") && !strings.Contains(res.Header.Get("Content-Disposition"), "-packages-qr.png") {
+			t.Errorf("qr download: %q", res.Header.Get("Content-Disposition"))
+		}
+	}
+
+	for _, b := range []any{map[string]any{"name": " a "}, map[string]any{"name": "x", "email": "nope", "phone": "123"},
+		map[string]any{"addons": map[string]any{"wifi": true}}, map[string]any{"addons": map[string]any{"sms": "maybe"}},
+		map[string]any{"wifi_name": strings.Repeat("w", 65)}, map[string]any{"accept_charges": []string{"vouchers"}},
+		map[string]any{"accept_charges": []string{"sms", "team", "sms"}}} {
+		c.sameSend("PATCH", "/isp/current", ownerTok, nil, b)
+	}
+	var on map[string]bool
+	_ = json.Unmarshal(func() []byte {
+		var a []byte
+		_ = db.QueryRow(ctx, `SELECT addons FROM tenancy_isp WHERE id = $1`, isp).Scan(&a)
+		return a
+	}(), &on)
+	for _, b := range []any{map[string]any{}, map[string]any{"name": "  Compare   Networks  ", "phone": "0712 345 678", "email": "Ops@Example.com"},
+		map[string]any{"wifi_name": "  Compare\tWi-Fi  " + strings.Repeat("é", 20)}, map[string]any{"wifi_name": "   "},
+		map[string]any{"addons": map[string]any{"team": !on["team"], "sms": !on["sms"]}},
+		map[string]any{"addons": map[string]any{"team": !on["team"], "sms": !on["sms"]}, "accept_charges": []string{"sms", "team"}},
+		map[string]any{"addons": map[string]any{"team": false, "vouchers": !on["vouchers"]}, "name": nil}} {
+		restore()
+		ds, dv, _ := c.send(c.django, "PATCH", "/isp/current", ownerTok, nil, b)
+		restore()
+		gs, gv, _ := c.send(c.syld, "PATCH", "/isp/current", ownerTok, nil, b)
+		c.alike(fmt.Sprintf("PATCH /isp/current %v", b), ds, gs, dv, gv)
+	}
+	restore()
+	var support string
+	_ = db.QueryRow(ctx, `SELECT u.id::text FROM accounts_user u WHERE NOT u.is_platform_admin LIMIT 1`).Scan(&support)
+	_ = s
 }

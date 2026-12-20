@@ -98,6 +98,9 @@ const (
 // Test: the gateway is in test mode.
 func (m gatewayMode) Test() bool { return m.test }
 
+// Charge: what a test prompt asks for, in cents.
+func (m gatewayMode) Charge() int64 { return m.charge }
+
 // ConfigOf reads an ISP's payment setup (nil isp: Syltech's own).
 func ConfigOf(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row

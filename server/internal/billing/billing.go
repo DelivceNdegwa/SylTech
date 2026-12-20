@@ -117,7 +117,7 @@ func BandFor(n int, table []Band) *Band {
 // Tariffs are both tables of bands, in order.
 type Tariffs map[string][]Band
 
-func loadTariffs(ctx context.Context, db *pgxpool.Pool) (Tariffs, error) {
+func LoadTariffs(ctx context.Context, db *pgxpool.Pool) (Tariffs, error) {
 	rows, err := db.Query(ctx, `SELECT kind, up_to, monthly_fee::text, per_subscriber::text, currency FROM tenancy_tariffband
 		ORDER BY kind, up_to ASC NULLS LAST`)
 	if err != nil {
@@ -340,7 +340,7 @@ func (b *Invoices) Roll(ctx context.Context) error {
 	}
 	today := now.In(messages.Nairobi)
 	day := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
-	t, err := loadTariffs(ctx, b.DB)
+	t, err := LoadTariffs(ctx, b.DB)
 	if err != nil {
 		return err
 	}

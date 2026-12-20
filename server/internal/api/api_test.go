@@ -266,13 +266,6 @@ func TestSignIn(t *testing.T) {
 	t.Cleanup(db.Close) // registered first, so it runs after the test's own cleanups
 	s := New(db, nil, Config{SigningKey: "jwt-test-key", SecretKey: "test-secret-key", SiteURL: "https://example.test",
 		AccessTTL: 15 * time.Minute, RefreshTTL: 14 * 24 * time.Hour, PlatformAccess: 10 * time.Minute, PlatformRefresh: 8 * time.Hour}, nil)
-	s.handle("GET /isp/current", ispAuth, func(r *Request) (int, any, error) {
-		ten, err := s.tenant(r)
-		if err != nil {
-			return 0, nil, err
-		}
-		return 200, map[string]any{"id": ten.ISP.ID, "role": ten.Role, "assist": ten.Assisting}, nil
-	})
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 
@@ -294,8 +287,8 @@ func TestSignIn(t *testing.T) {
 	if err := db.QueryRow(ctx, insert, adminEmail, "Paul Admin", hash, true, roleSupport).Scan(&padmin); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, `INSERT INTO tenancy_membership (id, created_at, updated_at, role, is_active, isp_id, user_id)
-		VALUES ((SELECT COALESCE(max(id), 0) + 1 FROM tenancy_membership), now(), now(), 'finance', true, $1, $2)`, isp, staff); err != nil {
+	if _, err := db.Exec(ctx, `INSERT INTO tenancy_membership (created_at, updated_at, role, is_active, isp_id, user_id)
+		VALUES (now(), now(), 'finance', true, $1, $2)`, isp, staff); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -392,7 +385,7 @@ func TestSignIn(t *testing.T) {
 		b["user"].(map[string]any)["platform_access"].(map[string]any)["isps"] != "write" {
 		t.Fatalf("platform login: %d %v", st, b)
 	}
-	if st, b := p.do("GET", "/isp/current", nil, "X-Assist-ISP", isp); st != 200 || b["role"] != admin || b["assist"] != true {
+	if st, b := p.do("GET", "/isp/current", nil, "X-Assist-ISP", isp); st != 200 || b["role"] != admin {
 		t.Fatalf("assist: %d %v", st, b)
 	}
 	if st, _ := p.do("GET", "/auth/me", nil); st != 401 {
@@ -477,8 +470,8 @@ func TestNotificationsAndPrefs(t *testing.T) {
 	_ = db.QueryRow(ctx, `INSERT INTO accounts_user (id, email, full_name, phone, password, is_active, is_staff, is_platform_admin, is_superuser,
 		platform_role, token_version, tour, date_joined) VALUES (gen_random_uuid(), $1, 'N Test', '', '!', true, false, false, false, '', 0, '{}', now())
 		RETURNING id::text`, fmt.Sprintf("notif-%d@example.test", time.Now().UnixNano())).Scan(&user)
-	_, _ = db.Exec(ctx, `INSERT INTO tenancy_membership (id, created_at, updated_at, role, is_active, isp_id, user_id)
-		VALUES ((SELECT COALESCE(max(id), 0) + 1 FROM tenancy_membership), now(), now(), 'admin', true, $1, $2)`, isp, user)
+	_, _ = db.Exec(ctx, `INSERT INTO tenancy_membership (created_at, updated_at, role, is_active, isp_id, user_id)
+		VALUES (now(), now(), 'admin', true, $1, $2)`, isp, user)
 	var first int64
 	_ = db.QueryRow(ctx, `INSERT INTO notifications_notification (kind, severity, title, body, link, created_at, isp_id)
 		SELECT 'router_up', 'info', 'go-notif ' || g, '', '', now(), $1 FROM generate_series(1, 5) g RETURNING id`, isp).Scan(&first)

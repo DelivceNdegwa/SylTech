@@ -170,6 +170,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      deadline (no job queue). A payment mode change and its audit record commit together with
      `pg_notify('syld_forget', 'mode')`, so the next payment reads the new mode. The settings row is made on first
      use, as before.
+   - **The ISP's own business moved** (`/tiers`, `/tariff`, `/isp/current`, `/isp/qr`, `/isp/setup`, `/isp/listing`).
+     The profile change, its audit records, staff losing access when Team is switched off and the hotspot page
+     refresh (`pg_notify`) are one transaction. QR codes are drawn by syld (SVG and PNG from `rsc.io/qr`'s grid,
+     no image library); the bill uses the same tariff code as the monthly invoice (`billing.LoadTariffs`).
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

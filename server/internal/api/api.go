@@ -160,6 +160,16 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 		_, _ = w.Write(d.Data)
 		return
 	}
+	if p, ok := body.(picture); ok { // a QR code: the browser may keep it a few minutes, for this person only
+		w.Header().Set("Content-Type", p.Type)
+		w.Header().Set("Cache-Control", "private, max-age=300")
+		if p.Download != "" {
+			w.Header().Set("Content-Disposition", `attachment; filename="`+p.Download+`"`)
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write(p.Data)
+		return
+	}
 	if p, ok := body.(plainText); ok {
 		writePlain(w, p)
 		return

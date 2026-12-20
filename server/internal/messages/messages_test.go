@@ -314,8 +314,8 @@ func TestAlertsAreEmailedToTheRolesTheyConcernOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		w.cleanups = append(w.cleanups, `DELETE FROM accounts_user WHERE id = '`+uid+`'`)
-		if _, err := w.db.Exec(ctx, `INSERT INTO tenancy_membership (id, created_at, updated_at, role, is_active, isp_id, user_id)
-			VALUES ((SELECT COALESCE(max(id), 0) + 1 FROM tenancy_membership), now(), now(), $3, true, $1, $2)`, w.isp, uid, role); err != nil {
+		if _, err := w.db.Exec(ctx, `INSERT INTO tenancy_membership (created_at, updated_at, role, is_active, isp_id, user_id)
+			VALUES (now(), now(), $3, true, $1, $2)`, w.isp, uid, role); err != nil {
 			t.Fatal(err)
 		}
 	}

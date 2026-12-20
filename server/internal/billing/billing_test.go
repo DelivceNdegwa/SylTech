@@ -96,7 +96,7 @@ func TestInvoiceOpensAccruesAndCloses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tariffs, err := loadTariffs(ctx, p)
+	tariffs, err := LoadTariffs(ctx, p)
 	if err != nil {
 		t.Fatal(err)
 	}
