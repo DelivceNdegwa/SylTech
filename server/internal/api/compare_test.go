@@ -6,6 +6,8 @@ package api
 //	DJANGO_URL=http://127.0.0.1:18000 COMPARE_SECRET=... TEST_DATABASE_URL=... go test -run TestSameAsDjango ./internal/api/
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -296,6 +298,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareContent(t, c, db, superTok, supportTok)
 	compareSMS(t, c, db, isp, ownerTok, superTok, supportTok)
 	comparePaySettings(t, c, db, isp, ownerTok, superTok, supportTok)
+	compareExports(t, c, db, isp, ownerTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -2679,4 +2682,129 @@ func comparePaySettings(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerT
 		out[i] = []any{s1, v1, s2, v2, a, lastAudit()}
 	}
 	c.alike("assigning a paybill payment", 200, 200, out[0], out[1], "id", "created_at", "paid_at", "receipt")
+}
+
+// Exports: every table's CSV byte for byte (rows compared as a set: equal sort keys may come in either order),
+// the file name and type, the audit record; Excel and PDF files are complete and hold the same rows.
+func compareExports(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerTok string) {
+	ctx := context.Background()
+	start := time.Now()
+	var addons []byte
+	_ = db.QueryRow(ctx, `SELECT COALESCE(addons, '{}') FROM tenancy_isp WHERE id = $1`, isp).Scan(&addons)
+	t.Cleanup(func() {
+		_, _ = db.Exec(context.Background(), `UPDATE tenancy_isp SET addons = $2 WHERE id = $1`, isp, addons)
+		_, _ = db.Exec(context.Background(), `DELETE FROM audit_auditlog WHERE created_at >= $1 AND action = 'isp.export'`, start)
+	})
+	fetch := func(base, path string) (int, http.Header, []byte) {
+		req, _ := http.NewRequest("GET", base+"/api/v1"+path, nil)
+		req.Header.Set("Authorization", "Bearer "+ownerTok)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, b
+	}
+	lastAudit := func() string {
+		var a string
+		_ = db.QueryRow(ctx, `SELECT action || ' ' || payload::text FROM audit_auditlog WHERE action = 'isp.export' AND created_at >= $1
+			ORDER BY created_at DESC, id DESC LIMIT 1`, start).Scan(&a)
+		return a
+	}
+	lines := func(b []byte) (string, []string) {
+		all := strings.Split(string(b), "\r\n")
+		if len(all) == 0 {
+			return "", nil
+		}
+		rest := append([]string(nil), all[1:]...)
+		sort.Strings(rest)
+		return all[0], rest
+	}
+	_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = COALESCE(addons, '{}') || '{"vouchers": true}' WHERE id = $1`, isp)
+	paths := []string{"/exports/subscribers", "/exports/subscribers?kind=pppoe&state=active", "/exports/subscribers?state=expired&q=a",
+		"/exports/payments", "/exports/payments?status=paid&q=TEST",
+		"/exports/payments?needs_customer=true", "/exports/routers", "/exports/packages", "/exports/vouchers", "/exports/tickets",
+		"/exports/tickets?status=unresolved", "/exports/outages?days=x", "/exports/customer-issues", "/exports/customer-issues?status=open", "/exports/online-now",
+		"/exports/sms", "/exports/invoices", "/exports/team", "/exports/activity", "/exports/activity?category=payments&q=a",
+		"/exports/payments?format=csv&q=" + strings.Repeat("x", 130)}
+	for _, p := range paths {
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE created_at >= $1 AND action = 'isp.export'`, start)
+		ds, dh, db_ := fetch(c.django, p)
+		da := lastAudit()
+		_, _ = db.Exec(ctx, `DELETE FROM audit_auditlog WHERE created_at >= $1 AND action = 'isp.export'`, start) // the log shows it
+		gs, gh, gb := fetch(c.syld, p)
+		ga := lastAudit()
+		if ds != gs || ds != 200 {
+			t.Errorf("GET %s: django %d, go %d: %s", p, ds, gs, cut(string(gb), 200))
+			continue
+		}
+		for _, h := range []string{"Content-Type", "Content-Disposition", "Cache-Control"} {
+			if dh.Get(h) != gh.Get(h) {
+				t.Errorf("GET %s %s: django %q, go %q", p, h, dh.Get(h), gh.Get(h))
+			}
+		}
+		dHead, dRows := lines(db_)
+		gHead, gRows := lines(gb)
+		if dHead != gHead || len(dRows) != len(gRows) {
+			t.Errorf("GET %s: header or row count differ: %q (%d) / %q (%d)", p, dHead, len(dRows), gHead, len(gRows))
+			continue
+		}
+		for i := range dRows {
+			if dRows[i] != gRows[i] {
+				t.Errorf("GET %s: rows differ:\n  django %q\n  go     %q", p, cut(dRows[i], 300), cut(gRows[i], 300))
+				break
+			}
+		}
+		if da != ga {
+			t.Errorf("GET %s audit:\n  django %s\n  go     %s", p, da, ga)
+		}
+	}
+	for _, p := range []string{"/exports/nope", "/exports/payments?format=doc"} {
+		ds, _, db_ := fetch(c.django, p)
+		gs, _, gb := fetch(c.syld, p)
+		var dv, gv any
+		_ = json.Unmarshal(db_, &dv)
+		_ = json.Unmarshal(gb, &gv)
+		c.alike("GET "+p, ds, gs, dv, gv)
+	}
+	_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = COALESCE(addons, '{}') || '{"vouchers": false}' WHERE id = $1`, isp)
+	c.same("/exports/vouchers", ownerTok, nil)
+	_, _ = db.Exec(ctx, `UPDATE tenancy_isp SET addons = $2 WHERE id = $1`, isp, addons)
+
+	// Excel and PDF: the same name and type; complete files holding the table
+	for _, name := range []string{"payments", "team"} { // within the 30 downloads per 10 minutes
+		_, _, csvRaw := fetch(c.syld, "/exports/"+name)
+		_, rows := lines(csvRaw)
+		want := len(rows) - 1 // the last element is the empty string after the final CRLF
+		for _, f := range []string{"xlsx", "pdf"} {
+			p := "/exports/" + name + "?format=" + f
+			ds, dh, _ := fetch(c.django, p)
+			gs, gh, gb := fetch(c.syld, p)
+			if ds != gs || dh.Get("Content-Type") != gh.Get("Content-Type") || dh.Get("Content-Disposition") != gh.Get("Content-Disposition") {
+				t.Errorf("GET %s: django %d %q %q, go %d %q %q", p, ds, dh.Get("Content-Type"), dh.Get("Content-Disposition"), gs,
+					gh.Get("Content-Type"), gh.Get("Content-Disposition"))
+			}
+			if f == "pdf" {
+				if !bytes.HasPrefix(gb, []byte("%PDF-")) || !bytes.HasSuffix(gb, []byte("%%EOF\n")) {
+					t.Errorf("GET %s: not a PDF", p)
+				}
+				continue
+			}
+			z, err := zip.NewReader(bytes.NewReader(gb), int64(len(gb)))
+			if err != nil {
+				t.Errorf("GET %s: %v", p, err)
+				continue
+			}
+			for _, zf := range z.File {
+				if zf.Name == "xl/worksheets/sheet1.xml" {
+					rd, _ := zf.Open()
+					x, _ := io.ReadAll(rd)
+					if n := strings.Count(string(x), "<row ") - 3; n != want {
+						t.Errorf("GET %s: %d rows, the CSV has %d", p, n, want)
+					}
+				}
+			}
+		}
+	}
 }

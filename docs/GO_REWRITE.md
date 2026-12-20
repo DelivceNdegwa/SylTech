@@ -198,6 +198,10 @@ Each step is a whole area in Go. The matching Python service on the test server 
      A save is one transaction (row locked, keys, audit, first-gateway choice, the hotspot page's cache dropped on
      commit); giving a payment to a customer locks both and credits in one transaction. On the test server key checks
      and registration never contact Safaricom; the sandbox test payment is Syltech's pretend one.
+   - **Exports moved** (`/exports/<table>`, CSV / Excel / PDF for 13 tables): CSV is byte-for-byte what Django
+     wrote. Excel and PDF come from syld's own small writers (`internal/report`, standard library only) instead of
+     xlsxwriter and fpdf2: Excel streams (constant memory, 100k-row cap), PDF uses the built-in Helvetica with
+     compressed pages (a 120-row report is ~15 KB). Same caps, formula protection, Nairobi dates and audit record.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

@@ -154,6 +154,10 @@ type download struct {
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
+	if d, ok := body.(streamed); ok {
+		writeStreamed(w, status, d)
+		return
+	}
 	if d, ok := body.(download); ok {
 		w.Header().Set("Content-Type", d.Type)
 		w.Header().Set("Content-Disposition", `attachment; filename="`+d.Name+`"`)

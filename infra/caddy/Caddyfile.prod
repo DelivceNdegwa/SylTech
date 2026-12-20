@@ -66,7 +66,7 @@
 	# Moved to Go (syld), group by group: signing in and signing up, the payment providers' callbacks, alerts, places,
 	# the activity logs, the hotspot portal, customers' accounts, packages, tickets, vouchers, customers, routers (with
 	# Platform → Network and the setup templates), all analytics, team and staff, security, the ISP's own business and
-	# Platform → Overview, ISPs, plans and tariff, billing (both sides), site content, SMS, payment settings. Still Django: SMS, payment settings, exports.
+	# Platform → Overview, ISPs, plans and tariff, billing (both sides), site content, SMS, payment settings, exports. Still Django: SMS, payment settings, exports.
 	@syld {
 		path /api/v1/auth/* /api/v1/platform-auth/* /api/v1/payments/mpesa/callback/* /api/v1/payments/kopokopo/callback/* /api/v1/pay/c2b/*
 		path /api/v1/notifications /api/v1/notifications/* /api/v1/geo/*
@@ -85,6 +85,7 @@
 		path /api/v1/isp/billing /api/v1/isp/billing/* /api/v1/platform/billing/*
 		path /api/v1/isp/sms/* /api/v1/platform/sms/*
 		path /api/v1/isp/payments /api/v1/isp/payments/* /api/v1/platform/payments /api/v1/platform/payments/*
+		path /api/v1/exports/*
 	}
 	# the site editor sends long texts (a guide is up to 100 000 characters)
 	@syldContent path /api/v1/site/* /api/v1/platform/content/*

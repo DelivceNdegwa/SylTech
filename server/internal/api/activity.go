@@ -420,15 +420,27 @@ func (s *Server) activityPage(r *Request, isp *string, platform bool) (int, any,
 	if err := s.DB.QueryRow(r.Context(), `SELECT count(*) FROM (SELECT 1`+activityWhere+` LIMIT 10001) c`, args...).Scan(&total); err != nil {
 		return 0, nil, err
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT a.id, a.created_at, a.action, a.target_label, a.payload, COALESCE(host(a.ip_address), ''),
-			u.id IS NOT NULL, COALESCE(u.full_name, ''), COALESCE(u.email, ''), COALESCE(u.is_superuser, false),
-			COALESCE(u.is_platform_admin, false), COALESCE(i.name, '')`+activityWhere+`
+	rows, err := s.DB.Query(r.Context(), activitySelect+activityWhere+`
 		ORDER BY a.created_at DESC, a.id DESC LIMIT $7 OFFSET $8`, append(args, f.pageSize, (f.page-1)*f.pageSize)...)
 	if err != nil {
 		return 0, nil, err
 	}
-	viewerSuper := r.User.Superuser
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (map[string]any, error) {
+	items, err := pgx.CollectRows(rows, activityItem(r.User.Superuser, platform))
+	if err != nil {
+		return 0, nil, err
+	}
+	return 200, map[string]any{"items": items, "page": f.page, "page_size": f.pageSize, "total": min(total, countCap),
+		"more": total > countCap, "categories": orderedCategories{}}, nil
+}
+
+// activitySelect: the columns activityItem reads (after it, activityWhere).
+const activitySelect = `SELECT a.id, a.created_at, a.action, a.target_label, a.payload, COALESCE(host(a.ip_address), ''),
+			u.id IS NOT NULL, COALESCE(u.full_name, ''), COALESCE(u.email, ''), COALESCE(u.is_superuser, false),
+			COALESCE(u.is_platform_admin, false), COALESCE(i.name, '')`
+
+// activityItem: one log entry as the pages show it (and the download writes it).
+func activityItem(viewerSuper, platform bool) func(row pgx.CollectableRow) (map[string]any, error) {
+	return func(row pgx.CollectableRow) (map[string]any, error) {
 		var id int64
 		var at time.Time
 		var action, label, ip, name, email, ispName string
@@ -458,12 +470,17 @@ func (s *Server) activityPage(r *Request, isp *string, platform bool) (int, any,
 		}
 		return map[string]any{"id": id, "at": Time(at), "who": who, "category": categoryOf(action), "action": action,
 			"what": sentence(action, label, p), "details": details(p), "ip": ip, "isp": ispName}, nil
-	})
-	if err != nil {
-		return 0, nil, err
 	}
-	return 200, map[string]any{"items": items, "page": f.page, "page_size": f.pageSize, "total": min(total, countCap),
-		"more": total > countCap, "categories": orderedCategories{}}, nil
+}
+
+// categoryLabel: a category's name on the page.
+func categoryLabel(key string) string {
+	for _, c := range categories {
+		if c.key == key {
+			return c.label
+		}
+	}
+	return ""
 }
 
 // activityPeople: everyone who appears in the log (for the "who" filter); hidden accounts are left out.
