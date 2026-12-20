@@ -220,7 +220,7 @@ func TestSameAsDjango(t *testing.T) {
 	s := New(db, ring, Config{SigningKey: secret, SecretKey: secret, AccessTTL: time.Hour, RefreshTTL: time.Hour,
 		PlatformAccess: time.Hour, PlatformRefresh: time.Hour, Debug: os.Getenv("COMPARE_DEBUG") != "",
 		// Django's defaults on a development machine
-		AllowDirect: os.Getenv("COMPARE_DEBUG") != "", SetupBase: "https://example.invalid",
+		AllowDirect: os.Getenv("COMPARE_DEBUG") != "", SetupBase: "https://example.invalid", PublicBase: "https://example.invalid",
 		Scripts: routers.Scripts{Endpoint: "10.231.0.10:51820", WGSubnet: "10.66.0.0/16", OVPNSubnet: "10.67.0.0/16", OVPNPort: 1194}}, nil)
 	srv := httptest.NewServer(s)
 	defer srv.Close()
@@ -295,6 +295,7 @@ func TestSameAsDjango(t *testing.T) {
 	compareBilling(t, c, db, isp, ownerTok, superTok, supportTok)
 	compareContent(t, c, db, superTok, supportTok)
 	compareSMS(t, c, db, isp, ownerTok, superTok, supportTok)
+	comparePaySettings(t, c, db, isp, ownerTok, superTok, supportTok)
 }
 
 // Customers: the list and its counts every way it filters, details of real customers, and writes made on each
@@ -2463,4 +2464,219 @@ func compareSMS(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerTok, supe
 	ds, dv, _ = c.get(c.django, "/isp/sms/usage", ownerTok, nil)
 	gs, gv, _ = c.get(c.syld, "/isp/sms/usage", ownerTok, nil)
 	c.alike("GET /isp/sms/usage (priced)", ds, gs, nums(dv), nums(gv))
+}
+
+// Payment settings (the ISP's and Syltech's own): gateway choice, M-Pesa and Kopo Kopo settings, test prompts,
+// the payments list, till/paybill payments switched on and tested (the demo ISP registers nothing; the test
+// payment is the pretend one), and a paybill payment given to a customer. Nothing contacts a provider.
+func comparePaySettings(t *testing.T, c *comparer, db *pgxpool.Pool, isp, ownerTok, superTok, supportTok string) {
+	ctx := context.Background()
+	start := time.Now()
+	tables := []string{"payments_mpesaconfig", "payments_kopokopoconfig", "payments_paymentprofile"}
+	saved := map[string][]byte{}
+	for _, tb := range tables {
+		var b []byte
+		_ = db.QueryRow(ctx, `SELECT COALESCE(json_agg(row_to_json(x)), '[]') FROM `+tb+` x WHERE isp_id = $1 OR isp_id IS NULL`, isp).Scan(&b)
+		saved[tb] = b
+	}
+	var sub string
+	var credit string
+	_ = db.QueryRow(ctx, `SELECT s.id::text, s.credit::text FROM subscribers_subscriber s LEFT JOIN packages_package p ON p.id = s.package_id
+		WHERE s.isp_id = $1 AND (p.id IS NULL OR p.price > s.credit + 75.50) ORDER BY s.created_at LIMIT 1`, isp).Scan(&sub, &credit)
+	restore := func() {
+		_, _ = db.Exec(ctx, `DELETE FROM payments_mpesatransaction WHERE created_at >= $2 AND (isp_id = $1 OR isp_id IS NULL)`, isp, start)
+		for _, tb := range tables {
+			var cols string
+			_ = db.QueryRow(ctx, `SELECT string_agg(quote_ident(column_name), ', ') FROM information_schema.columns
+				WHERE table_name = $1 AND column_name <> 'id'`, tb).Scan(&cols)
+			if _, err := db.Exec(ctx, `UPDATE `+tb+` t SET (`+cols+`) = (SELECT `+cols+` FROM json_populate_record(NULL::`+tb+`, x.r))
+				FROM (SELECT r FROM json_array_elements($1::json) r) x WHERE t.id::text = x.r->>'id'`, saved[tb]); err != nil {
+				t.Errorf("restore %s: %v", tb, err)
+			}
+			if _, err := db.Exec(ctx, `DELETE FROM `+tb+` WHERE (isp_id = $1 OR isp_id IS NULL)
+				AND id::text NOT IN (SELECT r->>'id' FROM json_array_elements($2::json) r)`, isp, saved[tb]); err != nil {
+				t.Errorf("restore %s: %v", tb, err)
+			}
+		}
+		if sub != "" {
+			_, _ = db.Exec(ctx, `UPDATE subscribers_subscriber SET credit = $2::numeric WHERE id = $1`, sub, credit)
+		}
+	}
+	t.Cleanup(func() {
+		restore()
+		_, _ = db.Exec(context.Background(), `DELETE FROM audit_auditlog WHERE created_at >= $1 AND (action LIKE 'payments.%'
+			OR action LIKE 'mpesa.%' OR action LIKE 'kopokopo.%')`, start)
+		_, _ = db.Exec(context.Background(), `DELETE FROM sms_message WHERE isp_id = $1 AND created_at >= $2`, isp, start)
+	})
+	lastAudit := func() any {
+		var a []byte
+		_ = db.QueryRow(ctx, `SELECT json_build_object('action', action, 'target_type', target_type, 'label', target_label, 'payload', payload)
+			FROM audit_auditlog WHERE created_at >= $1 ORDER BY created_at DESC, id DESC LIMIT 1`, start).Scan(&a)
+		var v any
+		_ = json.Unmarshal(a, &v)
+		return v
+	}
+	each := func(tok, method, path string, b any, keys ...string) {
+		restore()
+		ds, dv, _ := c.send(c.django, method, path, tok, nil, b)
+		da := lastAudit()
+		restore()
+		gs, gv, _ := c.send(c.syld, method, path, tok, nil, b)
+		ga := lastAudit()
+		c.alike(fmt.Sprintf("%s %s %v", method, path, b), ds, gs, dv, gv, keys...)
+		if ds < 300 {
+			c.alike(fmt.Sprintf("audit of %s %s %v", method, path, b), 200, 200, da, ga)
+		}
+	}
+	var someTx string
+	_ = db.QueryRow(ctx, `SELECT id::text FROM payments_mpesatransaction WHERE isp_id = $1 AND status = 'paid' ORDER BY created_at DESC LIMIT 1`, isp).Scan(&someTx)
+	restore()
+	for _, p := range []string{"/isp/payments", "/isp/payments/mpesa", "/isp/payments/kopokopo", "/isp/payments/transactions",
+		"/isp/payments/transactions?status=paid&page_size=5", "/isp/payments/transactions?purpose=c2b",
+		"/isp/payments/transactions?q=0712", "/isp/payments/transactions?q=a%25b", "/isp/payments/transactions?needs_customer=true",
+		"/isp/payments/transactions?page=2&page_size=10", "/isp/payments/transactions?page=9999", "/isp/payments/transactions?page=0&page_size=101",
+		"/isp/payments/transactions?status=bogus&purpose=bogus&needs_customer=maybe", "/isp/payments/transactions?q=" + strings.Repeat("q", 41),
+		"/isp/payments/transactions/" + someTx, "/isp/payments/transactions/bad", "/isp/payments/safaricom-urls",
+		"/platform/payments", "/platform/payments/mpesa", "/platform/payments/kopokopo", "/platform/payments/transactions",
+		"/isp/payments/c2b/test", "/isp/payments/c2b/test?since=" + url.QueryEscape(start.UTC().Format(time.RFC3339Nano))} {
+		tok := ownerTok
+		if strings.HasPrefix(p, "/platform/") {
+			tok = superTok
+		}
+		c.same(p, tok, nil)
+	}
+	c.same("/platform/payments", supportTok, nil)
+	for _, p := range []string{"/isp/payments/transactions/00000000-0000-0000-0000-000000000000", "/isp/payments/c2b/test?since=yesterday"} {
+		ds, _, _ := c.get(c.django, p, ownerTok, nil)
+		gs, _, _ := c.get(c.syld, p, ownerTok, nil)
+		if ds != gs {
+			t.Errorf("GET %s: django %d, go %d", p, ds, gs)
+		}
+	}
+
+	// M-Pesa settings
+	keys := map[string]any{"consumer_key": "  abcdefgh  ", "consumer_secret": "secret-123", "passkey": "passkey-123"}
+	with := func(base map[string]any, add map[string]any) map[string]any {
+		out := map[string]any{}
+		for k, v := range base {
+			out[k] = v
+		}
+		for k, v := range add {
+			out[k] = v
+		}
+		return out
+	}
+	for _, b := range []any{map[string]any{}, map[string]any{"environment": "x", "kind": "y", "shortcode": "12", "use_prompts": "maybe",
+		"till_number": "abc", "account_label": "way too long label", "consumer_key": "short", "passkey": strings.Repeat("p", 301)},
+		map[string]any{"shortcode": "174379", "account_label": "bad!"}, map[string]any{"kind": "till"},
+		map[string]any{"shortcode": "174379", "use_prompts": false, "use_direct": false}, map[string]any{"shortcode": "174379", "consumer_key": 123},
+		map[string]any{"shortcode": nil}, map[string]any{"shortcode": "174379", "account_label": "WESTSIDE", "consumer_key": "  "},
+		map[string]any{"shortcode": "174379", "environment": "production"},
+		with(keys, map[string]any{"shortcode": "600100", "use_direct": "yes", "c2b_shortcode": "600999"}),
+		map[string]any{"kind": "till", "till_number": "123456", "use_prompts": false, "use_direct": true},
+		with(keys, map[string]any{"kind": "till", "till_number": "123456", "shortcode": "7654321", "environment": "production"})} {
+		each(ownerTok, "PUT", "/isp/payments/mpesa", b, "secrets_set_at")
+	}
+	// Kopo Kopo: a first setup (M-Pesa stays the one used)
+	k2 := map[string]any{"till_number": "k123456", "client_id": "client-id-1", "client_secret": "client-secret", "api_key": "api-key-123"}
+	for _, b := range []any{map[string]any{}, map[string]any{"till_number": "x1"}, map[string]any{"till_number": "k12345"}, k2,
+		with(k2, map[string]any{"environment": "live"})} {
+		each(ownerTok, "PUT", "/isp/payments/kopokopo", b, "secrets_set_at")
+	}
+	// Syltech's own: a first setup becomes the gateway used
+	for _, b := range []any{map[string]any{"shortcode": "174379"}, with(keys, map[string]any{"shortcode": "174379"})} {
+		each(superTok, "PUT", "/platform/payments/mpesa", b, "secrets_set_at")
+	}
+	each(superTok, "PUT", "/platform/payments/kopokopo", k2, "secrets_set_at")
+	for _, b := range []any{map[string]any{}, map[string]any{"gateway": "x"}, map[string]any{"gateway": "kopokopo"}, map[string]any{"gateway": "mpesa"}} {
+		each(ownerTok, "PUT", "/isp/payments/gateway", b)
+	}
+	each(superTok, "PUT", "/platform/payments/gateway", map[string]any{"gateway": "mpesa"})
+
+	// checks that would reach a provider are only compared where they stop first
+	for _, p := range []string{"/isp/payments/bogus/test-connection", "/isp/payments/kopokopo/test-connection", "/platform/payments/mpesa/test-connection"} {
+		tok := ownerTok
+		if strings.HasPrefix(p, "/platform/") {
+			tok = superTok
+		}
+		each(tok, "POST", p, nil)
+	}
+	for _, b := range []any{map[string]any{}, map[string]any{"phone": "123"}, map[string]any{"phone": "0712345678", "amount": 0},
+		map[string]any{"phone": "0712345678", "amount": 11}, map[string]any{"phone": "0712345678", "amount": "abc"},
+		map[string]any{"phone": strings.Repeat("7", 21)}} {
+		c.sameSend("POST", "/isp/payments/mpesa/test-payment", ownerTok, nil, b)
+	}
+	c.sameSend("POST", "/isp/payments/bogus/test-payment", ownerTok, nil, map[string]any{"phone": "0712345678"})
+	each(ownerTok, "POST", "/isp/payments/kopokopo/test-payment", map[string]any{"phone": "0712345678"})
+	each(ownerTok, "POST", "/isp/payments/mpesa/test-payment", map[string]any{"phone": "+254 712 345 678", "amount": "2"}, "id", "created_at")
+
+	// till/paybill payments: switched on (the demo ISP registers nothing), then the pretend test payment
+	each(superTok, "POST", "/platform/payments/c2b", nil)
+	each(ownerTok, "POST", "/isp/payments/c2b", nil, "c2b_registered_at")
+	each(ownerTok, "POST", "/isp/payments/c2b/test", nil)
+	since := url.QueryEscape(time.Now().UTC().Format(time.RFC3339Nano))
+	var results [2]any
+	var statuses [2]int
+	for i, base := range []string{c.django, c.syld} {
+		restore()
+		_, _ = db.Exec(ctx, `UPDATE payments_mpesaconfig SET c2b_registered_at = now(), c2b_error = 'offline', c2b_token = $2
+			WHERE isp_id = $1`, isp, fmt.Sprintf("cmp-c2b-%d", start.UnixNano()))
+		ss, sv, _ := c.send(base, "POST", "/isp/payments/c2b/test", ownerTok, nil, nil)
+		_, results[i], _ = c.get(base, "/isp/payments/c2b/test?since="+since, ownerTok, nil)
+		statuses[i] = ss
+		if i == 0 {
+			results[0] = []any{sv, results[0]}
+		} else {
+			results[1] = []any{sv, results[1]}
+		}
+	}
+	c.alike("the till/paybill test payment", statuses[0], statuses[1], results[0], results[1], "started_at", "receipt", "at")
+
+	// a paybill payment nobody matched, given to a customer
+	if sub == "" {
+		t.Log("no customer without a package: assigning skipped")
+		return
+	}
+	payTx := func() string {
+		var id string
+		if err := db.QueryRow(ctx, `INSERT INTO payments_mpesatransaction (id, created_at, updated_at, gateway, isp_id, purpose, reference,
+				phone, amount, charged_amount, test_mode, status, result_code, receipt, paid_at, raw_callback, callback_token, public_token,
+				merchant_request_id, failure_reason, fulfil_error, meta)
+			VALUES (gen_random_uuid(), now(), now(), 'mpesa', $1, 'c2b', 'NOBODY1', '254700000001', 75.50, 75.50, false, 'paid', '0', $2,
+				now(), '{}', $3, $4, '', '', '', '{"account": "NOBODY1", "payer": "Jane Payer", "needs_customer": true}') RETURNING id::text`,
+			isp, fmt.Sprintf("CMP%d", time.Now().UnixNano()%1e9), fmt.Sprintf("cmp-cb-%d", time.Now().UnixNano()),
+			fmt.Sprintf("cmp-pt-%d", time.Now().UnixNano())).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	restore()
+	shared := payTx()
+	for _, p := range []string{"/isp/payments/transactions?needs_customer=true", "/isp/payments/transactions?q=nobody1",
+		"/isp/payments/transactions?q=jane%20pay", "/isp/payments/transactions?purpose=c2b&status=paid"} {
+		c.same(p, ownerTok, nil)
+	}
+	for _, b := range []any{map[string]any{}, map[string]any{"subscriber_id": "x"}} {
+		c.sameSend("POST", "/isp/payments/transactions/"+shared+"/assign", ownerTok, nil, b)
+	}
+	c.sameSend("POST", "/isp/payments/transactions/bad/assign", ownerTok, nil, map[string]any{"subscriber_id": sub})
+	ds, _, _ := c.send(c.django, "POST", "/isp/payments/transactions/00000000-0000-0000-0000-000000000000/assign", ownerTok, nil, map[string]any{"subscriber_id": sub})
+	gs, _, _ := c.send(c.syld, "POST", "/isp/payments/transactions/00000000-0000-0000-0000-000000000000/assign", ownerTok, nil, map[string]any{"subscriber_id": sub})
+	if ds != gs {
+		t.Errorf("assigning a missing payment: django %d, go %d", ds, gs)
+	}
+	var out [2][]any
+	for i, base := range []string{c.django, c.syld} {
+		restore()
+		id := payTx()
+		s1, v1, _ := c.send(base, "POST", "/isp/payments/transactions/"+id+"/assign", ownerTok, nil, map[string]any{"subscriber_id": sub})
+		s2, v2, _ := c.send(base, "POST", "/isp/payments/transactions/"+id+"/assign", ownerTok, nil, map[string]any{"subscriber_id": sub})
+		var after []byte
+		_ = db.QueryRow(ctx, `SELECT json_build_object('meta', t.meta, 'credit', s.credit::text) FROM payments_mpesatransaction t, subscribers_subscriber s
+			WHERE t.id = $1 AND s.id = $2`, id, sub).Scan(&after)
+		var a any
+		_ = json.Unmarshal(after, &a)
+		out[i] = []any{s1, v1, s2, v2, a, lastAudit()}
+	}
+	c.alike("assigning a paybill payment", 200, 200, out[0], out[1], "id", "created_at", "paid_at", "receipt")
 }

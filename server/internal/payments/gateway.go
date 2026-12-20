@@ -67,6 +67,7 @@ type Config struct {
 	ID, Gateway, Env             string
 	ISP                          *string
 	Kind, Shortcode, Till, Label string // M-Pesa; Till is Kopo Kopo's till too
+	Menu                         string // M-Pesa: the number customers pay from the menu (C2B)
 	Version                      int
 	enc                          [3]string // M-Pesa: consumer key, secret, passkey; Kopo Kopo: client id, secret, api key
 }

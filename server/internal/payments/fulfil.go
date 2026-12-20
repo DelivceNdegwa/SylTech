@@ -328,41 +328,41 @@ func findCustomer(ctx context.Context, q pgx.Tx, isp, account string) (string, e
 const maxPeriods = 12 // a year in advance at most from one payment; the rest stays as credit
 
 // credit adds a payment to the customer's credit, then renews their package as many times as it covers.
-func (p *Payments) credit(ctx context.Context, q pgx.Tx, t *Tx, sub string, later *after) error {
+func (p *Payments) credit(ctx context.Context, q pgx.Tx, t *Tx, sub string, later *after, actor *string) (int, error) {
 	var creditText string
 	var pkgID *string
 	if err := q.QueryRow(ctx, `SELECT credit::text, package_id::text FROM subscribers_subscriber WHERE id = $1 FOR UPDATE`, sub).
 		Scan(&creditText, &pkgID); err != nil {
-		return err
+		return 0, err
 	}
 	balance, err := billing.Cents(creditText)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	balance += t.Amount
 	renewed := 0
 	if pkgID != nil {
 		pk, err := LoadPackage(ctx, q, *t.ISP, *pkgID)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		for pk != nil && pk.Price > 0 && balance >= pk.Price && renewed < maxPeriods {
-			if err := AssignPackage(ctx, q, sub, pk, "payment", pk.Price, &t.ID); err != nil {
-				return err
+			if err := AssignPackageBy(ctx, q, sub, pk, "payment", pk.Price, &t.ID, actor); err != nil {
+				return 0, err
 			}
 			balance -= pk.Price
 			renewed++
 		}
 	}
 	if _, err := q.Exec(ctx, `UPDATE subscribers_subscriber SET credit = $2::numeric WHERE id = $1`, sub, billing.Numeric(balance)); err != nil {
-		return err
+		return 0, err
 	}
 	if err := setMeta(ctx, q, t, map[string]any{"subscriber_id": sub, "renewed": renewed,
 		"credit_after": billing.Numeric(balance), "needs_customer": false}); err != nil {
-		return err
+		return 0, err
 	}
 	p.textReceipt(later, sub, t.ID, t.Amount, t.Receipt)
-	return nil
+	return renewed, nil
 }
 
 // a payment to an ISP's till or paybill
@@ -384,7 +384,8 @@ func fulfilPaybill(ctx context.Context, p *Payments, q pgx.Tx, t *Tx, later *aft
 	if sub == "" { // nobody matches: it waits under Payments for the ISP to assign
 		return setMeta(ctx, q, t, map[string]any{"needs_customer": true})
 	}
-	return p.credit(ctx, q, t, sub, later)
+	_, err = p.credit(ctx, q, t, sub, later, nil)
+	return err
 }
 
 // ---- ISPs paying Syltech ------------------------------------------------------------------------------------

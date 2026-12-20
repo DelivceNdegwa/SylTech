@@ -138,7 +138,7 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	apiHandler := api.New(db, rs.Ring, api.Config{SigningKey: cfg.SigningKey, SecretKey: cfg.SecretKey, Secure: !cfg.Debug, Debug: cfg.Debug,
 		TrustedOrigins: cfg.TrustedOrigins, SiteURL: cfg.SiteURL, AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
 		PlatformAccess: cfg.PlatformAccessTTL, PlatformRefresh: cfg.PlatformRefreshTTL, AllowDirect: cfg.AllowDirect,
-		SetupBase: cfg.SetupBase, Hold: cfg.Hold, Scripts: routers.Scripts{Endpoint: cfg.WGPublicEndpoint, WGSubnet: cfg.WGSubnet,
+		SetupBase: cfg.SetupBase, PublicBase: cfg.PublicURL, Hold: cfg.Hold, Scripts: routers.Scripts{Endpoint: cfg.WGPublicEndpoint, WGSubnet: cfg.WGSubnet,
 			HubPublicKey: hubPublicKey(cfg.WGPrivateKey), OVPNSubnet: cfg.OVPNSubnet, OVPNPort: cfg.OVPNPort}}, pay)
 	apiHandler.Live = lv
 	apiHandler.Routers = rs

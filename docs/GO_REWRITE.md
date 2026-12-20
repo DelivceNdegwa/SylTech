@@ -192,6 +192,12 @@ Each step is a whole area in Go. The matching Python service on the test server 
      ISP's own key), the test message, wording, the sent log, usage, broadcasts; provider templates, curl import,
      tests and verification, the fee per unit. On the test server (`SYLD_OUTBOX=hold`) a provider test shows
      the request it would send and sends nothing. Saving settings and its audit record commit together.
+   - **Payment settings moved** (`/isp/payments/*`, `/platform/payments/*`): gateway choice, M-Pesa and Kopo Kopo
+     settings (keys encrypted with the owner's own key, never returned), key checks, test prompts, the payments
+     list, till/paybill payments switched on and tested, Safaricom addresses, a paybill payment given to a customer.
+     A save is one transaction (row locked, keys, audit, first-gateway choice, the hotspot page's cache dropped on
+     commit); giving a payment to a customer locks both and credits in one transaction. On the test server key checks
+     and registration never contact Safaricom; the sandbox test payment is Syltech's pretend one.
      - Live docs for the rewrite: https://claude.ai/artifact/UA2bQ3wP7f96xxNjhxDKQZ
    - Next: the remaining endpoint groups (Django keeps the payment settings screens until then).
 5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main

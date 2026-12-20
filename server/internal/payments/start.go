@@ -87,6 +87,9 @@ type K2Setup struct {
 const (
 	mpesaNumber = `shortcode <> '' AND (kind = 'paybill' OR till_number <> '')`
 	mpesaKeys   = `consumer_key_enc <> '' AND consumer_secret_enc <> ''`
+	// MpesaNumberSQL / MpesaKeysSQL: a number customers can pay, and the Daraja keys (enough for till/paybill payments).
+	MpesaNumberSQL = mpesaNumber
+	MpesaKeysSQL   = mpesaKeys
 	// MpesaPromptsSQL: can send prompts (number, Daraja keys and the Lipa Na M-Pesa Online passkey).
 	MpesaPromptsSQL = `use_prompts AND ` + mpesaNumber + ` AND ` + mpesaKeys + ` AND passkey_enc <> ''`
 	// MpesaDirectSQL: customers can pay the till/paybill themselves and Safaricom tells Syltech (C2B registered).
@@ -188,6 +191,24 @@ func RequestFor(ctx context.Context, db *pgxpool.Pool, debug bool, isp *string, 
 	if !s.Prompt() {
 		return nil, &Refused{"payments_not_configured", "Payments aren't set up yet."}
 	}
+	return request(ctx, db, debug, isp, s, purpose, phone, amount, reference, meta, by)
+}
+
+// RequestTest: a settings page's test prompt through one gateway (chosen or not), by a staff member.
+func RequestTest(ctx context.Context, db *pgxpool.Pool, debug bool, isp *string, gateway, phone string, amount int64, by *string) (*Started, error) {
+	s, err := ConfigOf(ctx, db, isp)
+	if err != nil {
+		return nil, err
+	}
+	s.Gateway = gateway
+	if !s.Prompt() {
+		return nil, &Refused{"prompts_off", "M-Pesa prompts are off for this account (or the passkey is missing)."}
+	}
+	return request(ctx, db, debug, isp, s, "test", phone, amount, "TEST", map[string]any{}, by)
+}
+
+func request(ctx context.Context, db *pgxpool.Pool, debug bool, isp *string, s *Setup, purpose, phone string, amount int64, reference string,
+	meta map[string]any, by *string) (*Started, error) {
 	m, err := Mode(ctx, db, debug, s.Gateway)
 	if err != nil {
 		return nil, err
