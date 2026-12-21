@@ -1,5 +1,6 @@
 # Deploy a version: copy the compose/Caddy files, create .env once (secrets generated here and kept only on
-# the server), pull the images built by GitHub Actions, migrate and restart, then check the site answers.
+# the server), pull the image built by GitHub Actions and restart (syld updates the database schema as it starts),
+# then check the site answers.
 #   ansible-playbook deploy.yml -e image_tag=<git sha> -e ghcr_user=<github user> -e ghcr_token=<token>
 - name: Deploy Syltech
   hosts: syltech
@@ -106,18 +107,7 @@
         cd {{ app_dir }}
         for who in admin superuser; do
           PASS="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
-          OUT=$(docker compose -f docker-compose.prod.yml exec -T -e PASS="$PASS" -e WHO="$who" api python manage.py shell -c "
-        import os
-        from apps.accounts.models import User
-        email = os.environ['WHO'] + '@syltech.co.ke'
-        if not User.objects.filter(email=email).exists():
-            if os.environ['WHO'] == 'superuser':
-                User.objects.create_superuser(email=email, password=os.environ['PASS'], full_name='Syltech root')
-            else:
-                User.objects.create_user(email=email, password=os.environ['PASS'], full_name='Syltech Admin',
-                                         is_platform_admin=True, platform_role='super_admin')
-            print('created')
-        ")
+          OUT=$(docker compose -f docker-compose.prod.yml exec -T -e SYLD_PASSWORD="$PASS" syld syld account "$who")
           if echo "$OUT" | grep -q created; then
             umask 077; printf 'email=%s@syltech.co.ke\npassword=%s\n' "$who" "$PASS" > /home/ubuntu/syltech-$who.txt
             echo "created $who"

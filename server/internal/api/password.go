@@ -40,17 +40,22 @@ const (
 
 var std = base64.RawStdEncoding
 
-// hashPassword makes a Django-format Argon2id hash.
+// hashPassword makes a Django-format Argon2id hash, one at a time (see above).
 func (s *Server) hashPassword(ctx context.Context, password string) (string, error) {
+	if err := s.slot(ctx); err != nil {
+		return "", err
+	}
+	defer s.release()
+	return HashPassword(password)
+}
+
+// HashPassword makes a Django-format Argon2id hash (also used by `syld account`, outside the server).
+func HashPassword(password string) (string, error) {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	if err := s.slot(ctx); err != nil {
-		return "", err
-	}
 	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
-	s.release()
 	return fmt.Sprintf("argon2$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads,
 		std.EncodeToString(salt), std.EncodeToString(key)), nil
 }

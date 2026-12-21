@@ -177,26 +177,3 @@ func TestPackageSpeedTestLoginIsAddedWatchedAndRemoved(t *testing.T) {
 		t.Fatal("marked done:", string(raw))
 	}
 }
-
-func TestRunnerKnowsDjangosTaskNames(t *testing.T) {
-	h := Runner{Routers: &Routers{}}
-	for task, args := range map[string]string{
-		"apps.routers.apply_wifi":         `["id"]`,
-		"apps.routers.verify_router":      `["id"]`,
-		"apps.routers.disconnect_session": `["id", "pppoe", "jane"]`,
-		"apps.routers.speedtest_watch":    `[7]`,
-		"apps.routers.speedtest_login":    `[7, "pw"]`,
-	} {
-		var a []json.RawMessage
-		_ = json.Unmarshal([]byte(args), &a)
-		if _, err := h.job(task, a); err != nil {
-			t.Error(task, err)
-		}
-	}
-	if _, err := h.job("apps.routers.anything_else", nil); err == nil {
-		t.Error("unknown tasks are refused")
-	}
-	if _, err := h.job("apps.routers.disconnect_session", nil); err == nil {
-		t.Error("missing arguments are refused")
-	}
-}

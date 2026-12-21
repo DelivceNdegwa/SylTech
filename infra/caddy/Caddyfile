@@ -15,8 +15,7 @@
 (proxy_tuning) {
 	# Caddy keeps a pool of open connections to each upstream and reuses them, so a request never
 	# pays a TCP handshake between Caddy and the app. Idle upstream connections are dropped after
-	# 60 s, before gunicorn's 75 s keep-alive, so Caddy never reuses a socket the app just closed
-	# (that race shows up as random 502s).
+	# 60 s, before syld's 120 s idle timeout, so Caddy never reuses a socket the app just closed.
 	transport http {
 		keepalive 60s
 		keepalive_idle_conns 128
@@ -25,8 +24,8 @@
 	}
 }
 
-# Same pool, plus a response deadline: API requests are budgeted in milliseconds and gunicorn's own
-# timeout is 30 s. (Not for the frontend: the dev server can take a minute to compile a page.)
+# Same pool, plus a response deadline: API requests are budgeted in milliseconds.
+# (Not for the frontend: the dev server can take a minute to compile a page.)
 (api_tuning) {
 	transport http {
 		keepalive 60s
@@ -59,12 +58,11 @@
 		minimum_length 1024
 	}
 
-	@backend path /api/* /django-admin/* /static/*
-	handle @backend {
+	handle /api/* {
 		request_body {
 			max_size 2MB
 		}
-		reverse_proxy api:8000 {
+		reverse_proxy syld:8091 {
 			import api_tuning
 			header_up X-Forwarded-Proto {scheme}
 		}

@@ -210,12 +210,30 @@ Each step is a whole area in Go. The matching Python service on the test server 
      its admin only (one worker, four threads), straight to Postgres with its small cache in memory, and starts no
      jobs (no worker exists: syld runs them all). Two containers and the Redis volume's work are gone; syld never
      used either. The local development compose file changes with the switch-over (it still runs the old stack).
-5. **Switch-over:** the schema snapshot and migrations go into the binary, the frontend is embedded, and the main
-   server runs `syld` and is resized down. What only Django needed goes with it, rebuilt nowhere: the Django admin
-   (`/django-admin`; the platform console covers staff work, agreed 2026-12-20) with Caddy's `/static` route and
-   its volume, Django's own tables (sessions, contenttypes, admin log, migration history); Redis and pgbouncer
-   already went before it.
-   Signed links and customer sessions keep Django's format only until then.
+5. **Switch-over (done on the test server 2026-12-21):** three containers: Postgres, syld, Caddy.
+   - **The schema is syld's** (`server/internal/schema`): numbered SQL files built into the binary, applied in order
+     (each in one transaction, under an advisory lock) every time syld starts, recorded in `syld_migrations`.
+     `0001_baseline.sql` is the schema as Django's 107 migrations left it, with the rows they seeded, dumped once from
+     an empty database. A database Django made is adopted only if its Django history matches those 107 exactly
+     (anything else: syld refuses to start and says which migrations differ). `0002` drops Django's own tables, its
+     15 unused `_like` indexes (three were on the payments table) and adds a partial index for paybill money waiting
+     for a customer. A fresh database built from the files has the same schema as an adopted one (checked with
+     `pg_dump --schema-only`; the planner uses the same indexes).
+   - **The dashboard is inside syld** (`server/internal/web`): the static export is embedded at build time
+     (`server/Dockerfile` builds it in a Node stage) and served straight from the binary, never copied into memory
+     (syld: ~7 MB RSS with it). Text files are gzipped once at build time; build files are cached a year, pages
+     revalidate with an ETag. The sign-in hint, dynamic-route shells, `/dev` 404 and the old `/account/<slug>`
+     redirect moved from the frontend's Caddyfile into Go (tested rule by rule).
+   - **Gone:** the Django API container (its admin included), the migrate step, the frontend container, Caddy's
+     `/static` route and volume, the internal port 8090 (Django's way into syld) and its code.
+   - **Kept as commands:** `syld migrate`, `syld account admin|superuser` (the first deploy's two accounts, password in
+     `SYLD_PASSWORD`), `syld demo [remove]` (development only: the demo providers that `seed_demo` made, written with
+     COPY; the Go tests and CI use them, so CI no longer installs Python).
+   - Caddy waits 20 s for syld during a restart; if it's still unreachable, the dashboard shows a plain "back in a
+     moment" page (refreshing itself) and the API its usual error shape. syld has a Docker health check.
+   - **The main server, later:** its database is behind (9 of this branch's Django migrations not applied), so the
+     last Django migrate runs on it once before syld starts there; syld refuses to start until it matches.
+   - Signed links and customer sessions keep Django's format (nothing to gain by changing them).
 
 ## Observability (after the switch)
 

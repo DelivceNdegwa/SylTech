@@ -1,13 +1,18 @@
-// syld is Syltech's server in one binary. Roles so far:
+// syld is Syltech's server in one binary:
 //
-//	syld gateway   the router tunnel hubs (WireGuard + OpenVPN), router status, health checks, hotspot and
-//	               PPPoE setup, packages and subscribers on routers, the live picture of who is online, and
-//	               the messages (email, SMS, broadcasts), customer expiry, outage alerts, invoices and trials
+//	syld gateway   everything: brings the database up to date, then the API and the dashboard, payments, the
+//	               router tunnel hubs (WireGuard + OpenVPN), router status, setups and package sync, the live
+//	               picture of who is online, messages (email, SMS, broadcasts), expiry, outage alerts, invoices
+//	syld migrate   only brings the database up to date (the same step gateway starts with)
+//	syld demo [remove]
+//	               development only: demo providers to try things with (sign-ins in .demo-accounts.json)
+//	syld account admin|superuser
+//	               makes the console's super admin (admin@) or the hidden root account (superuser@) if missing,
+//	               with the password in SYLD_PASSWORD; prints "created" when it made one
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -29,14 +34,16 @@ import (
 	"syltech/internal/messages"
 	"syltech/internal/payments"
 	"syltech/internal/routers"
+	"syltech/internal/schema"
 	"syltech/internal/subscribers"
 	"syltech/internal/tunnel"
+	"syltech/internal/web"
 )
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: syld gateway")
+		fmt.Fprintln(os.Stderr, "usage: syld gateway | migrate | account admin|superuser | demo [remove]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -45,6 +52,12 @@ func main() {
 	switch os.Args[1] {
 	case "gateway":
 		err = gateway(ctx, base.Load())
+	case "migrate":
+		err = migrate(ctx, base.Load())
+	case "account":
+		err = account(ctx, base.Load(), os.Args[2:])
+	case "demo":
+		err = demo(ctx, base.Load(), os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -60,6 +73,9 @@ func gateway(ctx context.Context, cfg base.Config) error {
 		return fmt.Errorf("database: %w", err)
 	}
 	defer db.Close()
+	if err := schema.Migrate(ctx, db); err != nil {
+		return fmt.Errorf("database schema: %w", err)
+	}
 	keys, err := fernet.Parse(cfg.EncryptionKey)
 	if err != nil {
 		return fmt.Errorf("FIELD_ENCRYPTION_KEY: %w", err)
@@ -106,23 +122,10 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "router-setup", 3*time.Second, rs.Setups)
 	// packages and subscribers reach a router within seconds of a change (packages_changed_at is the queue)
 	go base.Every(ctx, "package-sync", 2*time.Second, rs.PackageSyncs)
-	// who's online on every router, once a minute; the dashboard reads it from memory over the internal port
+	// who's online on every router, once a minute; the API reads it from memory
 	lv := &live.Collector{DB: db, Routers: rs}
-	// Django's way in (until the API is in Go): the live picture, and the router jobs it starts
-	mux := http.NewServeMux()
-	mux.Handle("GET /live", lv)
-	mux.Handle("POST /run", routers.Runner{Routers: rs, Ctx: ctx, Others: map[string]routers.Job{
-		"apps.security.rotate_now": rotateNow(rs.Ring),
-	}})
-	srv := &http.Server{Addr: cfg.LiveAddr, Handler: base.Internal(base.InternalToken(cfg.SecretKey), mux), ReadHeaderTimeout: 5 * time.Second}
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("live endpoint failed", "err", err)
-		}
-	}()
-	go func() { <-ctx.Done(); _ = srv.Close() }()
 
-	// the public API: Caddy sends each endpoint group here once it has moved from Django
+	// the API and the dashboard (Caddy in front for HTTPS)
 	if cfg.SecretKey == "" || cfg.SigningKey == "" {
 		return errors.New("DJANGO_SECRET_KEY must be set")
 	}
@@ -141,6 +144,11 @@ func gateway(ctx context.Context, cfg base.Config) error {
 		SetupBase: cfg.SetupBase, PublicBase: cfg.PublicURL, Hold: cfg.Hold, Scripts: routers.Scripts{Endpoint: cfg.WGPublicEndpoint, WGSubnet: cfg.WGSubnet,
 			HubPublicKey: hubPublicKey(cfg.WGPrivateKey), OVPNSubnet: cfg.OVPNSubnet, OVPNPort: cfg.OVPNPort}}, pay)
 	apiHandler.Live = lv
+	if site, ok := web.New(); ok {
+		apiHandler.Web = site
+	} else {
+		slog.Warn("this build has no dashboard (frontend/out wasn't copied in): serving the API only")
+	}
 	apiHandler.Routers = rs
 	apiSrv := apiHandler.HTTPServer(cfg.APIAddr)
 	go func() {
@@ -187,33 +195,6 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	return nil
 }
 
-// rotateNow: an admin's "rotate now" (args: ISP id or null, all owners, the admin's id).
-func rotateNow(ring *keyring.Ring) routers.Job {
-	return func(args []json.RawMessage) (func(context.Context) error, error) {
-		var isp, actor *string
-		var all bool
-		for i, into := range []any{&isp, &all, &actor} {
-			if i < len(args) {
-				if err := json.Unmarshal(args[i], into); err != nil {
-					return nil, fmt.Errorf("rotate_now: argument %d: %w", i, err)
-				}
-			}
-		}
-		if !all && isp == nil {
-			return nil, errors.New("rotate_now: an ISP or all owners")
-		}
-		return func(ctx context.Context) error {
-			if all {
-				done, failed, err := ring.RotateAll(ctx, "manual", actor)
-				slog.Info("key rotation", "rotated", done, "failed", failed)
-				return err
-			}
-			_, err := ring.RotateOwner(ctx, isp, "manual", actor)
-			return err
-		}, nil
-	}
-}
-
 // hubPublicKey is the WireGuard hub's public key, which routers' scripts carry ("" without a hub key).
 func hubPublicKey(private string) string {
 	k, err := wgtypes.ParseKey(strings.TrimSpace(private))
@@ -221,4 +202,88 @@ func hubPublicKey(private string) string {
 		return ""
 	}
 	return k.PublicKey().String()
+}
+
+func migrate(ctx context.Context, cfg base.Config) error {
+	db, err := base.Connect(ctx, cfg.DatabaseURL, 1)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer db.Close()
+	return schema.Migrate(ctx, db)
+}
+
+func account(ctx context.Context, cfg base.Config, args []string) error {
+	if len(args) != 1 || (args[0] != "admin" && args[0] != "superuser") {
+		return errors.New("usage: syld account admin|superuser (password in SYLD_PASSWORD)")
+	}
+	password := os.Getenv("SYLD_PASSWORD")
+	if len(password) < 12 {
+		return errors.New("SYLD_PASSWORD must be at least 12 characters")
+	}
+	db, err := base.Connect(ctx, cfg.DatabaseURL, 1)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer db.Close()
+	if err := schema.Migrate(ctx, db); err != nil {
+		return err
+	}
+	root := args[0] == "superuser"
+	name := "Syltech Admin"
+	if root {
+		name = "Syltech root"
+	}
+	created, err := api.CreatePlatformAccount(ctx, db, args[0]+"@syltech.co.ke", name, password, root)
+	if err == nil && created {
+		fmt.Println("created")
+	}
+	return err
+}
+
+func demo(ctx context.Context, cfg base.Config, args []string) error {
+	if !cfg.Debug {
+		return errors.New("demo providers exist only on a development machine (DJANGO_DEBUG=1)")
+	}
+	db, err := base.Connect(ctx, cfg.DatabaseURL, 2)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer db.Close()
+	if err := schema.Migrate(ctx, db); err != nil {
+		return err
+	}
+	keys, err := fernet.Parse(cfg.EncryptionKey)
+	if err != nil {
+		return fmt.Errorf("FIELD_ENCRYPTION_KEY: %w", err)
+	}
+	d := &api.Demo{DB: db, Ring: &keyring.Ring{DB: db, Master: keys}}
+	file := os.Getenv("SYLD_DEMO_FILE")
+	if file == "" {
+		file = ".demo-accounts.json"
+	}
+	if len(args) == 1 && args[0] == "remove" {
+		n, err := d.Remove(ctx)
+		if err == nil {
+			_ = os.Remove(file)
+			fmt.Printf("Removed %d demo providers.\n", n)
+		}
+		return err
+	}
+	if len(args) != 0 {
+		return errors.New("usage: syld demo [remove]")
+	}
+	accounts, err := d.Seed(ctx)
+	if err != nil {
+		return err
+	}
+	out, err := api.DemoJSON(accounts)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(file, out, 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("Demo providers are ready. Sign-ins and voucher codes: %s\n", file)
+	return nil
 }

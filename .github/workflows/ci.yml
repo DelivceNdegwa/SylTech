@@ -13,51 +13,6 @@ permissions:
   contents: read
 
 jobs:
-  backend:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_DB: syltech
-          POSTGRES_USER: syltech
-          POSTGRES_PASSWORD: syltech
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U syltech" --health-interval 5s --health-timeout 3s --health-retries 20
-      redis:
-        image: redis:7.4-alpine
-        ports: ["6379:6379"]
-        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 20
-    defaults:
-      run:
-        working-directory: backend
-    env:
-      DB_HOST: localhost
-      DB_PORT: "5432"
-      REDIS_URL: redis://localhost:6379/0
-      REDIS_CACHE_URL: redis://localhost:6379/1
-      CELERY_BROKER_URL: redis://localhost:6379/0
-      CELERY_RESULT_BACKEND: redis://localhost:6379/2
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.10.2"
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
-      - run: uv python install 3.13
-      - run: uv sync --frozen
-      - name: Throwaway secrets for the test run
-        run: |
-          echo "DJANGO_SECRET_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
-          echo "FIELD_ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')" >> "$GITHUB_ENV"
-          echo "WG_SERVER_PRIVATE_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-      - run: uv run ruff check .
-      - run: uv run python manage.py makemigrations --check --dry-run
-      - run: uv run pytest -q -p no:warnings --create-db
-
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -74,11 +29,9 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npx eslint src
-      - run: npm run build
-      - name: Static site config is valid
-        run: docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
+      # the build itself runs inside the syld image (server/Dockerfile), which every push and pull request builds
 
-  # The Go server (server/): tests run against a database migrated by Django, with the demo data loaded.
+  # The Go server (server/): the schema and the demo providers are syld's own (`syld migrate`, `syld demo`).
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -92,42 +45,29 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U syltech" --health-interval 5s --health-timeout 3s --health-retries 20
-      redis:
-        image: redis:7.4-alpine
-        ports: ["6379:6379"]
+    defaults:
+      run:
+        working-directory: server
     env:
-      DB_HOST: localhost
-      DB_PORT: "5432"
-      REDIS_URL: redis://localhost:6379/0
-      REDIS_CACHE_URL: redis://localhost:6379/1
-      CELERY_BROKER_URL: redis://localhost:6379/0
-      CELERY_RESULT_BACKEND: redis://localhost:6379/2
+      PGHOST: localhost
+      POSTGRES_PASSWORD: syltech
       DJANGO_DEBUG: "1"
       TEST_DATABASE_URL: postgres://syltech:syltech@localhost:5432/syltech?sslmode=disable
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.10.2"
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      - name: Database schema and demo data (Django owns the schema until the switch-over)
-        working-directory: backend
-        run: |
-          uv python install 3.13 && uv sync --frozen
-          export DJANGO_SECRET_KEY=$(openssl rand -hex 32) WG_SERVER_PRIVATE_KEY=$(openssl rand -base64 32)
-          export FIELD_ENCRYPTION_KEY=$(uv run python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')
-          uv run python manage.py migrate -v0 && uv run python manage.py seed_demo
-      - name: Go
-        working-directory: server
+      - name: Format and vet
         run: |
           test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
           go vet ./...
-          go test -race -count=1 -p 1 ./...  # one package at a time: they share one database
+      - name: Database schema and demo providers
+        run: |
+          export FIELD_ENCRYPTION_KEY=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_')
+          go run ./cmd/syld migrate && SYLD_DEMO_FILE=/tmp/demo.json go run ./cmd/syld demo
+      - run: go test -race -count=1 -p 1 ./...  # one package at a time: they share one database
 
   # Deployment files: a typo here only shows when deploying, so check them on every push.
   infra:
@@ -147,7 +87,7 @@ jobs:
           IMAGE_TAG=ci DOMAIN=example.com docker compose -f docker-compose.prod.yml config -q
           docker compose -f docker-compose.yml config -q
 
-  # Pull requests: make sure the production images still build.
+  # Pull requests: make sure the production image still builds.
   images:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -157,16 +97,13 @@ jobs:
       - uses: docker/setup-buildx-action@v3
       - name: Production images build
         run: |
-          docker buildx build --target runtime -t syltech-api:ci backend
-          docker buildx build --target gateway -t syltech-gateway:ci backend
-          docker buildx build --target prod -t syltech-frontend:ci frontend
-          docker buildx build --target gateway -t syltech-syld:ci server
+          docker buildx build --build-context frontend=frontend --target gateway -t syltech-syld:ci server
 
-  # main and go-rewrite: build the images here (servers never build) and push them to GitHub's registry.
+  # main and go-rewrite: build the image here (servers never build) and push it to GitHub's registry.
   # Only main moves the `latest` tag; go-rewrite images are known by their commit only.
   publish:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/go-rewrite')
-    needs: [backend, frontend, infra, go]
+    needs: [frontend, infra, go]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -180,38 +117,11 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: API image
-        uses: docker/build-push-action@v6
-        with:
-          context: backend
-          target: runtime
-          push: true
-          tags: ghcr.io/delivcendegwa/syltech-api:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-api:latest') || '' }}
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,mode=max,scope=api
-      - name: Gateway image
-        uses: docker/build-push-action@v6
-        with:
-          context: backend
-          target: gateway
-          push: true
-          tags: ghcr.io/delivcendegwa/syltech-gateway:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-gateway:latest') || '' }}
-          cache-from: type=gha,scope=api
-          cache-to: type=gha,mode=max,scope=gateway
-      - name: Frontend image
-        uses: docker/build-push-action@v6
-        with:
-          context: frontend
-          target: prod
-          push: true
-          tags: ghcr.io/delivcendegwa/syltech-frontend:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-frontend:latest') || '' }}
-          cache-from: type=gha,scope=frontend
-          cache-to: type=gha,mode=max,scope=frontend
-
-      - name: Go server image (syld)
+      - name: syld image (the server with the dashboard built in)
         uses: docker/build-push-action@v6
         with:
           context: server
+          build-contexts: frontend=frontend
           target: gateway
           push: true
           tags: ghcr.io/delivcendegwa/syltech-syld:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-syld:latest') || '' }}

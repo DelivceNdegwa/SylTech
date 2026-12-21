@@ -1,34 +1,17 @@
-# Syltech: production / staging stack on one server (sized for 4 GB RAM, 2 vCPU).
+# Syltech: production / staging stack on one server. Three containers: Postgres, syld (Go, one binary: the API,
+# the dashboard, payments, messages, every background job and the routers' tunnel hubs) and Caddy (HTTPS).
 # Images are built by GitHub Actions and pulled from ghcr.io (the server never builds).
 # Deployed by infra/ansible/deploy.yml:  IMAGE_TAG=<git sha> docker compose -f docker-compose.prod.yml up -d
 #
-#   https://$DOMAIN      -> Caddy -> Next.js (/), syld (/api/v1), Django admin (/django-admin), static files
-#   udp/51820            -> WireGuard hub (routers' tunnels)
-# Postgres is never published. No Redis and no pgbouncer: syld keeps its cache in memory and holds one small pool.
+#   https://$DOMAIN      -> Caddy -> syld (the dashboard and /api/v1)
+#   udp/51820            -> WireGuard hub (routers' tunnels); tcp/1194 -> OpenVPN hub (RouterOS 6)
+# Postgres is never published. syld brings the database schema up to date itself each time it starts.
 
 name: syltech
 
 x-logging: &logging
   driver: json-file
   options: { max-size: "10m", max-file: "3" }
-
-x-backend: &backend
-  image: ghcr.io/delivcendegwa/syltech-api:${IMAGE_TAG:-latest}
-  env_file: .env
-  environment: &django-env   # straight to Postgres, cache in memory (an older .env still names pgbouncer and Redis)
-    GO_GATEWAY: "1"   # Go rewrite: syld owns the tunnels (backend/config/settings.py)
-    DB_HOST: postgres
-    DB_PORT: "5432"
-    DB_CONN_MAX_AGE: "60"
-    REDIS_URL: ""
-    REDIS_CACHE_URL: ""
-    CELERY_BROKER_URL: ""
-    CELERY_RESULT_BACKEND: ""
-  depends_on:
-    postgres: { condition: service_healthy }
-    migrate: { condition: service_completed_successfully }
-  restart: unless-stopped
-  logging: *logging
 
 services:
   postgres:
@@ -38,8 +21,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
+    # one client (syld, a pool of 8 plus the API's) needs few connections; JIT only slows short queries
     command: >
-      postgres -c max_connections=80 -c shared_buffers=256MB -c effective_cache_size=768MB
+      postgres -c max_connections=40 -c shared_buffers=256MB -c effective_cache_size=768MB
                -c work_mem=8MB -c maintenance_work_mem=128MB -c log_min_duration_statement=500 -c jit=off
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
@@ -51,40 +35,8 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # One-shot per deploy: migrations and the admin's static files.
-  migrate:
-    image: ghcr.io/delivcendegwa/syltech-api:${IMAGE_TAG:-latest}
-    env_file: .env
-    environment:
-      <<: *django-env
-      PGOPTIONS: "-c statement_timeout=0 -c lock_timeout=0"
-    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput --clear -v 0"
-    volumes: [static:/app/staticfiles]
-    depends_on:
-      postgres: { condition: service_healthy }
-    restart: "no"
-    logging: *logging
-
-  # Django: only its admin now (the API is syld's), until the switch-over.
-  api:
-    <<: *backend
-    environment:   # replaces x-backend's map (YAML merges one level), so the Django settings are merged in again
-      <<: *django-env
-      WEB_CONCURRENCY: "1"
-      WEB_THREADS: "4"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-    mem_limit: 700m
-
-  # No Celery worker or beat: every background job, payments included, runs in syld (router-gateway below).
-
-  # Everything that talks to routers, in Go (server/, `syld gateway`): the tunnel hubs (WireGuard through netlink,
-  # OpenVPN as its child process), status and health, setups, package sync, the live collector and router jobs.
-  # Talks to Postgres directly (one small pool, no pgbouncer). Django reaches it on port 8090 inside this network.
-  router-gateway:
+  # Everything Syltech does, in Go (server/, `syld gateway`); talks to Postgres directly (one small pool).
+  syld:
     image: ghcr.io/delivcendegwa/syltech-syld:${IMAGE_TAG:-latest}
     command: ["gateway"]
     env_file: .env
@@ -100,15 +52,13 @@ services:
       - "1194:1194/tcp"   # RouterOS 6 routers (OpenVPN)
     depends_on:
       postgres: { condition: service_healthy }
-      migrate: { condition: service_completed_successfully }
-    mem_limit: 192m   # a password check (Argon2id) needs ~100 MB for a moment; the rest of syld uses ~15 MB
-    restart: unless-stopped
-    logging: *logging
-
-  frontend:
-    image: ghcr.io/delivcendegwa/syltech-frontend:${IMAGE_TAG:-latest}
-    # Static files served by Caddy on :3000 (frontend/Caddyfile); no Node in production.
-    mem_limit: 64m
+    healthcheck:   # the API answers and the database with it (a schema update counts as starting up)
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8091/api/v1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 120s
+    mem_limit: 192m   # a password check (Argon2id) needs ~100 MB for a moment; the rest of syld uses ~10 MB
     restart: unless-stopped
     logging: *logging
 
@@ -124,16 +74,14 @@ services:
       - "443:443/udp"
     volumes:
       - ./infra/caddy:/etc/caddy:ro
-      - static:/srv/static:ro
       - caddydata:/data
       - caddyconfig:/config
-    depends_on: [api, frontend]
+    depends_on: [syld]
     mem_limit: 128m
     restart: unless-stopped
     logging: *logging
 
 volumes:
   pgdata:
-  static:
   caddydata:
   caddyconfig:

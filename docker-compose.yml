@@ -1,30 +1,11 @@
 # Syltech Telecom — local development stack.
 # Everything is reached through Caddy on http://localhost:8088
-#   /            -> Next.js dashboard
-#   /api/v1/     -> Django API   (docs at /api/v1/docs)
-#   /django-admin/ -> Django admin (platform back office)
-# Postgres and Redis are NOT published to the host (ports 5432/6379 are used by other projects).
+#   /            -> Next.js dev server (hot reload)
+#   /api/v1/     -> syld (Go): the API, payments, messages, jobs and the routers' tunnel hub
+# Postgres is NOT published to the host's 5432 (used by other projects); a SQL client can use 127.0.0.1:5442.
+# First time: `make up`, then `make demo` for demo providers (sign-ins in .demo/accounts.json).
 
 name: syltech
-
-x-backend: &backend
-  build:
-    context: ./backend
-    target: runtime
-    args:
-      UV_GROUPS: ""            # include dev deps (pytest, ruff) locally
-  env_file: .env
-  user: "${UID:-1000}:${GID:-1000}"   # so makemigrations can write to the bind mount
-  volumes:
-    - ./backend:/app
-  depends_on:
-    pgbouncer:
-      condition: service_started
-    redis:
-      condition: service_healthy
-    migrate:
-      condition: service_completed_successfully
-  restart: unless-stopped
 
 services:
   postgres:
@@ -35,7 +16,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     command: >
-      postgres -c max_connections=200 -c shared_buffers=256MB -c jit=off
+      postgres -c max_connections=60 -c shared_buffers=256MB -c jit=off
                -c log_min_duration_statement=250
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -48,101 +29,35 @@ services:
       retries: 20
     restart: unless-stopped
 
-  pgbouncer:
-    image: edoburu/pgbouncer:v1.25.2-p0
-    environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      DB_USER: ${POSTGRES_USER}
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
-      DB_NAME: ${POSTGRES_DB}
-      AUTH_TYPE: scram-sha-256
-      POOL_MODE: transaction
-      LISTEN_PORT: "6432"
-      MAX_CLIENT_CONN: "2000"
-      DEFAULT_POOL_SIZE: "40"
-      # Lets precompiled hot-path queries use server-side prepared statements (planned once).
-      MAX_PREPARED_STATEMENTS: "200"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: unless-stopped
-
-  redis:
-    image: redis:7.4-alpine
-    command: redis-server --appendonly yes --maxmemory-policy noeviction
-    volumes:
-      - redisdata:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
-
-  # One-shot: applies migrations straight to Postgres (not through PgBouncer), then exits.
-  migrate:
+  # The whole server (server/), as in production minus the built-in dashboard. It updates the schema as it starts.
+  # Lives inside the tunnel network so it reaches every router at its 10.66.x.x address; routers dial it at
+  # 10.231.0.10:51820. After a Go change: `make syld`.
+  syld:
     build:
-      context: ./backend
-      target: runtime
-      args:
-        UV_GROUPS: ""
+      context: ./server
+      target: dev
     env_file: .env
     environment:
-      DB_HOST: postgres
-      DB_PORT: "5432"
-      # Migrations may legitimately run long: lift the app role's query/lock timeouts here only.
-      PGOPTIONS: "-c statement_timeout=0 -c lock_timeout=0"
-    user: "${UID:-1000}:${GID:-1000}"
+      PGHOST: postgres
+      SYLD_DEMO_FILE: /demo/accounts.json
     volumes:
-      - ./backend:/app
-    command: python manage.py migrate --noinput
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"
-
-  api:
-    <<: *backend
-    # Dev runs the same server as production (gunicorn gthread), plus auto-reload on code changes.
-    command: gunicorn config.wsgi:application -k gthread --workers 2 --threads 8 -b 0.0.0.0:8000 --reload --timeout 60 --keep-alive 75
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/api/v1/health')"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-
-  worker:
-    <<: *backend
-    command: celery -A config worker -l info -Q default,payments,notify --concurrency 4
-
-  # WireGuard hub + the only worker for the `router` queue. Lives inside the tunnel network so it
-  # can reach every router at its 10.66.x.x address. Routers dial it at 10.231.0.10:51820 (dev).
-  router-gateway:
-    <<: *backend
-    build:
-      context: ./backend
-      target: gateway             # the only image with WireGuard tools
-      args:
-        UV_GROUPS: ""
-    user: "0:0"                  # needs root + NET_ADMIN to manage the wg0 interface
+      - ./.demo:/demo
     cap_add:
       - NET_ADMIN
     devices:
       - /dev/net/tun             # OpenVPN hub for RouterOS 6 routers
-    command: /app/scripts/gateway-entrypoint.sh
     sysctls:
       net.ipv4.ip_forward: "0"   # the hub talks to routers; it never relays router-to-router traffic
     ports:
       - "51820:51820/udp"        # physical routers on your LAN dial the laptop's IP on this port
       - "1194:1194/tcp"          # RouterOS 6 routers (OpenVPN)
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       default:
         ipv4_address: 10.231.0.10
-
-  beat:
-    <<: *backend
-    command: celery -A config beat -l info --schedule /tmp/celerybeat-schedule
+    restart: unless-stopped
 
   frontend:
     build:
@@ -150,7 +65,6 @@ services:
       target: dev
     environment:
       NEXT_TELEMETRY_DISABLED: "1"
-      API_INTERNAL_URL: http://api:8000
       WATCHPACK_POLLING: "true"
     volumes:
       - ./frontend:/app
@@ -166,12 +80,12 @@ services:
       - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
     depends_on:
-      - api
+      - syld
       - frontend
     restart: unless-stopped
 
   # --- Router lab (optional): virtual MikroTik routers (RouterOS CHR under QEMU/KVM) ---
-  # Start with:  make lab-up      The backend reaches them at chr1:8728, chr2:8728, chr3:8728.
+  # Start with:  make lab-up      syld reaches them at chr1:8728, chr2:8728, chr3:8728.
   # WebFig (browser UI) for each: http://localhost:8181 / 8182 / 8183   (login: admin, no password at first)
   # WinBox for each: 127.0.0.1:8291 / 8292 / 8293
   chr1:
@@ -228,7 +142,6 @@ networks:
 
 volumes:
   pgdata:
-  redisdata:
   caddydata:
   chr1data:
   chr2data:

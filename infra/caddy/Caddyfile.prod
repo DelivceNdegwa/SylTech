@@ -12,19 +12,6 @@
 	}
 }
 
-(proxy_tuning) {
-	# During a deploy the container restarts for a few seconds: wait for it instead of answering 502.
-	# Retries happen only when the connection fails, so a request never reaches the app twice.
-	lb_try_duration 20s
-	lb_try_interval 250ms
-	transport http {
-		keepalive 60s
-		keepalive_idle_conns 128
-		keepalive_idle_conns_per_host 64
-		dial_timeout 3s
-	}
-}
-
 (api_tuning) {
 	# During a deploy the container restarts for a few seconds: wait for it instead of answering 502.
 	# Retries happen only when the connection fails, so a request never reaches the app twice.
@@ -56,51 +43,39 @@
 		minimum_length 1024
 	}
 
-	# Django's collected static files (admin), written by the migrate step into a shared volume.
-	handle_path /static/* {
-		root * /srv/static
-		header Cache-Control "public, max-age=604800"
-		file_server
-	}
-
-	# The whole API is syld's (Go), moved group by group with every answer checked against Django's. Django is left
-	# only for its admin until the switch-over.
-	@syld path /api/*
-	# the site editor sends long texts (a guide is up to 100 000 characters)
-	@syldContent path /api/v1/site/* /api/v1/platform/content/*
-	handle @syldContent {
+	# Everything is syld's (Go): the dashboard and the API. Uploads are small, except the site editor's long texts
+	# (a guide is up to 100 000 characters).
+	@longText path /api/v1/site/* /api/v1/platform/content/*
+	handle @longText {
 		request_body {
 			max_size 1MB
 		}
-		reverse_proxy router-gateway:8091 {
+		reverse_proxy syld:8091 {
 			import api_tuning
 			header_up X-Forwarded-Proto {scheme}
 		}
 	}
-	handle @syld {
+	handle {
 		request_body {
 			max_size 64KB
 		}
-		reverse_proxy router-gateway:8091 {
+		reverse_proxy syld:8091 {
 			import api_tuning
 			header_up X-Forwarded-Proto {scheme}
 		}
 	}
 
-	@backend path /django-admin/*
-	handle @backend {
-		request_body {
-			max_size 2MB
+	# syld unreachable for longer than the 20 s Caddy waits (a crash loop, a bad deploy): say so plainly instead
+	# of a blank error. The API answers in its usual error shape so the dashboard shows a message.
+	handle_errors 502 503 504 {
+		header Cache-Control no-store
+		handle /api/* {
+			header Content-Type application/json
+			respond `{"error": {"code": "unavailable", "message": "Syltech is restarting. Please try again in a minute.", "details": {}}}` 503
 		}
-		reverse_proxy api:8000 {
-			import api_tuning
-			header_up X-Forwarded-Proto {scheme}
-		}
-	}
-
-	handle {
-		reverse_proxy frontend:3000 {
-			import proxy_tuning
+		handle {
+			header Content-Type "text/html; charset=utf-8"
+			respond `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="20"><title>Back in a moment · Syltech</title><body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:18vh auto;padding:0 1.5rem;color:#1f2933"><h1 style="font-size:1.4rem;margin:0 0 .5rem">Back in a moment</h1><p style="margin:0;color:#52606d">Syltech is restarting. This page will try again by itself in a few seconds.</p></body></html>` 503
 		}
 	}
 }

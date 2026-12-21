@@ -26,8 +26,7 @@ type Config struct {
 	AllowDirect      bool   // ROUTER_ALLOW_DIRECT_CONNECTIONS (on in development): routers reached without the tunnel
 	SetupBase        string // SETUP_BASE_URL, else PUBLIC_BASE_URL: where routers download their setup script
 
-	SecretKey string // DJANGO_SECRET_KEY: the live endpoint's token is derived from it
-	LiveAddr  string // where the dashboard reads the live picture (inside the Docker network only)
+	SecretKey string // DJANGO_SECRET_KEY: signs invitation and reset links (the name is kept so .env files stay as they are)
 
 	SMTPHost, SMTPUser, SMTPPassword, MailFrom string // EMAIL_*: any provider's SMTP; no host = emails only logged
 	SMTPPort                                   int
@@ -101,7 +100,6 @@ func Load() Config {
 		SiteURL:          env("SITE_URL", os.Getenv("PUBLIC_BASE_URL")),
 		WGPublicEndpoint: env("WG_PUBLIC_ENDPOINT", "10.231.0.10:51820"),
 		SecretKey:        os.Getenv("DJANGO_SECRET_KEY"),
-		LiveAddr:         env("SYLD_LIVE_ADDR", ":8090"),
 
 		SMTPHost:     os.Getenv("EMAIL_HOST"),
 		SMTPPort:     envInt("EMAIL_PORT", 587),

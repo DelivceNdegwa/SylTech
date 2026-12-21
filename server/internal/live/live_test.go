@@ -5,8 +5,6 @@ package live
 import (
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"sort"
@@ -14,8 +12,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"syltech/internal/base"
 )
 
 func TestParsersAndNames(t *testing.T) {
@@ -212,20 +208,10 @@ func TestAHealthySessionIsLiveStateOnlyAndServedToTheDashboard(t *testing.T) {
 		t.Fatal("last seen")
 	}
 
-	// the dashboard reads it with the token, nobody else
-	srv := httptest.NewServer(base.Internal(base.InternalToken("s3cret"), n.c))
-	defer srv.Close()
-	req, _ := http.NewRequest("GET", srv.URL+"/live?router="+n.router.id, nil)
-	if res, _ := http.DefaultClient.Do(req); res.StatusCode != http.StatusForbidden {
-		t.Fatal("no token, no data")
-	}
-	req.Header.Set("X-Syltech-Token", base.InternalToken("s3cret"))
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// the dashboard reads it from memory, as JSON
+	raw, _ := json.Marshal(n.c.States([]string{n.router.id}))
 	var got map[string]map[string]any
-	_ = json.NewDecoder(res.Body).Decode(&got)
+	_ = json.Unmarshal(raw, &got)
 	row := got[n.router.id]["rows"].([]any)[0].(map[string]any)
 	if row["sub"] != n.jane || row["kind"] != "pppoe" || got[n.router.id]["router_name"] != "Tower" || row["issues"] == nil {
 		t.Fatalf("served: %v", got)

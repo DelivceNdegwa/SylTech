@@ -4,7 +4,7 @@ export UID := $(shell id -u)
 export GID := $(shell id -g)
 DC := docker compose
 
-.PHONY: up down build logs ps migrate makemigrations shell superuser test lint lab-up lab-down demo demo-remove
+.PHONY: up down build syld logs ps migrate test demo demo-remove lab-up lab-down
 
 up:            ## start the whole stack (http://localhost:8088)
 	$(DC) up -d --build
@@ -12,27 +12,23 @@ down:
 	$(DC) down
 build:
 	$(DC) build
+syld:          ## rebuild and restart the Go server after a change
+	$(DC) up -d --build syld
 logs:
 	$(DC) logs -f --tail=100
 ps:
 	$(DC) ps
-migrate:
-	$(DC) run --rm migrate
-makemigrations:
-	$(DC) run --rm --no-deps migrate python manage.py makemigrations
-shell:
-	$(DC) exec api python manage.py shell
-superuser:
-	$(DC) exec api python manage.py createsuperuser
-test:          ## tests talk to Postgres directly (test DB can't be created through PgBouncer)
-	$(DC) exec -e DB_HOST=postgres -e DB_PORT=5432 api pytest
-lint:
-	$(DC) exec api ruff check .
+migrate:       ## syld does this as it starts; this runs only the schema step
+	$(DC) exec syld syld migrate
+test:          ## Go tests against the dev database (in a throwaway Go container on the stack's network)
+	docker run --rm -v "$(CURDIR)/server:/src" -w /src --network syltech_default --env-file .env \
+		-e PGHOST=postgres golang:1.27-alpine sh -c \
+		'go test -count=1 -p 1 ./...'
 
-demo:          ## dummy providers + routers for trying the customer journey (dev only; see docs/HOTSPOT_PORTAL.md)
-	$(DC) exec api python manage.py seed_demo
+demo:          ## demo providers + routers for trying the customer journey (dev only; sign-ins in .demo/accounts.json)
+	$(DC) exec syld syld demo
 demo-remove:
-	$(DC) exec api python manage.py seed_demo --remove
+	$(DC) exec syld syld demo remove
 
 lab-up:        ## start the virtual MikroTik routers (chr1..chr3)
 	$(DC) --profile lab up -d chr1 chr2 chr3

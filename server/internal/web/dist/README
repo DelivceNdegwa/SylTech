@@ -1,0 +1,2 @@
+The dashboard's build (frontend/out) is copied here by server/Dockerfile before syld is built, and embedded in the
+binary. Only this file is kept in git.

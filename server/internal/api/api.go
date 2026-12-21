@@ -47,7 +47,8 @@ type Server struct {
 	DB      *pgxpool.Pool
 	Ring    *keyring.Ring
 	Cfg     Config
-	Pay     *payments.Payments // nil: the payment callbacks stay with Django
+	Pay     *payments.Payments // nil: built on first use (tests)
+	Web     http.Handler       // the dashboard (internal/web); nil: API only
 	Live    LiveStates         // nil: nobody shows as online (tests)
 	Routers *routers.Routers   // router jobs (verify, Wi-Fi); nil in tests
 
@@ -132,8 +133,12 @@ func (s *Server) run(r *Request, auth authKind, h handler) (status int, body any
 	return h(r)
 }
 
-// ServeHTTP: security headers on everything, then the routes.
+// ServeHTTP: the dashboard for anything outside /api/, else security headers and the routes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.Web != nil && !strings.HasPrefix(r.URL.Path, "/api/") {
+		s.Web.ServeHTTP(w, r)
+		return
+	}
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "no-store")

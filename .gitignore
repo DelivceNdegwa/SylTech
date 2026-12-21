@@ -27,7 +27,8 @@ htmlcov/
 /.impeccable/mocks/
 /.impeccable/config.local.json
 
-# local demo providers (manage.py seed_demo)
+# local demo providers (syld demo): sign-ins and codes
+/.demo/
 /backend/.demo-accounts.json
 
 # terraform state and plugins (state holds resource ids; keep it out of git)
@@ -35,3 +36,5 @@ infra/terraform/.terraform/
 infra/terraform/*.tfstate*
 infra/terraform/.terraform.lock.hcl.bak
 infra/terraform/old-account-*/
+server/internal/web/dist/*
+!server/internal/web/dist/README
