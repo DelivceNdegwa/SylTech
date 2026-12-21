@@ -32,6 +32,12 @@ func TestPlatformHealth(t *testing.T) {
 		t.Skip("database without syld's schema")
 	}
 
+	clean := func() {
+		_, _ = db.Exec(ctx, `DELETE FROM accounts_user WHERE email LIKE 'health-test-%@example.test'`)
+		_, _ = db.Exec(ctx, `DELETE FROM syld_crashes WHERE place = 'health-test'`)
+	}
+	clean() // what an interrupted run left
+	t.Cleanup(clean)
 	users := map[string]string{} // role -> id
 	for _, role := range []string{"tech", "support"} {
 		var id string
@@ -49,10 +55,6 @@ func TestPlatformHealth(t *testing.T) {
 	var crash int64
 	_ = db.QueryRow(ctx, `INSERT INTO syld_crashes (kind, place, message, stack) VALUES ('job', 'health-test', 'boom', 'goroutine 1')
 		RETURNING id`).Scan(&crash)
-	t.Cleanup(func() {
-		_, _ = db.Exec(ctx, `DELETE FROM accounts_user WHERE email LIKE 'health-test-%@example.test'`)
-		_, _ = db.Exec(ctx, `DELETE FROM syld_crashes WHERE place = 'health-test'`)
-	})
 
 	s := New(db, nil, Config{SigningKey: "jwt-test-key", SecretKey: "test-secret-key", PlatformAccess: 10 * time.Minute}, nil)
 	s.Watch = &watch.Watch{DB: db}
