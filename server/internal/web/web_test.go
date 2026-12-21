@@ -86,6 +86,32 @@ func TestRules(t *testing.T) {
 	}
 }
 
+// A page's route data opened as a page (the dashboard's fetch failed mid-click) goes to the page; the dashboard's own
+// fetches (RSC header) still get the data; and signed out, the data is as closed as its page.
+func TestRouteData(t *testing.T) {
+	s := site(t)
+	nav := []string{"Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"}
+	for _, c := range []struct {
+		path, cookie string
+		hdr          []string
+		status       int
+		body, loc    string
+	}{
+		{"/routers/7f3c.txt", "syl_access", nav, 302, "", "/routers/7f3c"},
+		{"/routers/7f3c.txt?tab=map", "syl_access", nav, 302, "", "/routers/7f3c?tab=map"},
+		{"/routers.txt", "syl_access", nav, 302, "", "/routers"},
+		{"/index.txt", "", nav, 302, "", "/"},
+		{"/routers/7f3c.txt", "syl_access", []string{"RSC", "1"}, 200, "router rsc", ""},
+		{"/routers/7f3c.txt", "", []string{"RSC", "1"}, 302, "", "/login?next=%2Frouters%2F7f3c"},
+		{"/platform/isps/abc/setup.txt", "", nil, 302, "", "/platform/login?next=%2Fplatform%2Fisps%2Fabc%2Fsetup"},
+	} {
+		w := get(s, c.path, c.cookie, c.hdr...)
+		if w.Code != c.status || (c.body != "" && w.Body.String() != c.body) || w.Header().Get("Location") != c.loc {
+			t.Errorf("%s (%s): %d %q -> %q", c.path, c.cookie, w.Code, w.Body.String(), w.Header().Get("Location"))
+		}
+	}
+}
+
 func TestCachingAndGzip(t *testing.T) {
 	s := site(t)
 	if w := get(s, "/_next/static/a1/app.js", ""); w.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||

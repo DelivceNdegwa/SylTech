@@ -107,19 +107,35 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.notFound(w, r)
 		return
 	}
-	page := !hasExt.MatchString(p)
-	if p == "/platform" || strings.HasPrefix(p, "/platform/") {
-		if page && !prefixed(p, platPublic) && !signedIn(r, "syl_padmin_access", "syl_padmin_session") {
-			redirect(w, "/platform/login?next="+url.QueryEscape(p))
+	// A person opening a page's route data (/subscribers/<id>.txt) by itself: Next.js does this when its own
+	// background fetch fails (the Wi-Fi dropped mid-click) and it falls back to a full load of that address.
+	// Send them to the page; the dashboard's own fetches carry an RSC header and are left alone.
+	to, data := s.pageOf(p)
+	if data && r.Header.Get("RSC") == "" &&
+		(r.Header.Get("Sec-Fetch-Mode") == "navigate" || r.Header.Get("Sec-Fetch-Dest") == "document") {
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		redirect(w, to)
+		return
+	}
+	// a page's route data follows its page's sign-in rule (it holds no data, but nothing of a private page is public)
+	page, gate := !hasExt.MatchString(p), p
+	if data {
+		page, gate = true, to
+	}
+	if gate == "/platform" || strings.HasPrefix(gate, "/platform/") {
+		if page && !prefixed(gate, platPublic) && !signedIn(r, "syl_padmin_access", "syl_padmin_session") {
+			redirect(w, "/platform/login?next="+url.QueryEscape(gate))
 			return
 		}
 		if p == "/platform" {
 			redirect(w, "/platform/overview")
 			return
 		}
-	} else if page && p != "/" && !prefixed(p, ispPublic) && !strings.HasPrefix(p, "/_next/") &&
+	} else if page && gate != "/" && !prefixed(gate, ispPublic) && !strings.HasPrefix(gate, "/_next/") &&
 		!signedIn(r, "syl_access", "syl_session") {
-		redirect(w, "/login?next="+url.QueryEscape(p))
+		redirect(w, "/login?next="+url.QueryEscape(gate))
 		return
 	}
 
@@ -184,6 +200,22 @@ func (s *Site) send(w http.ResponseWriter, r *http.Request, name string, f *file
 	if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, in)
 	}
+}
+
+// pageOf: for a page's route-data address (/x.txt, /x/index.txt, /subscribers/<id>.txt), the page's own address.
+func (s *Site) pageOf(p string) (string, bool) {
+	t, ok := strings.CutSuffix(p, ".txt")
+	if !ok || t == "" {
+		return "", false
+	}
+	if t == "/index" {
+		return "/", true
+	}
+	t = strings.TrimSuffix(t, "/index")
+	if s.files[t+".html"] != nil || s.files[t+"/index.html"] != nil || shell.MatchString(t) || ispSetup.MatchString(t) {
+		return t, true
+	}
+	return "", false
 }
 
 func redirect(w http.ResponseWriter, to string) {
