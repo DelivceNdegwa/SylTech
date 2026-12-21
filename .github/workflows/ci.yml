@@ -112,13 +112,27 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # to see whether infra/postgres changed since the last push
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Built only when infra/postgres changed in this push: every build gets a new image id even with the same
+      # contents, and a new id makes the deploy restart the database for nothing.
+      - name: Did the Postgres image change?
+        id: pg
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE" 2>/dev/null \
+             || ! git diff --quiet "$BEFORE" HEAD -- infra/postgres; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Postgres image (Alpine's Postgres 17 without JIT)
+        if: steps.pg.outputs.build == 'true'
         uses: docker/build-push-action@v6
         with:
           context: infra/postgres
