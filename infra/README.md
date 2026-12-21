@@ -71,8 +71,9 @@ Syltech itself uses about 85 MB of memory and 0.3 GB of disk; the rest is Ubuntu
 
 Together, on the test server: memory in use 656 → about 600 MB, disk in use 5.0 → 3.0 GB of 18 GB. What's left:
 Ubuntu's programs 1.35 GB (the kernel and drivers, Docker 0.33 GB, Python and Perl, which security updates and
-first-boot setup need), swap 1 GB, apt's working index 0.2 GB, Syltech 0.3 GB. Kept although not strictly needed: `vim`,
-`git` and `curl` (handy when something goes wrong), and `linux-perf` (the kernel package expects it).
+first-boot setup need), swap 1 GB, apt's working index 0.2 GB, Syltech 0.3 GB. Also removed: `git` and the full Perl it brings (about 0.1 GB): servers never use git, since CI checks the code out on
+GitHub's machines and the server only pulls finished images. Kept although not strictly needed: `vim` and `curl` (handy when
+something goes wrong), and `linux-perf` (the kernel package expects it).
 
 ## Secrets
 

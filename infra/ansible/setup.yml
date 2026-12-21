@@ -6,7 +6,7 @@
   tasks:
     - name: Base packages
       ansible.builtin.apt:
-        name: [ca-certificates, curl, git, jq, docker.io, docker-compose-v2, wireguard-tools, fail2ban,
+        name: [ca-certificates, curl, jq, docker.io, docker-compose-v2, wireguard-tools, fail2ban,
                unattended-upgrades, apt-listchanges, conntrack]
         state: present
         update_cache: true
@@ -102,7 +102,7 @@
         set -e
         unused="fwupd modemmanager multipath-tools udisks2 packagekit networkd-dispatcher landscape-common apport
                 lxd-agent-loader open-vm-tools plymouth sysstat motd-news-config python3-boto3 python3-botocore
-                python3-s3transfer linux-headers-aws appstream command-not-found"
+                python3-s3transfer linux-headers-aws appstream command-not-found git git-man liberror-perl"
         present=""
         for p in $unused $(dpkg-query -W -f='${Package}\n' 'linux-headers-*' 'linux-aws-headers-*' 2>/dev/null); do
           dpkg -s "$p" 2>/dev/null | grep -q '^Status: install ok installed' && present="$present $p"
