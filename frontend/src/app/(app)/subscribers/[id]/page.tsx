@@ -77,10 +77,13 @@ function Service({ s, canEdit, onChange }: { s: SubscriberDetail; canEdit: boole
   const live = s.expires_at && new Date(s.expires_at) > new Date();
   const renewing = live && chosen && s.package?.id === chosen.id;
 
-  // How much of the current period is used up (from the latest period in history)
-  const current = s.history[0];
-  const pct = current && live ? Math.min(100, Math.max(0, ((Date.now() - new Date(current.starts_at).getTime()) /
-    (new Date(current.expires_at).getTime() - new Date(current.starts_at).getTime())) * 100)) : 100;
+  // How much of the paid time is used up: from the start of the period running now (the earliest one not yet over)
+  // to the final end, so a renewal queued after it extends the bar instead of emptying it.
+  const now = Date.now();
+  const running = s.history.filter((h) => new Date(h.expires_at).getTime() > now);
+  const from = running.length ? Math.min(...running.map((h) => new Date(h.starts_at).getTime())) : 0;
+  const to = s.expires_at ? new Date(s.expires_at).getTime() : 0;
+  const pct = live && from && to > from ? Math.min(100, Math.max(0, ((now - from) / (to - from)) * 100)) : 100;
 
   async function assign() {
     setBusy(true);
