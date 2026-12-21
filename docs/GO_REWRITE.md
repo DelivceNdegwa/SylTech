@@ -235,27 +235,34 @@ Each step is a whole area in Go. The matching Python service on the test server 
      last Django migrate runs on it once before syld starts there; syld refuses to start until it matches.
    - Signed links and customer sessions keep Django's format (nothing to gain by changing them).
 
-## Observability (after the switch)
+## Observability (built into syld, 2026-12-21)
 
-Built into `syld`, not a separate stack: OpenTelemetry needs a collector plus a store and a viewer (Prometheus,
-Grafana, Tempo: hundreds of MB and their own upkeep). What we need fits in the binary:
+No separate stack (OpenTelemetry would need a collector, a store and a viewer: hundreds of MB). `server/internal/watch`:
 
-- **Samples every 15 s**, from the standard library and the kernel: syld's own memory, goroutines and GC
-  (`runtime/metrics`), the server's CPU, memory and disk (`/proc`, read-only), each container's memory
-  (cgroup files), Postgres connections and slow queries. The last hour stays in memory; one row a minute goes to
-  Postgres, kept 30 days (a few MB).
-- **Crashes**: every panic is recovered with its stack trace and recorded; a restart after a crash is recorded
-  at start-up (the previous run left no clean-exit mark).
-- **A Health page in the platform console** (the same link, staff sign-in, super admins and tech): charts,
-  crashes, slow requests and errors by endpoint.
-- **Alerts** by email and SMS to Syltech staff: memory or disk over 85%, CPU over 90% for 5 minutes, a crash,
-  Postgres unreachable, a router fleet going offline at once. One alert per problem, then a "resolved" message.
-- **When syld itself fails**: a crash is written down as it happens and Docker restarts syld at once (the alert
-  goes out when it's back); a Docker health check restarts it if it hangs without crashing.
-- **When the whole server is down** nothing on it can raise an alarm, so two checks run outside it: a free uptime
-  service pings `/api/v1/health` every minute, and an AWS CloudWatch alarm watches the instance's status checks.
-- If we ever want Grafana or another tool, syld can expose the same numbers in the Prometheus/OpenTelemetry
-  format on an internal port; nothing above depends on it.
+- **Samples every 15 s** from the kernel's files and Go's runtime: the server's CPU, memory, swap, disk and load
+  (inside a container `/proc` and the root file system report the whole server), syld's own memory against its
+  container limit, Go heap and goroutines, and a Postgres round trip. The last hour stays in memory; one row a minute
+  goes to `syld_metrics`, kept 30 days (about 43,000 short rows).
+- **Every API call is timed** by its route pattern (never the real path or query: nothing personal): calls, average,
+  slowest, over a second, server errors; the last 30 slow and failed calls. Since syld started; resets on restart.
+- **Crashes** (`syld_crashes`, kept 90 days, stack included): a panic in a request or a background job (syld
+  carries on), and syld stopping without shutting down (each start is a row in `syld_runs`; one never marked
+  stopped means it was killed, ran out of memory or crashed). A fatal Go error that can't be recovered is written to
+  a file by the runtime (`debug.SetCrashOutput`) and read back at the next start, so its stack isn't lost.
+- **Alerts** (`syld_alerts`), checked every 30 s, emailed straight through SMTP (not the queue: the database may be
+  what's broken) to active super admins and tech staff, plus `SYLD_ALERT_EMAILS`. One email when it starts, one
+  when it clears; an alert still open after a restart isn't sent again. Memory over 85% for a minute, disk over 85%,
+  CPU over 90% averaged over 5 minutes, syld over 85% of its memory limit, Postgres not answering, half or more of
+  the routers going offline within 5 minutes (at least 3 online before), and crashes (at most one email in 10
+  minutes). Each closes below a lower line so it doesn't flap. A holding server (`SYLD_OUTBOX=hold`) sends nothing.
+  SMS alerts wait until Syltech has its own SMS account (SMS goes through each ISP's provider today).
+- **Platform → Health** (super admins and tech): the server now, 24 hours / 7 days / 30 days of CPU, memory and disk
+  with the alert lines, crashes with their stack traces, alerts sent, and the endpoints.
+- **When syld itself fails**: Docker restarts it (and its health check restarts it if it hangs); Caddy shows a
+  "back in a moment" page meanwhile.
+- **When the whole server is down**: two CloudWatch alarms in Terraform (free): AWS's host failing moves the
+  instance to healthy hardware (same IP and disk); the instance itself not answering reboots it. Still to set up by
+  hand: a free outside uptime check on `/api/v1/health` (it needs an account, so it's for a person to create).
 
 ## Checks at every step
 

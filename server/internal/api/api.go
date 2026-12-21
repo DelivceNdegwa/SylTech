@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"syltech/internal/keyring"
 	"syltech/internal/payments"
 	"syltech/internal/routers"
+	"syltech/internal/watch"
 )
 
 // Config is what the API needs from syld's settings.
@@ -51,6 +53,7 @@ type Server struct {
 	Web     http.Handler       // the dashboard (internal/web); nil: API only
 	Live    LiveStates         // nil: nobody shows as online (tests)
 	Routers *routers.Routers   // router jobs (verify, Wi-Fi); nil in tests
+	Watch   *watch.Watch       // samples, crashes and endpoint timings (the Health page); nil in tests
 
 	limits *limiter
 	hashes chan struct{} // one password hash at a time: each takes ~100 MB and already uses every CPU (8 lanes)
@@ -99,9 +102,20 @@ type Request struct {
 // handle registers an endpoint under /api/v1. Auth decides who may call it.
 func (s *Server) handle(pattern string, auth authKind, h handler) {
 	method, path, _ := strings.Cut(pattern, " ")
-	s.mux.HandleFunc(method+" /api/v1"+path, func(w http.ResponseWriter, hr *http.Request) {
+	route := method + " /api/v1" + path
+	s.mux.HandleFunc(route, func(w http.ResponseWriter, hr *http.Request) {
 		r := &Request{Request: hr, W: w, srv: s, ip: clientIP(hr)}
-		status, body, err := s.run(r, auth, h)
+		start := time.Now()
+		status, body, err := s.run(r, auth, h, route)
+		if s.Watch != nil {
+			defer func() {
+				failure := ""
+				if err != nil && status >= 500 {
+					failure = err.Error()
+				}
+				s.Watch.Request(route, status, time.Since(start), failure)
+			}()
+		}
 		if err != nil {
 			var e *Error
 			if !errors.As(err, &e) {
@@ -110,6 +124,7 @@ func (s *Server) handle(pattern string, auth authKind, h handler) {
 				}
 				e = Fail(500, "server_error", "Something went wrong on our side. Please try again.")
 			}
+			status = e.Status
 			if e.Details == nil {
 				e.Details = map[string]any{}
 			}
@@ -120,10 +135,14 @@ func (s *Server) handle(pattern string, auth authKind, h handler) {
 	})
 }
 
-func (s *Server) run(r *Request, auth authKind, h handler) (status int, body any, err error) {
+func (s *Server) run(r *Request, auth authKind, h handler, route string) (status int, body any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			slog.Error("api panic", "path", r.URL.Path, "panic", p)
+			stack := debug.Stack()
+			slog.Error("api panic", "path", r.URL.Path, "panic", p, "stack", string(stack))
+			if s.Watch != nil {
+				s.Watch.Crash("request", route, p, stack)
+			}
 			err = errors.New("panic")
 		}
 	}()

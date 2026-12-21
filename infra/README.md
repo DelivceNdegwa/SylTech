@@ -6,10 +6,10 @@ One server on AWS (us-east-1, account rebuilt 2026-12-12 after the first one exp
 | Piece | Where | What it does |
 |---|---|---|
 | Terraform | `infra/terraform` | Elastic IP and firewall openings (WireGuard 51820/udp, OpenVPN 1194/tcp for RouterOS 6, HTTP/3 443/udp) around the existing instance |
-| Ansible setup | `infra/ansible/setup.yml` | Docker, 2 GB swap, automatic security updates, key-only SSH, fail2ban (safe to re-run) |
+| Ansible setup | `infra/ansible/setup.yml` | Docker, 1 GB swap, automatic security updates, key-only SSH, fail2ban, and removes the parts of Ubuntu a Docker-only server doesn't use (safe to re-run) |
 | Ansible deploy | `infra/ansible/deploy.yml` | Copies compose/Caddy files, creates `.env` once with fresh secrets, pulls images, migrates, restarts, checks HTTPS |
 | GitHub Actions | `.github/workflows/ci.yml` | On push to `main`: tests → build and push images to ghcr.io → run the Ansible deploy |
-| Stack | `docker-compose.prod.yml` | Postgres, PgBouncer, Redis, API, workers, router gateway (WireGuard), Next.js, Caddy (automatic HTTPS) |
+| Stack | `docker-compose.prod.yml` | Three containers: Postgres (`infra/postgres`, Alpine's PostgreSQL 17), syld (the whole server in one Go binary, dashboard included) and Caddy (automatic HTTPS) |
 
 ## Everyday
 
@@ -26,6 +26,53 @@ ANSIBLE_PRIVATE_KEY_FILE=~/.ssh/ansible ansible-playbook deploy.yml \
   -e image_tag=<sha> -e ghcr_user=<github user> -e ghcr_token=<token with read:packages>
 ssh -i ~/.ssh/ansible ubuntu@54.235.246.94                 # then: cd /opt/syltech && docker compose -f docker-compose.prod.yml ps
 ```
+
+## What the server runs
+
+Checked on the test server (t3.small, 2 GB, Ubuntu 26.04) on 2026-12-21, which runs exactly what the main server will.
+Syltech itself uses about 85 MB of memory and 0.3 GB of disk; the rest is Ubuntu.
+
+**Needed**
+
+| Piece | Why |
+|---|---|
+| Docker (`docker.io`, `containerd`, `runc`, `docker-compose-v2`) | Runs the three containers (about 110 MB of memory for the engine itself) |
+| `ssh` | How we and the deploy sign in |
+| `systemd` (journald, networkd, resolved, logind, udevd) | Ubuntu's core: logs, network, DNS |
+| `chrony` | Keeps the clock right: HTTPS certificates, M-Pesa timestamps and sign-in tokens depend on it |
+| `cron` | Runs the database backup every 6 hours |
+| `unattended-upgrades` | Installs security updates automatically |
+| `fail2ban` | Blocks addresses guessing SSH logins |
+| `acpid` | Lets AWS stop or restart the server cleanly |
+| `cloud-init` | Sets the server up on its first boot (idle afterwards; no running process) |
+| `rsyslog`, `irqbalance`, `polkit`, `dbus` | Small (3–9 MB each) and parts of Ubuntu lean on them |
+| The 1 GB swap file | Lets a sudden memory spike slow things down instead of crashing them; almost none of it is in use (the server uses about 600 MB of 2 GB) |
+
+**Not needed (removed by `setup.yml`)**
+
+| Piece | What it's for | Frees |
+|---|---|---|
+| `fwupd` | Firmware updates for physical machines; a cloud server has none | 40 MB memory, 19 MB disk |
+| `networkd-dispatcher` | Runs scripts when the network changes; we have none | 22 MB memory |
+| `snapd` with `amazon-ssm-agent` | AWS Systems Manager sign-in, which only works with an IAM role (we have none; SSH is our way in). Kept automatically if a role is ever attached | 32 MB memory, about 0.3 GB disk |
+| `udisks2`, `packagekit` | Desktop-style disk mounting and a graphical package manager's back end | 12 MB memory |
+| `ModemManager` | Mobile-broadband modems | 9 MB memory |
+| `multipath-tools` | Storage networks with several paths to a disk | 9 MB memory |
+| `open-vm-tools`, `lxd-agent-loader` | Helpers for VMware and LXD, not AWS | |
+| `apport` | Sends crash reports to Canonical (syld records its own) | |
+| `sysstat` | System statistics; syld's Health page does this | |
+| `plymouth` | The boot splash screen | |
+| `landscape-common`, `motd-news`, update notices | Login banners and Canonical's paid management service | |
+| `python3-botocore` and friends | AWS's Python library; nothing on the server uses it | 0.15 GB disk |
+| Kernel headers (`linux-headers-*`) | Only for building kernel modules; WireGuard is already in the kernel | 0.13 GB disk |
+| `appstream`, `command-not-found` | The software-centre catalogue and "did you mean" hints, downloaded with every update | 0.1 GB disk |
+| apt's downloaded packages and translations | Kept after installing; never needed again (`/etc/apt/apt.conf.d/99syltech-lean`) | 0.2 GB disk |
+| Half the swap file (2 GB → 1 GB) | | 1 GB disk |
+
+Together, on the test server: memory in use 656 → about 600 MB, disk in use 5.0 → 3.0 GB of 18 GB. What's left:
+Ubuntu's programs 1.35 GB (the kernel and drivers, Docker 0.33 GB, Python and Perl, which security updates and
+first-boot setup need), swap 1 GB, apt's working index 0.2 GB, Syltech 0.3 GB. Kept although not strictly needed: `vim`,
+`git` and `curl` (handy when something goes wrong), and `linux-perf` (the kernel package expects it).
 
 ## Secrets
 
@@ -52,8 +99,7 @@ GitHub secret `DEPLOY_SSH_KEY` is a key that can only log in as `ubuntu` on this
      ```sh
      docker compose -f docker-compose.prod.yml exec -T postgres pg_restore -U syltech -d syltech --clean --if-exists < syltech-<stamp>.dump
      ```
-- **Still to do:** a copy off this computer (S3 or another region), and a CloudWatch alarm on the instance status
-  check.
+- **Still to do:** a copy off this computer (S3 or another region).
 
 ## Instance changes done once with the AWS CLI
 

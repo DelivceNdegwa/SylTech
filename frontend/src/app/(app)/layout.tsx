@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { Activity, Banknote, Building2, CreditCard, Gauge, Headset, History, Inbox, Layers, LifeBuoy, LogOut, Menu, MessageSquareText, Network, Newspaper, Package, PanelLeftClose, RadioTower, Timer, PanelLeftOpen, Receipt, Router as RouterIcon, Settings, Ticket, TrendingUp, UserCheck, UserCog, Users, X } from "lucide-react";
+import { Activity, Banknote, Building2, CreditCard, Gauge, Headset, HeartPulse, History, Inbox, Layers, LifeBuoy, LogOut, Menu, MessageSquareText, Network, Newspaper, Package, PanelLeftClose, RadioTower, Timer, PanelLeftOpen, Receipt, Router as RouterIcon, Settings, Ticket, TrendingUp, UserCheck, UserCog, Users, X } from "lucide-react";
 
 import { Mascot } from "@/components/guide/mascot";
 import { TourProvider, useTour } from "@/components/guide/tour";
@@ -51,6 +51,7 @@ const PLATFORM_NAV: NavItem[] = [
   { href: "/platform/sms", label: "SMS", icon: MessageSquareText, section: "sms" },
   { href: "/platform/staff", label: "Staff", icon: UserCog, section: "staff" },
   { href: "/platform/activity", label: "Activity", icon: History, section: "activity" },
+  { href: "/platform/health", label: "Health", icon: HeartPulse, section: "health" },
 ];
 const PLATFORM_BOTTOM: NavItem[] = [{ href: "/platform/settings", label: "Settings", icon: Settings, section: "payments" }];
 

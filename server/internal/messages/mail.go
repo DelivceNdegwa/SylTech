@@ -193,6 +193,22 @@ func (m *Mailer) Deliver(ctx context.Context) error {
 	return rows.Err()
 }
 
+// SendNow sends straight away, without the queue: for alerts about the server itself, which must go out even when
+// the database (the queue) is what's broken. A holding server (SYLD_OUTBOX=hold) sends nothing.
+func (m *Mailer) SendNow(to []string, e Email) error {
+	if m.Hold {
+		slog.Info("email held (SYLD_OUTBOX=hold)", "subject", e.Subject)
+		return nil
+	}
+	var first error
+	for _, addr := range to {
+		if err := m.send(addr, e.Subject, e.Text(), e.HTML()); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
 func (m *Mailer) forget(id int64) {
 	m.mu.Lock()
 	delete(m.tries, id)

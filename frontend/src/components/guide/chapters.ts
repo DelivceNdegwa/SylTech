@@ -23,7 +23,7 @@ export type Step = {
 };
 
 export type ChapterId = "start" | "routers" | "packages" | "customers" | "payments" | "vouchers" | "analytics" | "tickets" | "sms" | "settings"
-  | "p_start" | "p_inbox" | "p_network" | "p_isps" | "p_money" | "p_integrations" | "p_content" | "p_staff" | "p_activity";
+  | "p_start" | "p_inbox" | "p_network" | "p_isps" | "p_money" | "p_integrations" | "p_content" | "p_staff" | "p_activity" | "p_health";
 
 /** `section`: shown only to roles whose access table includes it (none: everyone). */
 export type Chapter = { id: ChapterId; title: string; blurb: string; minutes: number; steps: Step[]; section?: string | string[] };
@@ -234,7 +234,7 @@ const ROUTE_SECTIONS: [string, string][] = [
   ["/settings/notifications", "notify_settings"], ["/tickets/syltech", "syltech_support"],
   ["/platform/inbox", "inbox"],
   ["/platform/network", "network"], ["/platform/isps", "isps"], ["/platform/billing", "billing"], ["/platform/tariff", "tariff"],
-  ["/platform/tiers", "tariff"], ["/platform/content", "content"], ["/platform/sms", "sms"], ["/platform/staff", "staff"], ["/platform/activity", "activity"],
+  ["/platform/tiers", "tariff"], ["/platform/content", "content"], ["/platform/sms", "sms"], ["/platform/staff", "staff"], ["/platform/activity", "activity"], ["/platform/health", "health"],
   ["/platform/settings/security", "security"], ["/platform/settings/router-setup", "router_setup"], ["/platform/settings", "payments"],
 ];
 
@@ -363,6 +363,20 @@ export const PLATFORM_CHAPTERS: Chapter[] = [
       { route: "/platform/activity", target: ["p-activity", "header"], mood: "point", title: "Who did what, everywhere",
         body: "Every change by ISPs and by the Syltech team, newest first and grouped by day: plans changed, routers added, keys rotated, sign-ins. Filter by area, person, dates or ISP name.",
         tip: "It can't be edited, so it's the record to check when something changed and nobody remembers why." },
+    ],
+  },
+  {
+    id: "p_health", section: "health", title: "Health", blurb: "The server, crashes and alerts.", minutes: 2,
+    steps: [
+      { route: "/platform/health", target: ["p-health-now", "header"], mood: "point", title: "The server right now",
+        body: "CPU, memory and disk of the whole server, and syld's own memory, uptime and database round trip. It refreshes every 15 seconds; the small lines show the last hour." },
+      { route: "/platform/health", target: ["p-health-history", "header"], mood: "think", title: "The last 30 days",
+        body: "One point a minute is kept for 30 days. The dashed red line is where an alert goes out: memory or disk over 85%, CPU over 90% for 5 minutes.",
+        tip: "A slow climb in memory or disk over days is the early warning to resize before anything breaks." },
+      { route: "/platform/health", target: ["p-health-crashes", "header"], mood: "point", title: "Crashes and alerts",
+        body: "Every crash is recorded with its stack trace (open one to read it): during a request, in a background job, or syld stopping without shutting down. Alerts are emailed to super admins and tech staff once when a problem starts and once when it clears." },
+      { route: "/platform/health", target: ["p-health-endpoints", "header"], mood: "point", title: "Which pages are slow",
+        body: "Every API endpoint since syld started, busiest first: how often it's called, how long it takes, and how often it failed. The newest errors and slow requests are listed under it." },
     ],
   },
 ];

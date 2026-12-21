@@ -2,6 +2,7 @@ package schema
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -52,7 +53,8 @@ func TestFreshDatabase(t *testing.T) {
 		Scan(&tiers, &faqs, &versions, &django, &like, &needs); err != nil {
 		t.Fatal(err)
 	}
-	if tiers != 1 || faqs != 8 || versions != 2 || django || like || !needs {
+	embedded, _ := fs.Glob(files, "sql/*.sql")
+	if tiers != 1 || faqs != 8 || versions != len(embedded) || django || like || !needs {
 		t.Fatalf("tiers=%d faqs=%d versions=%d django=%v like=%v needs=%v", tiers, faqs, versions, django, like, needs)
 	}
 	// a fresh schema's search path still works for unqualified names (the dump's set_config was left out)

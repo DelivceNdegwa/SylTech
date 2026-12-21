@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +38,7 @@ import (
 	"syltech/internal/schema"
 	"syltech/internal/subscribers"
 	"syltech/internal/tunnel"
+	"syltech/internal/watch"
 	"syltech/internal/web"
 )
 
@@ -76,6 +78,14 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	if err := schema.Migrate(ctx, db); err != nil {
 		return fmt.Errorf("database schema: %w", err)
 	}
+	// watching itself: this run recorded (and a crash if the last one never said goodbye), samples every 15 s
+	w := &watch.Watch{DB: db, Version: cfg.Version, CrashFile: filepath.Join(os.TempDir(), "syld-crash.txt")}
+	w.Start(ctx)
+	defer w.Stop()
+	base.OnPanic = func(job string, p any, stack []byte) { w.Crash("job", job, p, stack) }
+	go base.Every(ctx, "watch", watch.Every, w.Sample)
+	go base.Every(ctx, "prune-watch", 24*time.Hour, w.Prune)
+
 	keys, err := fernet.Parse(cfg.EncryptionKey)
 	if err != nil {
 		return fmt.Errorf("FIELD_ENCRYPTION_KEY: %w", err)
@@ -150,6 +160,7 @@ func gateway(ctx context.Context, cfg base.Config) error {
 		slog.Warn("this build has no dashboard (frontend/out wasn't copied in): serving the API only")
 	}
 	apiHandler.Routers = rs
+	apiHandler.Watch = w
 	apiSrv := apiHandler.HTTPServer(cfg.APIAddr)
 	go func() {
 		if err := apiSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -181,6 +192,12 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	go base.Every(ctx, "broadcasts", 3*time.Second, sms.Broadcasts)
 	go base.Every(ctx, "expiry-reminders", time.Hour, sms.ExpiryReminders)
 	go base.Every(ctx, "prune-messages", 24*time.Hour, func(ctx context.Context) error { return messages.Prune(ctx, db) })
+	// server alerts to Syltech's super admins and tech staff, sent straight (not queued: the database may be the problem)
+	alerts := &watch.Alerts{W: w, Extra: cfg.AlertEmails, Site: cfg.SiteURL,
+		Send: func(ctx context.Context, to []string, subject, title string, lines []string) error {
+			return mail.SendNow(to, messages.Email{Subject: subject, Title: title, Lines: lines, Kind: "server_alert"})
+		}}
+	go base.Every(ctx, "alerts", 30*time.Second, alerts.Check)
 
 	// customers whose time ran out are cut off within seconds (their routers re-sync); outages escalate
 	go base.Every(ctx, "expiry", 5*time.Second, (&subscribers.Expiry{DB: db, Text: sms}).Run)

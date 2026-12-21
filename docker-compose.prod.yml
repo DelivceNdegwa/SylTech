@@ -42,6 +42,7 @@ services:
     env_file: .env
     environment:
       PGHOST: postgres
+      SYLD_VERSION: ${IMAGE_TAG:-}   # shown on Platform → Health
       GOMEMLIMIT: 160MiB   # the GC works harder near this and hands memory back after a sign-in
     cap_add: [NET_ADMIN]
     devices: [/dev/net/tun]   # OpenVPN hub for RouterOS 6 routers

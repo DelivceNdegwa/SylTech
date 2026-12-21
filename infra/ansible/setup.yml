@@ -31,17 +31,23 @@
         mode: "0644"
       notify: restart docker
 
-    - name: Swap file (2 GB) so a memory spike slows down instead of killing services
+    # 1 GB: the server uses about 600 MB of its 2 GB, so this is overflow for a spike, not working memory. An
+    # existing bigger file is shrunk in place (swap is switched off for a moment; it holds a few MB at most).
+    - name: Swap file (1 GB) so a memory spike slows down instead of killing services
       ansible.builtin.shell: |
         set -e
-        fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile
-      args:
-        creates: /swapfile
-      register: swap_created
-
-    - name: Swap on now and at boot
-      ansible.builtin.shell: swapon /swapfile || true
-      when: swap_created.changed
+        want=1073741824
+        if [ -f /swapfile ] && [ "$(stat -c %s /swapfile)" -eq "$want" ] && swapon --show=NAME --noheadings | grep -qx /swapfile; then
+          exit 0
+        fi
+        swapoff /swapfile 2>/dev/null || true
+        if [ -f /swapfile ]; then truncate -s "$want" /swapfile; else fallocate -l "$want" /swapfile; fi
+        chmod 600 /swapfile
+        mkswap /swapfile >/dev/null
+        swapon /swapfile
+        echo "swap set to 1 GB"
+      register: swap
+      changed_when: "'swap set' in swap.stdout"
 
     - name: Swap in fstab
       ansible.builtin.lineinfile:
@@ -87,6 +93,65 @@
           bantime = 1h
         mode: "0644"
       notify: restart fail2ban
+
+    # Ubuntu's cloud image is built for every kind of machine. A server that only runs Docker doesn't need the
+    # pieces below (each listed in infra/README.md "What the server runs"). Frees about 120 MB of memory and 0.9 GB
+    # of disk on a 2 GB server. Safe to re-run: only what's installed is removed.
+    - name: Remove what a Docker-only cloud server doesn't use
+      ansible.builtin.shell: |
+        set -e
+        unused="fwupd modemmanager multipath-tools udisks2 packagekit networkd-dispatcher landscape-common apport
+                lxd-agent-loader open-vm-tools plymouth sysstat motd-news-config python3-boto3 python3-botocore
+                python3-s3transfer linux-headers-aws appstream command-not-found"
+        present=""
+        for p in $unused $(dpkg-query -W -f='${Package}\n' 'linux-headers-*' 'linux-aws-headers-*' 2>/dev/null); do
+          dpkg -s "$p" 2>/dev/null | grep -q '^Status: install ok installed' && present="$present $p"
+        done
+        if [ -n "$present" ]; then
+          DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq $present >/dev/null
+          DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y -qq >/dev/null
+          echo "removed:$present"
+        fi
+      register: trimmed
+      changed_when: "'removed:' in trimmed.stdout"
+
+    # snapd is only there for AWS's Systems Manager agent, which works only when the instance has an IAM role
+    # (ours doesn't: we sign in with SSH). Skipped when a role is attached.
+    - name: Remove snapd and the SSM agent when no IAM role uses them
+      ansible.builtin.shell: |
+        T=$(curl -s -m 2 -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
+        code=$(curl -s -m 2 -o /dev/null -w '%{http_code}' -H "X-aws-ec2-metadata-token: $T" http://169.254.169.254/latest/meta-data/iam/info)
+        [ "$code" = 404 ] || { echo "IAM role attached: kept"; exit 0; }
+        command -v snap >/dev/null || exit 0
+        snap list amazon-ssm-agent >/dev/null 2>&1 && snap remove --purge amazon-ssm-agent >/dev/null
+        snap list core22 >/dev/null 2>&1 && snap remove --purge core22 >/dev/null
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq snapd >/dev/null && echo "removed: snapd"
+      register: snaps
+      changed_when: "'removed:' in snaps.stdout"
+
+    # apt keeps every package it downloaded and fetches indexes nobody here uses (translations, the software-centre
+    # catalogue, command-not-found): about 0.3 GB. Only English package lists, and downloaded packages cleared weekly.
+    - name: Lean apt (English lists only, downloaded packages cleared)
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99syltech-lean
+        content: |
+          Acquire::Languages "none";
+          APT::Periodic::AutocleanInterval "7";
+          Binary::apt::APT::Keep-Downloaded-Packages "false";
+        mode: "0644"
+      register: lean_apt
+
+    - name: Clear downloaded packages and refresh the lists without the extras
+      ansible.builtin.shell: apt-get clean && apt-get update -qq
+      when: lean_apt.changed or trimmed.changed
+
+    - name: No login-banner news or update notices (nobody reads them; they call out to Canonical)
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop: [motd-news.timer, update-notifier-download.timer, update-notifier-motd.timer]
+      failed_when: false
 
     - name: App directory
       ansible.builtin.file:

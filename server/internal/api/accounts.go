@@ -40,6 +40,7 @@ func (s *Server) routes() {
 	s.notificationRoutes()
 	s.geoRoutes()
 	s.activityRoutes()
+	s.healthRoutes()
 	s.portalRoutes()
 	s.customerRoutes()
 	s.packageRoutes()

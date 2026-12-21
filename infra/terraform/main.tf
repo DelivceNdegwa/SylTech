@@ -82,3 +82,34 @@ output "domain" {
   description = "Free HTTPS name for the server until a real domain is pointed at public_ip."
   value       = "${replace(aws_eip.syltech.public_ip, ".", "-")}.sslip.io"
 }
+
+# When the whole server is down nothing on it can raise an alarm, so AWS watches it from outside (free: the first
+# 10 alarms cost nothing). A failed AWS-side check (the host hardware) moves the instance to healthy hardware, same
+# IP and disk; a failed instance check (the OS hung, out of memory) reboots it. Both after 2 minutes.
+resource "aws_cloudwatch_metric_alarm" "recover" {
+  alarm_name          = "syltech-recover"
+  alarm_description   = "AWS's host for the Syltech server failed: move the instance to healthy hardware."
+  namespace           = "AWS/EC2"
+  metric_name         = "StatusCheckFailed_System"
+  dimensions          = { InstanceId = data.aws_instance.syltech.id }
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 2
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  alarm_actions       = ["arn:aws:automate:${var.region}:ec2:recover"]
+}
+
+resource "aws_cloudwatch_metric_alarm" "reboot" {
+  alarm_name          = "syltech-reboot"
+  alarm_description   = "The Syltech server stopped answering AWS's checks (hung or out of memory): reboot it."
+  namespace           = "AWS/EC2"
+  metric_name         = "StatusCheckFailed_Instance"
+  dimensions          = { InstanceId = data.aws_instance.syltech.id }
+  statistic           = "Maximum"
+  period              = 60
+  evaluation_periods  = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 1
+  alarm_actions       = ["arn:aws:automate:${var.region}:ec2:reboot"]
+}

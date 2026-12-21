@@ -31,8 +31,10 @@ type Config struct {
 	SMTPHost, SMTPUser, SMTPPassword, MailFrom string // EMAIL_*: any provider's SMTP; no host = emails only logged
 	SMTPPort                                   int
 	SMTPStartTLS                               bool
-	Debug                                      bool // DJANGO_DEBUG: development (demo SMS provider)
-	Hold                                       bool // SYLD_OUTBOX=hold: send no SMS or email at all (the test server)
+	Debug                                      bool     // DJANGO_DEBUG: development (demo SMS provider)
+	Hold                                       bool     // SYLD_OUTBOX=hold: send no SMS or email at all (the test server)
+	AlertEmails                                []string // SYLD_ALERT_EMAILS: more addresses for server alerts (comma-separated)
+	Version                                    string   // SYLD_VERSION: the image's git commit (set by the deploy)
 
 	PublicURL                                                    string   // PUBLIC_BASE_URL: where payment providers send their callbacks
 	APIAddr                                                      string   // the public API (Caddy sends the moved endpoint groups here)
@@ -109,6 +111,8 @@ func Load() Config {
 		MailFrom:     env("DEFAULT_FROM_EMAIL", "Syltech <no-reply@syltech.co.ke>"),
 		Debug:        envBool("DJANGO_DEBUG", false),
 		Hold:         strings.EqualFold(os.Getenv("SYLD_OUTBOX"), "hold"),
+		AlertEmails:  strings.FieldsFunc(os.Getenv("SYLD_ALERT_EMAILS"), func(r rune) bool { return r == ',' || r == ' ' }),
+		Version:      os.Getenv("SYLD_VERSION"),
 
 		PublicURL:          env("PUBLIC_BASE_URL", "https://example.invalid"),
 		SetupBase:          env("SETUP_BASE_URL", env("PUBLIC_BASE_URL", "https://example.invalid")),

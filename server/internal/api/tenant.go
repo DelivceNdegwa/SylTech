@@ -67,6 +67,7 @@ var platformSections = []section{
 	{"activity", []string{"/platform/activity"}, set(roleSuper), set(roleSuper)},
 	{"router_setup", []string{"/platform/router-setup"}, set(roleSuper, roleTech, roleNetwork), set(roleSuper, roleTech)},
 	{"inbox", []string{"/platform/inbox"}, nil, nil},
+	{"health", []string{"/platform/health"}, set(roleSuper, roleTech), set(roleSuper)},
 }
 
 var ispSections = []section{

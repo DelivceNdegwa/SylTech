@@ -8,12 +8,19 @@ import (
 	"time"
 )
 
+// OnPanic, when set, is told about every panic Safe recovers (syld records them for the Health page).
+var OnPanic func(job string, p any, stack []byte)
+
 // Safe runs fn and turns a panic into a logged error, so one bad job never stops the program.
 func Safe(name string, fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
-			slog.Error("job panicked", "job", name, "panic", r, "stack", string(debug.Stack()))
+			stack := debug.Stack()
+			slog.Error("job panicked", "job", name, "panic", r, "stack", string(stack))
+			if OnPanic != nil {
+				OnPanic(name, r, stack)
+			}
 		}
 	}()
 	return fn()
