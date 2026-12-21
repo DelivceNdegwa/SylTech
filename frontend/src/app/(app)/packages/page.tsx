@@ -151,7 +151,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
               </div>
               <p className="mt-1 text-sm text-ink-2">
                 {validity(p)} · {speed(p.bandwidth.download_kbps)} / {speed(p.bandwidth.upload_kbps)}
-                {kind === "hotspot" && ` · ${p.shared_users} device${p.shared_users === 1 ? "" : "s"} · ${dataLimit(p.data_limit_mb)}`}
+                {kind === "hotspot" && ` · ${p.shared_users ? `${p.shared_users} device${p.shared_users === 1 ? "" : "s"}` : "any number of devices"} · ${dataLimit(p.data_limit_mb)}`}
               </p>
             </Link>
             <div className="flex items-center justify-between gap-2 border-t border-line px-2 py-1">
@@ -203,7 +203,7 @@ function PackageTable({ items, kind, canEdit, onChanged }: { items: Package[]; k
                 </td>
                 {kind === "hotspot" ? (
                   <>
-                    <td className="px-5 py-3.5 tabular-nums text-ink-2">{p.shared_users}</td>
+                    <td className="px-5 py-3.5 tabular-nums text-ink-2">{p.shared_users || "Any"}</td>
                     <td className="px-5 py-3.5 text-ink-2">{dataLimit(p.data_limit_mb)}</td>
                   </>
                 ) : (

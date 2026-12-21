@@ -43,7 +43,7 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
   const [price, setPrice] = useState(initial ? String(Number(initial.price)) : "");
   const [vValue, setVValue] = useState(initial ? String(initial.validity_value) : kind === "pppoe" ? "1" : "1");
   const [vUnit, setVUnit] = useState<Unit>(initial?.validity_unit ?? (kind === "pppoe" ? "months" : "hours"));
-  const [devices, setDevices] = useState(String(initial?.shared_users ?? 1));
+  const [devices, setDevices] = useState(initial ? (initial.shared_users ? String(initial.shared_users) : "") : "1");
   const [dataCap, setDataCap] = useState(initial?.data_limit_mb ? String(initial.data_limit_mb / 1024) : "");
   const [pool, setPool] = useState(initial?.address_pool ?? "");
   const [allRouters, setAllRouters] = useState(initial?.all_routers ?? true);
@@ -95,7 +95,7 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
       price: price || "0",
       validity_value: Number(vValue),
       validity_unit: vUnit,
-      shared_users: Number(devices) || 1,
+      shared_users: devices === "" ? 0 : Number(devices), // empty = any number of devices
       data_limit_mb: kind === "hotspot" && dataCap ? Math.round(Number(dataCap) * 1024) : null,
       address_pool: kind === "pppoe" ? pool.trim() : "",
       is_active: active,
@@ -211,7 +211,8 @@ export function PackageForm({ initial, kind: initialKind }: { initial?: Package;
           <div className="grid gap-5 sm:grid-cols-2">
             <TextField label="Devices at once" inputMode="numeric" disabled={!canEdit} value={devices}
               onChange={(e) => setDevices(e.target.value.replace(/\D/g, ""))} error={errors.shared_users}
-              hint="How many phones or laptops can use one purchase together." />
+              placeholder="Any number"
+              hint="How many phones or laptops can be online on one purchase at the same time. Leave empty for any number." />
             <TextField label="Data limit (GB)" inputMode="decimal" disabled={!canEdit} value={dataCap}
               onChange={(e) => setDataCap(e.target.value)} error={errors.data_limit_mb}
               placeholder="Unlimited" hint="Leave empty for unlimited data." />

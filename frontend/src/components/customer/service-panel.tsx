@@ -184,7 +184,7 @@ function Overview({ svc, detail, isp, token, onBuy, onReport }: { svc: Service; 
             <Fact icon={<Gauge size={14} />} k="Speed" v={p.download_kbps ? mbps(p.download_kbps) : "–"} />
             <Fact icon={<Clock size={14} />} k="Each time" v={duration(p)} />
             {p.data_limit_mb ? <Fact icon={<Gauge size={14} />} k="Data" v={dataSize(p.data_limit_mb)} />
-              : <Fact icon={<Users size={14} />} k="Devices" v={String(p.devices)} />}
+              : <Fact icon={<Users size={14} />} k="Devices" v={p.devices ? `Up to ${p.devices} at once` : "Any number"} />}
           </dl>
         )}
         {Number(svc.credit) > 0 && <p className="mt-3 text-sm text-ink-2">Credit <span className="font-mono text-ink">{kes(svc.credit)}</span>: used for your next renewal.</p>}

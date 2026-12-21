@@ -824,7 +824,9 @@ func (s *Server) liveMonitor(r *Request) (int, any, error) {
 		}
 		return strings.ToLower(an) < strings.ToLower(bn)
 	})
-	return 200, map[string]any{"summary": sum, "routers": routers, "watched": fresh, "router_count": total,
+	// just restarted (an update): routers are still re-dialling their tunnels, so "not reporting" means "reconnecting"
+	restarted := s.Watch != nil && s.Watch.Since() > 0 && s.Watch.Since() < 5*time.Minute
+	return 200, map[string]any{"summary": sum, "routers": routers, "watched": fresh, "router_count": total, "restarted": restarted,
 		"items": pageOf(picked, page, size), "total": len(picked), "page": page, "page_size": size}, nil
 }
 

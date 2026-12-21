@@ -59,6 +59,14 @@ type Call struct {
 	Message string    `json:"message,omitempty"`
 }
 
+// Since: how long this syld has been running (zero before Start).
+func (w *Watch) Since() time.Duration {
+	if w == nil || w.started.IsZero() {
+		return 0
+	}
+	return time.Since(w.started)
+}
+
 // Endpoint is an API route's record since syld started.
 type Endpoint struct {
 	Route  string  `json:"route"`

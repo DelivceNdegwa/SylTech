@@ -117,12 +117,16 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	}()
 	rs := &routers.Routers{Store: hub.Store, Keys: keys, Timeout: 5 * time.Second, Parallel: 32,
 		Site: routers.Site{URL: cfg.SiteURL, WGPublicEndpoint: cfg.WGPublicEndpoint}, Ring: &keyring.Ring{DB: db, Master: keys}}
+	var lv *live.Collector
 	hub.Up = func(id string) {
 		go func() {
 			if out, err := rs.Verify(ctx, id); err != nil {
 				slog.Warn("verify failed", "router", id, "err", err)
 			} else {
 				slog.Info("router verified", "router", id, "result", out)
+				if lv != nil {
+					_ = lv.CollectOne(ctx, id) // its customers show again now, not at the next round
+				}
 			}
 		}()
 	}
@@ -133,7 +137,7 @@ func gateway(ctx context.Context, cfg base.Config) error {
 	// packages and subscribers reach a router within seconds of a change (packages_changed_at is the queue)
 	go base.Every(ctx, "package-sync", 2*time.Second, rs.PackageSyncs)
 	// who's online on every router, once a minute; the API reads it from memory
-	lv := &live.Collector{DB: db, Routers: rs}
+	lv = &live.Collector{DB: db, Routers: rs}
 
 	// the API and the dashboard (Caddy in front for HTTPS)
 	if cfg.SecretKey == "" || cfg.SigningKey == "" {

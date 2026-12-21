@@ -26,7 +26,7 @@ type Monitor = {
   summary: { accounts: number; online: number; offline: number; offline3d: number; near: number; unknown: number;
     disabled: number; down_bps: number; up_bps?: number; down_bytes?: number; up_bytes?: number; traffic_bytes: number; sessions: number };
   routers: { id: string; name: string; status: string; site: string }[];
-  watched: number; router_count: number; items: Row[]; total: number;
+  watched: number; router_count: number; restarted?: boolean; items: Row[]; total: number;
 };
 
 const mbps = (bps: number) => (bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} Mbps` : bps ? `${Math.round(bps / 1e3)} kbps` : "0");
@@ -136,7 +136,9 @@ export default function MonitorPage() {
       {msg && <div className="mb-3"><Alert tone="teal">{msg}</Alert></div>}
       {error instanceof ApiError && <div className="mb-3"><Alert>{error.message}</Alert></div>}
       {data && data.router_count > data.watched && (
-        <p className="mb-3 text-xs text-muted">{data.router_count - data.watched} router(s) not reporting right now, so their customers show as offline.</p>
+        <p className="mb-3 text-xs text-muted">{data.restarted
+          ? `Syltech was updated a moment ago and ${data.router_count - data.watched === 1 ? "a router is" : `${data.router_count - data.watched} routers are`} reconnecting, usually within 3 minutes. Customers on ${data.router_count - data.watched === 1 ? "it" : "them"} show as offline until then; their internet isn't affected.`
+          : `${data.router_count - data.watched} router${data.router_count - data.watched === 1 ? " isn't" : "s aren't"} reporting right now, so their customers show as offline. Check the router's internet and power.`}</p>
       )}
 
       {!data ? <Spinner label="Reading your routers" /> : (

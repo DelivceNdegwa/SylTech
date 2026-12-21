@@ -40,12 +40,18 @@ In WinBox: IP → Hotspot → Walled Garden → +, Dst. Host `app.syltech.co.ke`
 ## 2. Let devices sign in with their login code
 
 ```
-/ip hotspot profile set [find] login-by=mac,http-chap,http-pap,cookie mac-auth-mode=mac-as-username
+/ip hotspot profile set [find] login-by=mac,http-chap,http-pap,cookie,mac-cookie mac-auth-mode=mac-as-username
 ```
 
 Syltech creates each customer as a hotspot user named by their login code, with the same code as the password
-(no MAC lock: the package's "devices" sets how many phones at once). `http-pap` lets the portal hand the code
-back to the router. Syltech's automatic hotspot setup already sets this.
+(no MAC lock: the package's "devices" sets how many phones at once; empty = any number). `http-pap` lets the portal
+hand the code back to the router. Syltech's automatic hotspot setup already sets this, and every package sync adds
+`mac-cookie` to hotspots that lack it.
+
+**Back in without signing in again.** Each package's profile has `add-mac-cookie=yes mac-cookie-timeout=4w2d`: once
+a phone has signed in, the router remembers its MAC for 30 days and lets it straight back in after Wi-Fi was off or
+out of range, with no login page. It stops working as soon as the package ends (the user is disabled), and a phone
+that hides its MAC (private Wi-Fi address that changes) has to sign in again.
 
 ## 3. Send the sign-in page to the portal
 

@@ -96,7 +96,7 @@ export const CHAPTERS: Chapter[] = [
       { route: "/packages", target: "tab-speeds", mood: "point", title: "First, speeds",
         body: "A speed is just a limit, like 5 Mbps down and 2 Mbps up. Make a few once and reuse them in many packages." },
       { route: "/packages", target: "actions", mood: "point", title: "Then packages",
-        body: "A package is a speed, a price and how long it lasts. Hotspot packages are for Wi-Fi buyers. PPPoE packages are monthly plans for homes and businesses.",
+        body: "A package is a speed, a price and how long it lasts. Hotspot packages are for Wi-Fi buyers: set how many devices can be online at once (one by default, empty for any number). A phone that signed in once is let back in by itself for 30 days, even after Wi-Fi was off. PPPoE packages are monthly plans for homes and businesses.",
         tip: "No speed yet? The package form lets you make one on the spot and carries on where you left off." },
       { route: "/packages", target: ["sync", "header"], mood: "think", title: "Syltech puts them on your routers",
         body: "Each package becomes a profile on your routers by itself. If a router is offline, it catches up when it's back, and this strip shows it." },

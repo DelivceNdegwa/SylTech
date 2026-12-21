@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,7 +67,14 @@ func (p pkg) rateLimit() string {
 func (p pkg) attrs() [][2]string {
 	a := [][2]string{{"name", p.name}, {"rate-limit", p.rateLimit()}}
 	if p.kind == "hotspot" {
-		return append(a, [2]string{"shared-users", strconv.Itoa(p.shared)})
+		devices := strconv.Itoa(p.shared)
+		if p.shared <= 0 { // no limit set on the package
+			devices = "unlimited"
+		}
+		// a phone that signed in once is let back in by its MAC for 30 days (written as RouterOS prints it), so
+		// turning Wi-Fi off and on, or walking out of range, doesn't send the customer back to the login page
+		return append(a, [2]string{"shared-users", devices}, [2]string{"add-mac-cookie", "yes"},
+			[2]string{"mac-cookie-timeout", "4w2d"})
 	}
 	a = append(a, [2]string{"only-one", "yes"}) // one live session per PPPoE login
 	if p.pool != "" {
@@ -138,10 +146,42 @@ func pppDefaults(c *ros.Client) (map[string]string, error) {
 	return out, nil
 }
 
+// macCookieLogin adds "mac-cookie" to how each hotspot on the router lets people in (keeping what is there), so a
+// device that signed in before is let back in without the login page. A router without the menu is left alone.
+func macCookieLogin(c *ros.Client) error {
+	list, err := c.Print("/ip/hotspot/profile")
+	if ros.IsTrap(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, r := range list {
+		by := r["login-by"]
+		if by == "" || slices.Contains(strings.Split(by, ","), "mac-cookie") {
+			continue
+		}
+		if err := c.Set("/ip/hotspot/profile", r[".id"], ros.A("login-by", by+",mac-cookie")); err != nil && !ros.IsTrap(err) {
+			return err
+		}
+	}
+	return nil
+}
+
 // syncProfiles makes the router's Syltech profiles match pkgs, updating managed as it goes. Problems are
 // returned (empty = all good); err means the connection failed.
 func syncProfiles(c *ros.Client, mode string, pkgs []pkg, managed map[string]map[string]string) ([]string, error) {
 	var problems []string
+	if mode == "hotspot" || mode == "both" {
+		for _, p := range pkgs {
+			if p.kind == "hotspot" {
+				if err := macCookieLogin(c); err != nil {
+					return problems, err
+				}
+				break
+			}
+		}
+	}
 	for _, m := range profileMenus {
 		var wanted []pkg
 		for _, p := range pkgs {

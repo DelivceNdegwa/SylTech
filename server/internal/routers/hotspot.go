@@ -265,7 +265,7 @@ func SetupHotspot(c *ros.Client, ssid, page, siteHost, serverIP string) (Result,
 		}{
 			{"/ip/firewall/nat", ros.A(append([]string{"chain", "srcnat", "action", "masquerade", "src-address", hsNet + ".0/24"}, cm...)...)},
 			{"/ip/hotspot/profile", ros.A("name", "syltech", "hotspot-address", hsNet+".1", "dns-name", "login.wifi",
-				"login-by", "mac,http-chap,http-pap,cookie", "mac-auth-mode", "mac-as-username", "html-directory", "hotspot")},
+				"login-by", "mac,http-chap,http-pap,cookie,mac-cookie", "mac-auth-mode", "mac-as-username", "html-directory", "hotspot")},
 			{"/ip/hotspot", ros.A("name", "syltech", "interface", "wlan1", "profile", "syltech", "address-pool", "syltech-hs", "disabled", "no")},
 		}
 		if siteHost != "" {

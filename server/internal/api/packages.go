@@ -480,7 +480,7 @@ func (p *packageIn) check() error {
 	if !units[*p.Unit] {
 		return invalid("validity_unit", "Input should be 'minutes', 'hours', 'days' or 'months'")
 	}
-	if err := checkRange("shared_users", p.Shared, false, 1, 100); err != nil {
+	if err := checkRange("shared_users", p.Shared, false, 0, 100); err != nil { // 0 = any number of devices
 		return err
 	}
 	if err := checkRange("data_limit_mb", p.DataMB, false, 1, 100_000_000); err != nil {

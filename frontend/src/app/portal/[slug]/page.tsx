@@ -280,7 +280,7 @@ function Buy({ slug, mac, data, onOnline, onStep, onVoucher, onReconnect }: {
               <span className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted">
                 <span>{duration(p)}</span>
                 <span className="inline-flex items-center gap-1"><Gauge size={12} />{mbps(p.download_kbps)}</span>
-                {p.devices > 1 && <span className="inline-flex items-center gap-1"><Users size={12} />{p.devices} devices</span>}
+                {(p.devices > 1 || p.devices === 0) && <span className="inline-flex items-center gap-1"><Users size={12} />{p.devices ? `${p.devices} devices` : "Any number of devices"}</span>}
                 {p.data_limit_mb && <span>{dataSize(p.data_limit_mb)}</span>}
               </span>
             </span>

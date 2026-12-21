@@ -156,6 +156,21 @@ func (c *Collector) CollectAll(ctx context.Context) error {
 	return q.Err()
 }
 
+// CollectOne reads one router now, if it's online: used when a router's tunnel comes back (after a restart), so its
+// customers show again straight away instead of at the next minute's round.
+func (c *Collector) CollectOne(ctx context.Context, id string) error {
+	var r routerRow
+	err := c.DB.QueryRow(ctx, `SELECT id::text, isp_id::text, name, site, connection FROM routers_router
+		WHERE id = $1 AND status = 'online' AND enabled`, id).Scan(&r.id, &r.isp, &r.name, &r.site, &r.connection)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return c.Collect(ctx, r)
+}
+
 // Collect reads one router and takes in what it shows.
 func (c *Collector) Collect(ctx context.Context, r routerRow) error {
 	var rd Readings
