@@ -140,7 +140,7 @@ export function SpeedResult({ t }: { t: SpeedTestOut }) {
       )}
       <ul className="mt-4 flex flex-col gap-1.5 text-sm">
         {v.map((x) => <li key={x.text}><Led color={x.tone}><span className="text-ink-2">{x.text}</span></Led></li>)}
-        <li><Led color={t.network?.on === false ? "amber" : t.router_peak_down_kbps != null ? "green" : /wasn't|may not|no device/.test(t.router_check) ? "amber" : "off"}>
+        <li><Led color={t.network?.on === false ? "amber" : /wasn't|may not|no device/.test(t.router_check) ? "amber" : t.router_peak_down_kbps != null ? "green" : /wasn't|may not|no device/.test(t.router_check) ? "amber" : "off"}>
           <span className={cx("text-ink-2")}>{t.router_check}{t.router ? ` (${t.router})` : ""}</span></Led></li>
       </ul>
     </section>

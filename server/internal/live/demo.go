@@ -120,7 +120,7 @@ func (c *Collector) demo(ctx context.Context, rt routerRow) (Readings, error) {
 		out.Leases[mac] = hosts[rng.IntN(len(hosts))]
 		if !capless {
 			used := int64(float64(uptime) * float64(plan) / 8 * (0.02 + rng.Float64()*0.13)) // bytes this session, roughly
-			out.Queues[login] = Queue{down, plan, used, used / int64(between(rng, 6, 12))}
+			out.Queues[login] = Queue{DownBps: down, CapBps: plan, DownBytes: used, UpBytes: used / int64(between(rng, 6, 12)), UpBps: down / int64(between(rng, 4, 9))}
 		}
 	}
 	return out, q.Err()

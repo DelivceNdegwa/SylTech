@@ -37,7 +37,7 @@ type Radio struct {
 	AP     string
 }
 
-type Queue struct{ DownBps, CapBps, DownBytes, UpBytes int64 }
+type Queue struct{ DownBps, CapBps, DownBytes, UpBytes, UpBps int64 }
 
 type Cookie struct{ User, MAC string }
 
@@ -185,10 +185,10 @@ func Read(c *ros.Client) (Readings, error) {
 				name = after
 			}
 		}
-		_, down := RatePair(r["rate"])
+		up, down := RatePair(r["rate"]) // a simple queue's target uploads first: "upload/download"
 		_, limit := RatePair(r["max-limit"])
 		upB, downB := bytePair(r["bytes"])
-		out.Queues[name] = Queue{down, limit, downB, upB}
+		out.Queues[name] = Queue{DownBps: down, CapBps: limit, DownBytes: downB, UpBytes: upB, UpBps: up}
 	}
 	// who signed in on which phone lately: links a phone to its login even when its session ended between readings
 	if rows, err = list(c, "/ip/hotspot/cookie", "user,mac-address"); err != nil {

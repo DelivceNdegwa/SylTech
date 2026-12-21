@@ -49,6 +49,7 @@ type Row struct {
 	Signal     *int     `json:"signal"`
 	AP         string   `json:"ap"`
 	DownBps    int64    `json:"down_bps"`
+	UpBps      int64    `json:"up_bps"`
 	CapBps     int64    `json:"cap_bps"`
 	PlanKbps   *int     `json:"plan_kbps"`
 	DownBytes  int64    `json:"down_bytes"`
@@ -335,7 +336,7 @@ func (c *Collector) Ingest(ctx context.Context, r routerRow, rd Readings, now ti
 		}
 		queue, hasQueue := rd.Queues[qname]
 		row := Row{Kind: s.kind, Login: s.login, MAC: s.mac, IP: s.ip, Uptime: s.uptime, Signal: radio.Signal, AP: radio.AP,
-			DownBps: queue.DownBps, CapBps: queue.CapBps, DownBytes: queue.DownBytes, UpBytes: queue.UpBytes,
+			DownBps: queue.DownBps, UpBps: queue.UpBps, CapBps: queue.CapBps, DownBytes: queue.DownBytes, UpBytes: queue.UpBytes,
 			Device: DeviceName(host), Maker: Maker(host), PrivateMAC: PrivateMAC(s.mac), Issues: []string{}}
 		if su != nil {
 			id := su.id

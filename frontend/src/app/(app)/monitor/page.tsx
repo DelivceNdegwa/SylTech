@@ -18,13 +18,13 @@ type Status = "all" | "online" | "offline" | "offline3d" | "near" | "disabled" |
 type Row = {
   sub: string | null; kind: "pppoe" | "hotspot" | ""; name: string; login: string; phone: string; ip: string; mac: string; device: string;
   uptime: number | null; router: string; router_id: string | null; down_bytes: number; up_bytes: number;
-  down_bps: number; plan_kbps: number | null; plan_up_kbps: number | null; package: string; sessions: number;
+  down_bps: number; up_bps?: number; plan_kbps: number | null; plan_up_kbps: number | null; package: string; sessions: number;
   state: SubState | "unknown"; online: boolean; expires_at: string | null; last_seen_at: string | null;
   issues: number; near: boolean; offline3d: boolean;
 };
 type Monitor = {
   summary: { accounts: number; online: number; offline: number; offline3d: number; near: number; unknown: number;
-    disabled: number; down_bps: number; traffic_bytes: number; sessions: number };
+    disabled: number; down_bps: number; up_bps?: number; down_bytes?: number; up_bytes?: number; traffic_bytes: number; sessions: number };
   routers: { id: string; name: string; status: string; site: string }[];
   watched: number; router_count: number; items: Row[]; total: number;
 };
@@ -58,9 +58,9 @@ export default function MonitorPage() {
   async function csv() {
     const all = new URLSearchParams(qs); all.set("page", "1"); all.set("page_size", "5000");
     const d = await api<Monitor>(`/analytics/live/monitor?${all}`);
-    const head = ["Name", "Login", "Phone", "Status", "Package", "Plan Mbps", "Speed now Mbps", "IP", "MAC", "Router", "Online for", "Downloaded", "Uploaded", "Last seen", "Expires"];
+    const head = ["Name", "Login", "Phone", "Status", "Package", "Plan Mbps", "Download now Mbps", "Upload now Mbps", "IP", "MAC", "Router", "Online for", "Downloaded", "Uploaded", "Last seen", "Expires"];
     const lines = d.items.map((r) => [r.name, r.login, r.phone, r.online ? "online" : "offline", r.package, r.plan_kbps ? (r.plan_kbps / 1000).toFixed(1) : "",
-      (r.down_bps / 1e6).toFixed(2), r.ip, r.mac, r.router, r.uptime ? since(r.uptime) : "", bytes(r.down_bytes), bytes(r.up_bytes),
+      (r.down_bps / 1e6).toFixed(2), ((r.up_bps ?? 0) / 1e6).toFixed(2), r.ip, r.mac, r.router, r.uptime ? since(r.uptime) : "", bytes(r.down_bytes), bytes(r.up_bytes),
       r.last_seen_at ?? "", r.expires_at ?? ""].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","));
     const url = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" }));
     const a = Object.assign(document.createElement("a"), { href: url, download: `live-${kind}-${new Date().toISOString().slice(0, 10)}.csv` });
@@ -106,8 +106,10 @@ export default function MonitorPage() {
       <section data-tour="monitor-summary" className="mb-4 grid gap-1.5 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary">
         <Tile label="Online now" value={s ? `${s.online} / ${s.accounts}` : "…"} tone={s && s.online ? "green" : undefined}
           hint={s ? `${s.offline} offline${s.offline3d ? ` · ${s.offline3d} for 3+ days` : ""}` : " "} />
-        <Tile label="Live speed" value={s ? mbps(s.down_bps) : "…"} hint={s ? `Everyone's download right now · ${s.sessions} session${s.sessions === 1 ? "" : "s"}` : " "} />
-        <Tile label="Used this session" value={s ? bytes(s.traffic_bytes) : "…"} hint="Down and up, since each connected" />
+        <Tile label="Speed right now · down / up" value={s ? `${mbps(s.down_bps)} / ${mbps(s.up_bps ?? 0)}` : "…"}
+          hint={s ? `How fast everyone is using the internet at this moment (read each minute), not data used · ${s.sessions} session${s.sessions === 1 ? "" : "s"}` : " "} />
+        <Tile label="Used this session · down / up" value={s ? (s.down_bytes != null ? `${bytes(s.down_bytes)} / ${bytes(s.up_bytes ?? 0)}` : bytes(s.traffic_bytes)) : "…"}
+          hint={s ? `${bytes(s.traffic_bytes)} in total, since each connected` : " "} />
         <Tile label="Near their limit" value={s ? String(s.near) : "…"} tone={s?.near ? "amber" : undefined}
           hint={kind === "hotspot" ? `${data?.routers.filter((r) => r.status === "online").length ?? 0} hotspot router(s) online` : "Using 90%+ of their plan right now"} />
       </section>
@@ -141,7 +143,7 @@ export default function MonitorPage() {
         <div className="panel overflow-x-auto" data-tour="monitor-table">
           <table className="w-full min-w-[980px] text-sm">
             <thead className="border-b border-line text-left text-xs text-muted">
-              <tr>{["Customer", "Status", "IP · MAC", "Online for", "Data down / up", "Speed now", "Package", ""].map((h) => <th key={h} className="px-4 py-3 font-normal">{h}</th>)}</tr>
+              <tr>{["Customer", "Status", "IP · MAC", "Online for", "Used down / up", "Speed now down / up", "Package", ""].map((h) => <th key={h} className="px-4 py-3 font-normal">{h}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-line">
               {data.items.length === 0 && <tr><td colSpan={8} className="px-4 py-8 text-center text-ink-2">No one matches.</td></tr>}
@@ -162,15 +164,17 @@ export default function MonitorPage() {
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-ink-2">{r.ip || "—"}<div className="text-muted">{r.mac || ""}</div></td>
                     <td className="px-4 py-3 text-ink-2">{r.online && r.uptime ? since(r.uptime) : "—"}</td>
-                    <td className="px-4 py-3 font-mono text-xs text-ink-2">{r.online ? `${bytes(r.down_bytes)} / ${bytes(r.up_bytes)}` : "—"}</td>
+                    <td className="px-4 py-3 font-mono text-xs text-ink-2">{r.online ? <>↓ {bytes(r.down_bytes)}<div className="text-muted">↑ {bytes(r.up_bytes)}</div></> : "—"}</td>
                     <td className="px-4 py-3">
                       {r.online ? (
                         <div className="w-36">
-                          <div className="flex justify-between font-mono text-xs"><span className="text-ink">{mbps(r.down_bps)}</span>
+                          <div className="flex justify-between font-mono text-xs"><span className="text-ink">↓ {mbps(r.down_bps)}</span>
                             <span className="text-muted">{r.plan_kbps ? `of ${(r.plan_kbps / 1000).toFixed(r.plan_kbps % 1000 ? 1 : 0)}M` : "no limit"}</span></div>
                           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-line" role="img" aria-label={`${Math.round(pct)}% of plan`}>
                             <span className={cx("block h-full", pct >= 90 ? "bg-led-amber" : "bg-led-green")} style={{ width: `${pct}%` }} />
                           </div>
+                          <div className="mt-1 flex justify-between font-mono text-xs"><span className="text-ink-2">↑ {mbps(r.up_bps ?? 0)}</span>
+                            <span className="text-muted">{r.plan_up_kbps ? `of ${(r.plan_up_kbps / 1000).toFixed(r.plan_up_kbps % 1000 ? 1 : 0)}M` : ""}</span></div>
                         </div>
                       ) : <span className="text-muted">—</span>}
                     </td>

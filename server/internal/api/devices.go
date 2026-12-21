@@ -593,6 +593,7 @@ type monRow struct {
 	DownBytes  int64   `json:"down_bytes"`
 	UpBytes    int64   `json:"up_bytes"`
 	DownBps    int64   `json:"down_bps"`
+	UpBps      int64   `json:"up_bps"`
 	PlanKbps   *int    `json:"plan_kbps"`
 	Package    string  `json:"package"`
 	PlanUpKbps *int    `json:"plan_up_kbps"`
@@ -669,6 +670,7 @@ func (s *Server) monitorRows(ctx context.Context, isp, kind string, router *stri
 			x.DownBytes += v.DownBytes
 			x.UpBytes += v.UpBytes
 			x.DownBps += v.DownBps
+			x.UpBps += v.UpBps
 			x.Issues += len(v.Issues)
 		}
 		if hasPkg && down != nil {
@@ -697,7 +699,7 @@ func (s *Server) monitorRows(ctx context.Context, isp, kind string, router *stri
 		}
 		uptime, routerID := v.Uptime, v.RouterID
 		rows = append(rows, monRow{Kind: v.Kind, Login: v.Login, IP: v.IP, MAC: v.MAC, Device: deviceOf(&v.Row), Uptime: &uptime,
-			Router: v.Router, RouterID: &routerID, DownBytes: v.DownBytes, UpBytes: v.UpBytes, DownBps: v.DownBps,
+			Router: v.Router, RouterID: &routerID, DownBytes: v.DownBytes, UpBytes: v.UpBytes, DownBps: v.DownBps, UpBps: v.UpBps,
 			PlanKbps: v.PlanKbps, Sessions: 1, State: "unknown", Online: true, LastSeenAt: timePtr(&now), Issues: len(v.Issues)})
 	}
 	return rows, fresh, total, nil
@@ -753,7 +755,7 @@ func (s *Server) liveMonitor(r *Request) (int, any, error) {
 		return 0, nil, err
 	}
 	sum := map[string]int64{"accounts": 0, "online": 0, "offline": 0, "offline3d": 0, "near": 0, "unknown": 0,
-		"disabled": 0, "down_bps": 0, "traffic_bytes": 0, "sessions": 0}
+		"disabled": 0, "down_bps": 0, "up_bps": 0, "down_bytes": 0, "up_bytes": 0, "traffic_bytes": 0, "sessions": 0}
 	for i := range rows {
 		x := &rows[i]
 		if x.Sub != nil {
@@ -764,7 +766,10 @@ func (s *Server) liveMonitor(r *Request) (int, any, error) {
 		if x.Online {
 			sum["online"]++
 			sum["down_bps"] += x.DownBps
+			sum["up_bps"] += x.UpBps
 			sum["traffic_bytes"] += x.DownBytes + x.UpBytes
+			sum["down_bytes"] += x.DownBytes
+			sum["up_bytes"] += x.UpBytes
 			sum["sessions"] += int64(x.Sessions)
 		} else {
 			sum["offline"]++
@@ -989,8 +994,9 @@ func (o *speedOut) routerCheck(now time.Time) string {
 		}
 		return "Syltech couldn't read this login's speed queue on the router."
 	case o.PeakDown != nil && *o.PeakDown != 0 && float64(*o.RPeak) < float64(*o.PeakDown)*0.3:
-		return "The router saw little traffic for this login during the test, so the device tested may not be on " +
-			"this connection."
+		return fmt.Sprintf("This device wasn't using %s's login: the router saw at most %.1f Mbps on %s while this device "+
+			"got %.1f Mbps, so these numbers aren't this package's. Test on a device signed in as %s.",
+			o.Login, float64(*o.RPeak)/1000, o.Login, float64(*o.PeakDown)/1000, o.Login)
 	}
 	return fmt.Sprintf("The router saw up to %.1f Mbps for %s during the test.", float64(*o.RPeak)/1000, o.Login)
 }

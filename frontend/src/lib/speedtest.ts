@@ -138,10 +138,13 @@ export async function runSpeedTest(plan: Plan | null, onProgress: (p: Progress) 
 export const mbps = (kbps: number | null | undefined) => kbps == null ? "—" : kbps >= 1000 ? `${(kbps / 1000).toFixed(kbps >= 100_000 ? 0 : 1)} Mbps` : `${kbps} kbps`;
 
 /** Plain words on how the result compares with the package. */
-export function verdict(t: { plan: Plan; down_kbps: number | null; peak_down_kbps: number | null; network?: SpeedTestOut["network"] }) {
+export function verdict(t: { plan: Plan; down_kbps: number | null; peak_down_kbps: number | null; network?: SpeedTestOut["network"];
+  router_peak_down_kbps?: number | null }) {
   const plan = t.plan.down_kbps, got = t.down_kbps ?? 0;
   const out: { tone: "green" | "amber" | "red"; text: string }[] = [];
   if (t.network?.on === false) return out; // another connection's internet: nothing to say about the package
+  // the router saw far less on this login than the device got: the device wasn't on it, so the router line says it all
+  if (t.router_peak_down_kbps != null && t.peak_down_kbps && t.router_peak_down_kbps < t.peak_down_kbps * 0.3) return out;
   if (plan) {
     const r = got / plan;
     out.push(r > 1.3 ? { tone: "amber", text: `Faster than the package (${mbps(got)} on a ${mbps(plan)} plan): the router may not be limiting this login, or this device isn't on it.` }

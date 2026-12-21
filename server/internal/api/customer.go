@@ -1019,7 +1019,7 @@ func (s *Server) liveSessions(ctx context.Context, isp string, sub *custSub) ([]
 				device = "Device"
 			}
 			out = append(out, map[string]any{"device": device, "maker": row.Maker, "mac": row.MAC, "uptime": row.Uptime,
-				"down_bps": row.DownBps, "plan_kbps": row.PlanKbps, "signal": row.Signal, "down_bytes": row.DownBytes, "up_bytes": row.UpBytes})
+				"down_bps": row.DownBps, "up_bps": row.UpBps, "plan_kbps": row.PlanKbps, "signal": row.Signal, "down_bytes": row.DownBytes, "up_bytes": row.UpBytes})
 		}
 	}
 	return out, nil
