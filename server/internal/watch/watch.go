@@ -118,13 +118,15 @@ func (w *Watch) Start(ctx context.Context) {
 	err := w.DB.QueryRow(ctx, `SELECT id, started_at FROM syld_runs WHERE stopped_at IS NULL ORDER BY id DESC LIMIT 1`).Scan(&lastID, &last)
 	if err == nil && last != nil {
 		_, _ = w.DB.Exec(ctx, `UPDATE syld_runs SET stopped_at = now() WHERE stopped_at IS NULL`)
-		msg := "syld stopped without shutting down: a crash, running out of memory, or the server restarting suddenly."
+		started := last.In(time.FixedZone("EAT", 3*3600)).Format("2 Jan 15:04")
+		msg := "syld stopped without shutting down (the run started " + started + "): a crash, running out of memory, " +
+			"or the server restarting suddenly."
 		place := ""
 		if fatal != "" {
-			msg = "syld crashed: " + firstLine(fatal)
+			msg = "syld crashed (the run started " + started + "): " + firstLine(fatal)
 			place = "runtime"
 		}
-		w.record(ctx, "stopped", place, msg, cut(fatal, 64<<10), *last)
+		w.record(ctx, "stopped", place, msg, cut(fatal, 64<<10), time.Now())
 	}
 	if err := w.DB.QueryRow(ctx, `INSERT INTO syld_runs (version) VALUES ($1) RETURNING id`, cut(w.Version, 64)).Scan(&w.run); err != nil {
 		slog.Warn("watch: recording this run", "err", err)
@@ -136,7 +138,9 @@ func (w *Watch) Stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if w.run != 0 {
-		_, _ = w.DB.Exec(ctx, `UPDATE syld_runs SET stopped_at = now() WHERE id = $1`, w.run)
+		if _, err := w.DB.Exec(ctx, `UPDATE syld_runs SET stopped_at = now() WHERE id = $1`, w.run); err != nil {
+			slog.Warn("watch: couldn't mark this run stopped (the next start will count it as a crash)", "err", err)
+		}
 	}
 }
 

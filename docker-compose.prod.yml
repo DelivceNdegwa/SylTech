@@ -15,7 +15,9 @@ x-logging: &logging
 
 services:
   postgres:
-    image: ghcr.io/delivcendegwa/syltech-postgres:${IMAGE_TAG:-latest}   # infra/postgres: Alpine's Postgres 17, no JIT
+    # infra/postgres: Alpine's Postgres 17, no JIT. A fixed tag, not the commit: a deploy restarts Postgres only when
+    # its image really changed (CI's build cache keeps it identical otherwise), not on every push.
+    image: ghcr.io/delivcendegwa/syltech-postgres:17
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}

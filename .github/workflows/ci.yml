@@ -123,7 +123,7 @@ jobs:
         with:
           context: infra/postgres
           push: true
-          tags: ghcr.io/delivcendegwa/syltech-postgres:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-postgres:latest') || '' }}
+          tags: ghcr.io/delivcendegwa/syltech-postgres:17,ghcr.io/delivcendegwa/syltech-postgres:${{ github.sha }}
           cache-from: type=gha,scope=postgres
           cache-to: type=gha,mode=max,scope=postgres
       - name: syld image (the server with the dashboard built in)

@@ -120,7 +120,7 @@ func TestARunThatNeverStoppedIsACrash(t *testing.T) {
 		Scan(&kind, &place, &msg, &stack); err != nil {
 		t.Fatal(err)
 	}
-	if kind != "stopped" || place != "runtime" || msg != "syld crashed: fatal error: concurrent map writes" || !strings.Contains(stack, "goroutine 1") {
+	if kind != "stopped" || place != "runtime" || !strings.HasSuffix(msg, "): fatal error: concurrent map writes") || !strings.Contains(stack, "goroutine 1") {
 		t.Fatalf("crash: %q %q %q %q", kind, place, msg, stack)
 	}
 	var open int
