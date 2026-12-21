@@ -15,7 +15,7 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: ghcr.io/delivcendegwa/syltech-postgres:${IMAGE_TAG:-latest}   # infra/postgres: Alpine's Postgres 17, no JIT
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}

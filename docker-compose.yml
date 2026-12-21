@@ -9,7 +9,7 @@ name: syltech
 
 services:
   postgres:
-    image: postgres:17-alpine
+    build: ./infra/postgres   # Alpine's Postgres 17, no JIT (the same image as production)
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}

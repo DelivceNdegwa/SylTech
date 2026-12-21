@@ -98,6 +98,7 @@ jobs:
       - name: Production images build
         run: |
           docker buildx build --build-context frontend=frontend --target gateway -t syltech-syld:ci server
+          docker buildx build -t syltech-postgres:ci infra/postgres
 
   # main and go-rewrite: build the image here (servers never build) and push it to GitHub's registry.
   # Only main moves the `latest` tag; go-rewrite images are known by their commit only.
@@ -117,6 +118,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Postgres image (Alpine's Postgres 17 without JIT)
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/postgres
+          push: true
+          tags: ghcr.io/delivcendegwa/syltech-postgres:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',ghcr.io/delivcendegwa/syltech-postgres:latest') || '' }}
+          cache-from: type=gha,scope=postgres
+          cache-to: type=gha,mode=max,scope=postgres
       - name: syld image (the server with the dashboard built in)
         uses: docker/build-push-action@v6
         with:
