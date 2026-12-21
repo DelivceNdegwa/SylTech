@@ -89,7 +89,7 @@ them to the setup script once tested on a live hotspot.
 
 `make demo` (development only: it refuses without `DJANGO_DEBUG=1`) creates five dummy providers with
 14 demo routers on the map around Nairobi, hotspot and home packages, simulated M-Pesa and 10 voucher
-codes each. The providers' dashboard sign-ins and voucher codes go to `backend/.demo-accounts.json`
+codes each. The providers' dashboard sign-ins and voucher codes go to `.demo-accounts.json`
 (git-ignored). Run it again to start them over, or `make demo-remove` to delete them.
 
 1. **Find:** on the landing page, search an area such as Githurai, Roysambu, Umoja or Juja.

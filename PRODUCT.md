@@ -31,7 +31,7 @@ ISPs use WinBox alongside Syltech; setup is "paste one script into the router". 
 ## Capabilities and Constraints
 
 - Built today: ISP signup, routers (live status, 3D views), speeds and packages synced to routers, subscribers (PPPoE and hotspot), expiry automation, M-Pesa / Kopo Kopo with sealed per-ISP keys, vouchers, hotspot portal, payments tracking, ISP-to-Syltech invoices, platform tariffs, public guides and FAQs.
-- Stack: Django + django-ninja API, Celery/Redis, Postgres/PgBouncer; Next.js 15 frontend; must stay fast on small servers and cheap phones.
+- Stack: one Go program (`syld`: API, jobs, payments, router tunnels, the dashboard built in) and Postgres; must stay fast on small servers and cheap phones.
 - Open: RouterOS 6 support, customer-experience monitoring, staging deployment.
 
 ## Brand Commitments

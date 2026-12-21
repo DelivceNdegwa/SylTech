@@ -5,7 +5,7 @@
 variable "test_server" {
   type        = bool
   description = "Create the 2 GB test server for the Go rewrite."
-  default     = true
+  default     = false
 }
 
 variable "test_server_type" {

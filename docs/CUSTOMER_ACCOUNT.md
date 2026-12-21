@@ -67,6 +67,6 @@ with the old one. Sign-ins are rate limited per network address and per username
 `/api/v1/customer`: `POST /sign-in`, `POST /sms-code`, `POST /sms-code/verify`, `POST /accounts` (any provider), `GET /{slug}`, `POST /{slug}/sign-in`, `POST /{slug}/sms-code`, `POST /{slug}/sms-code/verify`,
 then with `Authorization: Bearer <token>`: `GET /me/account`, `GET /me/services/{id}`, `POST /me/services/{id}/buy`,
 `GET /me/payments/{id}`, `GET /me/vouchers`, `POST /me/services/{id}/voucher`, `GET|POST /me/tickets`.
-Code: `backend/apps/subscribers/customer_api.py`; page `frontend/src/app/account/page.tsx`, one service's tabs
+Code: `server/internal/api/customer.go`; page `frontend/src/app/account/page.tsx`, one service's tabs
 `frontend/src/components/customer/service-panel.tsx`, sessions on the phone `frontend/src/lib/customer.ts`.
 The `/{slug}/...` sign-in routes still work (one provider) but the page no longer uses them.

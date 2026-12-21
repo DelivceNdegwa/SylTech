@@ -1,5 +1,9 @@
 # Syltech Telecom — Build Plan
 
+> **History.** The original November 2026 plan. The product scope, API and data model below still hold. The stack in
+> §2 (Django, Celery, Redis, PgBouncer, Next.js server) was replaced in December 2026 by one Go program, `syld`,
+> with Postgres and Caddy; see [GO_REWRITE.md](GO_REWRITE.md).
+
 Multi-tenant ISP management SaaS (reference: WifiPay / PHPNuxBill-style admin). Scope = proposal Phase 1 + Phase 2.
 
 ## 1. Load assumptions → what the stack actually has to handle

@@ -1,5 +1,9 @@
 # Performance, footprint and reliability
 
+> **History.** This page records the tuning of the original Python stack (Django, Celery, Redis, PgBouncer,
+> Next.js). That stack was replaced in December 2026 by one Go program, `syld`, plus Postgres and Caddy; see
+> [GO_REWRITE.md](GO_REWRITE.md) for what it uses now. The hotspot scale design and the checklist still apply.
+
 What was changed, why, and what it measured. Laptop numbers are from a busy 4-core development
 machine (three MikroTik VMs running), so **relative** gains matter more than absolute times; a quiet
 VPS will be faster across the board.

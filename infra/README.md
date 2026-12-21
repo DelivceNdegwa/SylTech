@@ -1,6 +1,6 @@
 # Deploying Syltech
 
-One server on AWS (us-east-1, account rebuilt 2026-12-12 after the first one expired), the "Syltech" instance: c7i-flex.large (2 vCPU, 4 GB), Ubuntu 26.04,
+One server on AWS (us-east-1, account rebuilt 2026-12-12 after the first one expired), the "Syltech" instance: t3.small (2 vCPU, 2 GB, about $15 a month), Ubuntu 26.04,
 30 GB disk, Elastic IP **54.235.246.94**, reachable at **https://54-235-246-94.sslip.io** until a real domain is set.
 
 | Piece | Where | What it does |
@@ -29,7 +29,7 @@ ssh -i ~/.ssh/ansible ubuntu@54.235.246.94                 # then: cd /opt/sylte
 
 ## What the server runs
 
-Checked on the test server (t3.small, 2 GB, Ubuntu 26.04) on 2026-12-21, which runs exactly what the main server will.
+Worked out on a 2 GB test server and applied to the main server when it was resized (2026-12-21).
 Syltech itself uses about 85 MB of memory and 0.3 GB of disk; the rest is Ubuntu.
 
 **Needed**
@@ -69,7 +69,8 @@ Syltech itself uses about 85 MB of memory and 0.3 GB of disk; the rest is Ubuntu
 | apt's downloaded packages and translations | Kept after installing; never needed again (`/etc/apt/apt.conf.d/99syltech-lean`) | 0.2 GB disk |
 | Half the swap file (2 GB → 1 GB) | | 1 GB disk |
 
-Together, on the test server: memory in use 656 → about 600 MB, disk in use 5.0 → 3.0 GB of 18 GB. What's left:
+Together, on the test server: memory in use 656 → about 600 MB, disk in use 5.0 → 3.0 GB of 18 GB. The main server after
+its resize and clean-up: about 520 MB of 1.9 GB memory in use, 3.0 GB of 28 GB disk. What's left:
 Ubuntu's programs 1.35 GB (the kernel and drivers, Docker 0.33 GB, Python and Perl, which security updates and
 first-boot setup need), swap 1 GB, apt's working index 0.2 GB, Syltech 0.3 GB. Also removed: `git` and the full Perl it brings (about 0.1 GB): servers never use git, since CI checks the code out on
 GitHub's machines and the server only pulls finished images. Kept although not strictly needed: `vim` and `curl` (handy when
@@ -107,3 +108,12 @@ GitHub secret `DEPLOY_SSH_KEY` is a key that can only log in as `ubuntu` on this
 Disk 8 → 30 GB (`modify-volume`), type t3.micro → c7i-flex.large (stop, `modify-instance-attribute`, start), and
 the admin/deploy SSH keys added through user data (the console key pair isn't on this machine and the IAM user
 can't use EC2 Instance Connect).
+
+Resized c7i-flex.large (4 GB) → t3.small (2 GB) on 2026-12-21, once the Go rewrite cut memory use to about 0.5 GB:
+laptop backup, EBS snapshot `snap-01b424fb263604769` ("syltech-before-resize"), containers stopped, instance stopped,
+type changed, CPU credits set to `standard` (no surprise charges if the CPU runs hot), started, `setup.yml` re-run.
+The Elastic IP and all data stayed. The snapshot can be deleted once the server has run well for a few weeks.
+
+CloudWatch alarms (Terraform, `main.tf`): `syltech-recover` moves the server to healthy hardware when AWS's own
+checks fail; `syltech-reboot` restarts it when the server itself stops answering. The 2 GB test server used for the
+rewrite is removed (`test_server` defaults to `false` in `test-server.tf`; set it to `true` to bring one back).

@@ -64,7 +64,7 @@ compute rates and compare with baselines.
 
 | Kept | Size |
 |---|---|
-| Live state (latest reading per customer/device) | memory + Redis, overwritten each minute |
+| Live state (latest reading per customer/device) | syld's memory, overwritten each minute |
 | Baseline per customer (a few numbers: busy-hour speed, usual signal, reconnect rate) | 1 row per customer, updated hourly |
 | **Incidents**: start, end, kind, severity, evidence (readings around it, device: maker, hostname, signal, AP) | only when something is wrong |
 | Router-level health trend (already exists: `RouterSample`, 48 h) | small |
@@ -91,14 +91,10 @@ Not for this, at least not now:
 
 Yes, this is the service to write in Go: thousands of long-lived router connections (one goroutine
 each, persistent RouterOS API sessions instead of a new login per poll), steady CPU work, low memory.
-It replaces the polling half of today's `router-gateway`.
+It replaced the polling half of the old Python `router-gateway`.
 
-Plan:
-1. First version in Python inside the current gateway, to settle the metrics and the incident rules
-   with real ISPs (fast to change).
-2. Same contract, rewritten in Go when the fleet passes a few hundred routers: the collector writes
-   live state to Redis and incidents to Postgres; Django only reads them. Swapping the collector
-   changes nothing for the dashboard.
+Built (2026-12): the collector runs inside `syld` (`server/internal/live`), keeps live state in
+memory and writes only incidents to Postgres. The dashboard reads both through the same API.
 
 ## 7. What the ISP sees
 

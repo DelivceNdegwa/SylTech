@@ -1,6 +1,6 @@
 # Staff and roles
 
-Both sides use one access table each (`backend/apps/accounts/roles.py`). It is checked on every request
+Both sides use one access table each (`server/internal/api/tenant.go`). It is checked on every request
 (platform requests at sign-in, ISP requests where the workspace is resolved), and `/me` returns it so the
 menu shows only what the role covers. A page outside your role says so instead of showing errors.
 

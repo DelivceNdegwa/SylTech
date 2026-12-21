@@ -67,7 +67,7 @@ Test from your laptop:
 ```
 nc -vz 192.168.88.1 8728
 ```
-Put the credentials in `backend/.env` (never commit): `DEV_ROUTER_HOST=192.168.88.1`, `DEV_ROUTER_USER`, `DEV_ROUTER_PASSWORD`.
+Put the credentials in `.env` (never commit): `DEV_ROUTER_HOST=192.168.88.1`, `DEV_ROUTER_USER`, `DEV_ROUTER_PASSWORD`.
 Docker containers reach `192.168.88.1` through the host's NAT by default — no special network config.
 
 ## Step 4 — Minimal hotspot + PPPoE for testing (later, M3)

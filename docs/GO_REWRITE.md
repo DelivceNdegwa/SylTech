@@ -5,7 +5,10 @@ Goal: the same product on much less hardware. Built and proven on a separate **2
 server, which is resized down. The main server keeps its Elastic IP (54.235.246.94, already shared with routers
 and Safaricom), because an Elastic IP stays attached through a stop, resize and start.
 
-Work happens on the `go-rewrite` branch, which deploys to the test server. `main` still deploys to staging.
+**Status (2026-12-21): done.** The main server runs the Go stack and was resized from 4 GB (c7i-flex.large) to
+2 GB (t3.small). With the same data as before the switch, Syltech uses about 127 MB of memory: syld 13 MB,
+Postgres 63 MB and Caddy 51 MB. The server has 1.9 GB of memory, with about 520 MB in use, and 3.0 GB of its 28 GB
+disk used. The test server is removed, `go-rewrite` is merged into `main`, and only `main` deploys.
 
 ## Not a port of the Python structure
 

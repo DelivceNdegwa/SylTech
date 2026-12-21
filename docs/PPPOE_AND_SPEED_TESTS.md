@@ -28,7 +28,7 @@
 
 ## Live monitor (`/monitor`, API `GET /analytics/live/monitor`)
 
-- **What it lists:** every PPPoE or hotspot account, merged with the live sessions in Redis. Each row has IP, MAC,
+- **What it lists:** every PPPoE or hotspot account, merged with the live sessions syld keeps in memory. Each row has IP, MAC,
   uptime, session bytes, speed now against the plan, package and status. Sessions on a router that aren't Syltech
   customers show as "Not in Syltech".
 - **Filters:** online, offline, offline 3+ days, near limit (90% or more of the plan now), expired or off.

@@ -4,7 +4,7 @@ Goal: an ISP sees at a glance what's broken and who it affects, how reliable eac
 how customers and payments are doing, and can reach customers, without the dashboard ever feeling slow.
 
 Rules for every phase: bounded queries (one grouped query per number, no per-row queries), keyset
-pagination for lists that grow, short-lived per-ISP caches dropped on change, heavy work in Celery,
+pagination for lists that grow, short-lived per-ISP caches dropped on change, heavy work in syld's background jobs,
 external calls (SMS) never inside a database transaction.
 
 ## Phase 1: service availability (done)
@@ -31,7 +31,7 @@ external calls (SMS) never inside a database transaction.
 - **Customers → Tickets**: an issue log per customer: opened by the ISP (or later by a customer from
   the portal), status open/resolved, notes, linked router. Keyset-paginated.
 - **Broadcasts**: send an SMS to a filtered set of customers (area, package, expiring), only for
-  packages where broadcasts are switched on. Queued in Celery, sent in batches, delivery tracked.
+  packages where broadcasts are switched on. Queued in Postgres, sent in batches by syld, delivery tracked.
   Needs phase 4.
 
 ## Phase 3: customer devices (Service availability → Customers) (first version done)
@@ -40,7 +40,7 @@ Built in Python (`apps/devices`), as planned before a Go collector:
 - **Collector**: once a minute, one task per online router reads PPPoE and hotspot sessions, the Wi-Fi
   registration table (signal, access point), DHCP hostnames and simple-queue rates in one API session with
   `.proplist`. It skips the router if a sync holds it. Demo and sample routers get generated readings.
-- **Stored**: live state per router in Redis (5 minutes), `Subscriber.last_seen_at` (at most every 5
+- **Stored**: live state per router in syld's memory (5 minutes), `Subscriber.last_seen_at` (at most every 5
   minutes), and `CustomerIssue` rows only when something is wrong (one open per customer and kind).
 - **Rules**: weak Wi-Fi (< -75 dBm, 3 readings), reconnects (3 in an hour, home customers), no speed
   limit, more than 125% of the plan, online after expiry, one login in two places, paid but not seen for

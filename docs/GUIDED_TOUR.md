@@ -95,7 +95,7 @@ another project.
 | Mascot SVG and moods | `frontend/src/components/guide/mascot.tsx` |
 | Styles (`.guide-*`, built on theme tokens) | `frontend/src/app/globals.css`, "System guide" block |
 | Sidebar "Take a tour", provider wiring | `frontend/src/app/(app)/layout.tsx` |
-| Saved progress | `User.tour` + `PUT /api/auth/me/tour` (`backend/apps/accounts`) |
+| Saved progress | `User.tour` + `PUT /api/auth/me/tour` (`server/internal/api/accounts.go`) |
 | Create-on-the-way | `frontend/src/lib/detour.ts`, `components/detour-banner.tsx` |
 
 To add a step: put `data-tour="name"` on the element, then add `{ route, target: "name", title, body }`

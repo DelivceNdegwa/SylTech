@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, go-rewrite]
+    branches: [main]
   pull_request:
 
 concurrency:
@@ -100,10 +100,9 @@ jobs:
           docker buildx build --build-context frontend=frontend --target gateway -t syltech-syld:ci server
           docker buildx build -t syltech-postgres:ci infra/postgres
 
-  # main and go-rewrite: build the image here (servers never build) and push it to GitHub's registry.
-  # Only main moves the `latest` tag; go-rewrite images are known by their commit only.
+  # main: build the image here (servers never build) and push it to GitHub's registry.
   publish:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/go-rewrite')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [frontend, infra, go]
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -151,9 +150,9 @@ jobs:
           cache-from: type=gha,scope=syld
           cache-to: type=gha,mode=max,scope=syld
 
-  # main goes to the staging server, go-rewrite to the 2 GB test server (infra/ansible/inventory-test.ini).
+  # main goes to the server (infra/ansible/inventory.ini).
   deploy:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/go-rewrite')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [publish]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -179,7 +178,7 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: >
           ansible-playbook deploy.yml
-          -i ${{ github.ref == 'refs/heads/main' && 'inventory.ini' || 'inventory-test.ini' }}
+          -i inventory.ini
           -e image_tag=${{ github.sha }}
           -e ghcr_user=${{ github.actor }}
           -e ghcr_token="$GHCR_TOKEN"

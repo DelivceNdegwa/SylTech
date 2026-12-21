@@ -4,7 +4,7 @@ export UID := $(shell id -u)
 export GID := $(shell id -g)
 DC := docker compose
 
-.PHONY: up down build syld logs ps migrate test demo demo-remove lab-up lab-down
+.PHONY: up down build syld logs ps migrate test demo demo-remove lab-up lab-down admin
 
 up:            ## start the whole stack (http://localhost:8088)
 	$(DC) up -d --build
@@ -35,11 +35,5 @@ lab-up:        ## start the virtual MikroTik routers (chr1..chr3)
 lab-down:
 	$(DC) --profile lab stop chr1 chr2 chr3
 
-dev-admin:     ## create/update the local platform admin from DEV_PLATFORM_ADMIN_* in .env
-	$(DC) exec -T api python manage.py shell -c "import os; from apps.accounts.models import User; e=os.environ['DEV_PLATFORM_ADMIN_EMAIL']; u,_=User.objects.get_or_create(email=e, defaults={'full_name':'Syltech Admin'}); u.is_staff=u.is_superuser=u.is_platform_admin=True; u.set_password(os.environ['DEV_PLATFORM_ADMIN_PASSWORD']); u.save(); print('platform admin ready:', e)"
-
-# Change backend dependencies (the runtime image has no uv): make deps ARGS='add "httpx>=0.28"'
-deps:
-	docker build -q --target build -t syltech-backend-build ./backend >/dev/null
-	docker run --rm -u $(UID):$(GID) -e UV_CACHE_DIR=/tmp/uvc -e UV_PROJECT_ENVIRONMENT=/tmp/venv \
-		-v "$(CURDIR)/backend:/app" -w /app syltech-backend-build uv $(ARGS)
+admin:         ## create the local platform super admin (admin@syltech.co.ke) with the password in DEV_PLATFORM_ADMIN_PASSWORD
+	$(DC) exec -T -e SYLD_PASSWORD="$$(grep '^DEV_PLATFORM_ADMIN_PASSWORD=' .env | cut -d= -f2-)" syld syld account admin

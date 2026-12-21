@@ -328,7 +328,7 @@ Keeping Python efficient:
   (most of the time is spent waiting for the network, not computing).
 * **Spread the work:** polls are scheduled evenly through the minute, not all at :00. Routers someone
   is viewing get polled every few seconds, others every 1–5 minutes.
-* **Write less:** keep the latest state in Redis, write history in batches to a time-series store
+* **Write less:** keep the latest state in memory, write history in batches to a time-series store
   (TimescaleDB), and only save what changed.
 * **Push, don't poll, to browsers:** live updates go to dashboards over one stream per viewer.
 * **Optionally, routers push:** a small scheduled script on each router sends its stats to Syltech
