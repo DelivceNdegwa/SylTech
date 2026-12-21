@@ -258,6 +258,8 @@ No separate stack (OpenTelemetry would need a collector, a store and a viewer: h
   SMS alerts wait until Syltech has its own SMS account (SMS goes through each ISP's provider today).
 - **Platform → Health** (super admins and tech): the server now, 24 hours / 7 days / 30 days of CPU, memory and disk
   with the alert lines, crashes with their stack traces, alerts sent, and the endpoints.
+- **Deploys don't touch Postgres**: its image has a fixed tag (`syltech-postgres:17`), so a push restarts only syld
+  (a few seconds) and the run is marked stopped cleanly; Postgres restarts only when its own image changes.
 - **When syld itself fails**: Docker restarts it (and its health check restarts it if it hangs); Caddy shows a
   "back in a moment" page meanwhile.
 - **When the whole server is down**: two CloudWatch alarms in Terraform (free): AWS's host failing moves the
