@@ -22,6 +22,31 @@ Three containers, in production and locally:
 Locally, `frontend` also runs the Next.js dev server so dashboard changes show without a rebuild. In production the
 dashboard is built once and served by `syld`.
 
+## Why we moved from Python to Go
+
+The first version was Python: Django, Celery and Redis. It worked, and it is kept on the
+[`python`](https://github.com/DelivceNdegwa/SylTech/tree/python) branch. We rewrote the server to run **the same
+product on much less hardware**.
+
+- **Memory.** The Python services alone (API, worker, scheduler, router gateway) used about 860 MB on a 4 GB server.
+  `syld`, which does all of their work and serves the dashboard too, uses about 13 MB.
+- **Fewer moving parts.** Much of the old stack was there to work around Python: Celery workers to do several things at
+  once, a separate scheduler, Redis to pass work between processes, and pgbouncer to share database connections. In Go
+  these are goroutines, tickers, memory and one connection pool inside a single program.
+- **A good fit for the job.** Syltech keeps tunnels and live connections open to many routers at once. A goroutine per
+  router is cheap; a Python process per task is not.
+- **One binary to ship.** The program is compiled with the dashboard inside it, so production needs no Python or Node.
+
+| | Python | Go |
+|---|---|---|
+| Long-running containers | 9 | 3 |
+| Application memory | about 860 MB (API, worker, scheduler, router gateway) | about 13 MB (`syld`) |
+| Server | 4 GB | 2 GB |
+
+The database's data and the JSON API's contract were kept, so the dashboard didn't have to be rewritten. While both
+versions ran side by side, the same requests were sent to each and the answers compared before each part moved.
+Memory was measured in December 2026; the details are in [docs/GO_REWRITE.md](docs/GO_REWRITE.md).
+
 ## Run locally
 
 Requires Docker with Compose v2. **All commands target the local `default` Docker context** through the
