@@ -1,5 +1,11 @@
 # Syltech Telecom
 
+> **This branch is the original Python version**, kept for reference: Django + django-ninja, Celery and Redis, as it
+> stood on 2026-12-18, just before the server was rewritten in Go. It is not deployed. The current version is on
+> [`main`](https://github.com/DelivceNdegwa/SylTech/tree/main), and
+> [the `go-rewrite` branch](https://github.com/DelivceNdegwa/SylTech/tree/go-rewrite#why-we-moved-from-python-to-go)
+> explains why we moved.
+
 Multi-tenant ISP management platform: ISPs sign up, register their MikroTik routers, sell packages
 (PPPoE / hotspot) and collect payments through M-Pesa.
 
